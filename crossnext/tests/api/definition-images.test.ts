@@ -32,7 +32,7 @@ let rows: Stored[];
 let storage: string;
 let square: Buffer;
 
-function imageUpload(bytes: Buffer, target?: [number, number]) {
+function imageUpload(bytes: Buffer, target?: [number, number], requestUrl = url) {
   const file = new File([Uint8Array.from(bytes)], "cat.png", { type: "image/png" });
   Object.defineProperty(file, "arrayBuffer", { value: async () => Uint8Array.from(bytes).buffer });
   const form = new FormData();
@@ -41,7 +41,7 @@ function imageUpload(bytes: Buffer, target?: [number, number]) {
     form.set("targetWidth", String(target[0]));
     form.set("targetHeight", String(target[1]));
   }
-  return { formData: async () => form } as Request;
+  return { url: requestUrl, formData: async () => form } as Request;
 }
 
 beforeEach(async () => {
@@ -203,10 +203,73 @@ describe("definition images", () => {
     expect(generateWordImage).not.toHaveBeenCalled();
   });
 
+  it("adds and removes definition images in an owned photo review while keeping gallery generation unavailable", async () => {
+    setAuthed({ id: "17", role: "SCANWORDIST" });
+    const query = "?reviewJobId=52&templateKey=grid&slotId=0";
+    prisma.scanwordFillJob.findFirst.mockResolvedValue({
+      reviewData: {
+        version: 1,
+        templates: [
+          {
+            key: "grid",
+            langId: 4,
+            slots: [
+              {
+                slotId: 0,
+                len: 3,
+                isPhotoDefinition: true,
+                photoAreaBounds: { minRow: 0, maxRow: 3, minCol: 0, maxCol: 3 },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect((await upload(imageUpload(square, undefined, `${url}${query}`), context)).status).toBe(200);
+    expect(prisma.opred_v.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 19n, is_deleted: false, word_v: { is_deleted: false, length: 3, langId: 4 } },
+      }),
+    );
+    expect((await generate(makeReq("POST", `${url}/generate${query}`, {}), context)).status).toBe(400);
+    const generated = await generate(
+      makeReq("POST", `${url}/generate${query}`, { targetWidth: 4, targetHeight: 4 }),
+      context,
+    );
+    expect(generated.status).toBe(200);
+    expect(generateWordImage).toHaveBeenCalledExactlyOnceWith({
+      word: "Кот",
+      definition: definition.text_opr,
+      targetWidth: 4,
+      targetHeight: 4,
+    });
+    const deleteImage = (params = query) =>
+      DELETE(makeReq("DELETE", `${url}/1${params}`), makeCtx({ id: "19", imageId: "1" }));
+    prisma.scanwordFillJob.findFirst.mockResolvedValueOnce(null);
+    expect((await deleteImage()).status).toBe(403);
+    expect((await deleteImage("?reviewJobId=52&templateKey=grid&slotId=1")).status).toBe(403);
+    prisma.scanwordDefinitionImage.findUnique.mockResolvedValueOnce({ ...rows[0], width: 100, height: 200 });
+    expect((await deleteImage()).status).toBe(404);
+    expect(prisma.scanwordDefinitionImage.deleteMany).not.toHaveBeenCalled();
+
+    prisma.scanwordDefinitionImage.findUnique.mockResolvedValue(rows[0]);
+    prisma.scanwordDefinitionImage.deleteMany.mockResolvedValue({ count: 1 });
+    expect((await deleteImage()).status).toBe(200);
+    expect(prisma.scanwordDefinitionImage.deleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        id: 1n,
+        opredId: 19n,
+        definition: { is_deleted: false, word_v: { is_deleted: false, length: 3, langId: 4 } },
+      },
+    });
+    expect(await readdir(path.join(storage, "10"))).toEqual([]);
+  });
+
   it("authenticates image reads and writes", async () => {
     setAuthed(null);
     expect((await list(makeReq("GET", url), context)).status).toBe(401);
     expect((await upload(imageUpload(square), context)).status).toBe(401);
     expect((await generate(makeReq("POST", `${url}/generate`, {}), context)).status).toBe(401);
+    expect((await DELETE(makeReq("DELETE", `${url}/1`), makeCtx({ id: "19", imageId: "1" }))).status).toBe(401);
   });
 });

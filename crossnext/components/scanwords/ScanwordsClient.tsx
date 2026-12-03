@@ -28,12 +28,14 @@ export function ScanwordsClient({
   canManageEditions,
   canCreateVectors,
   canWriteDictionary,
+  canManageReviewImages,
   selectionStorageKey,
 }: {
   editions: Edition[];
   canManageEditions: boolean;
   canCreateVectors: boolean;
   canWriteDictionary: boolean;
+  canManageReviewImages: boolean;
   selectionStorageKey: string;
 }) {
   const t = useTranslations();
@@ -381,6 +383,7 @@ export function ScanwordsClient({
                 onTemplateSelect={handleTemplateSelect}
                 canCreateVectors={canCreateVectors}
                 canWriteDictionary={canWriteDictionary}
+                canManageReviewImages={canManageReviewImages}
               />
             </ScanwordsLists>
           </div>

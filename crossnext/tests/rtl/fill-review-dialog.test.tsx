@@ -725,6 +725,84 @@ describe("FillReviewDialog", () => {
     expect(screen.getByRole("button", { name: "scanwordsReviewImageGenerate" })).toBeEnabled();
   });
 
+  it("manages images with the review context while keeping dictionary editing hidden", async () => {
+    const payload = makeReviewPayload();
+    const slot = payload.templates[0].slots[0];
+    slot.isPhotoDefinition = true;
+    slot.photoAreaBounds = { minRow: 0, minCol: 0, maxRow: 1, maxCol: 1 };
+    slot.opredId = "19";
+    slot.definitionOptions = [{ opredId: "19", text: "Кот", difficulty: null }];
+    const reviewQuery = "?reviewJobId=42&templateKey=tpl-1&slotId=1";
+    const generateUrl = `/api/dictionary/def/19/images/generate${reviewQuery}`;
+    const uploadUrl = `/api/dictionary/def/19/images${reviewQuery}`;
+    const generated = {
+      id: "definition:7",
+      wordId: "10",
+      opredId: "19",
+      fileName: "generated.png",
+      mimeType: "image/png",
+      width: 512,
+      height: 512,
+      aspectRatio: 1,
+      url: "/api/dictionary/def/19/images/7",
+    };
+    const uploaded = {
+      ...generated,
+      id: "definition:8",
+      fileName: "uploaded.png",
+      url: "/api/dictionary/def/19/images/8",
+    };
+    const deleteUrl = `${uploaded.url}${reviewQuery}`;
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (input === generateUrl && init?.method === "POST") return jsonResponse({ image: generated });
+      if (input === uploadUrl && init?.method === "POST") return jsonResponse({ image: uploaded });
+      if (input === deleteUrl && init?.method === "DELETE") return jsonResponse({ success: true });
+      return jsonResponse({ available: false, rows: [], images: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    const { baseElement } = render(
+      <FillReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        reviewJobId="42"
+        reviewData={payload}
+        templateSetup={null}
+        definitionLimits={{ maxPerCell: 30, maxPerHalfCell: 15 }}
+        loading={false}
+        finalizing={false}
+        canFinalize={false}
+        canWriteDictionary={false}
+        canManageReviewImages
+        error={null}
+        onFinalize={vi.fn()}
+        onRequestCandidates={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "scanwordsReviewImageGenerate" }));
+    const images = await screen.findByRole("group", { name: "scanwordsReviewImagesOfDefinition" });
+    expect(within(images).getByAltText("generated.png")).toBeInTheDocument();
+    const generation = fetchMock.mock.calls.find(([url]) => url === generateUrl);
+    expect(JSON.parse(String(generation?.[1]?.body))).toEqual({ targetWidth: 2, targetHeight: 2 });
+
+    const input = baseElement.querySelector<HTMLInputElement>("input[type=file]");
+    if (!input) throw new Error("Missing image upload input");
+    await user.upload(input, new File(["png"], "uploaded.png", { type: "image/png" }));
+    await within(images).findByAltText("uploaded.png");
+    const upload = fetchMock.mock.calls.find(([url]) => url === uploadUrl);
+    expect((upload?.[1]?.body as FormData).get("targetWidth")).toBe("2");
+
+    await user.click(within(images).getAllByRole("button", { name: "delete" })[0]);
+    await waitFor(() => expect(screen.queryByAltText("uploaded.png")).not.toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledWith(deleteUrl, { method: "DELETE" });
+    expect(within(images).getByAltText("generated.png")).toBeInTheDocument();
+
+    for (const name of ["new", "addDefinition", "editDefinition", "scanwordsReviewFinalize"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
   it("groups images by the selected definition and uploads and deletes in that scope", async () => {
     const payload = makeReviewPayload();
     const slot = payload.templates[0].slots[0];

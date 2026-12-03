@@ -742,16 +742,26 @@ export function useScanwordFill({
   }, [crossApiBase, fillJob?.archiveReady, selectedIssueId]);
 
   const liveJobId = fillJob?.id ?? null;
-  const liveJobActive = fillJob?.status === "queued" || fillJob?.status === "running" || fillJob?.status === "review";
+  const fillStatus = fillJob?.status ?? null;
+  const liveJobActive = fillStatus === "queued" || fillStatus === "running" || fillStatus === "review";
+
+  const applyLiveJobUpdate = useCallback(
+    (raw: unknown) => {
+      const job = normalizeFillJob(raw);
+      if (!job) return;
+      setFillJob((current) =>
+        current?.id === job.id && current.status !== "done" && current.status !== "error" ? job : current,
+      );
+    },
+    [normalizeFillJob],
+  );
 
   useEffect(() => {
     if (!liveJobId || !liveJobActive) return;
     const es = new EventSource(`${crossApiBase}/api/fill/${liveJobId}/stream`);
     es.onmessage = (event) => {
       try {
-        const parsed = JSON.parse(event.data);
-        const data = normalizeFillJob(parsed);
-        if (data) setFillJob(data);
+        applyLiveJobUpdate(JSON.parse(event.data));
       } catch {
         // ignore malformed event payloads
       }
@@ -761,7 +771,11 @@ export function useScanwordFill({
     return () => {
       es.close();
     };
-  }, [crossApiBase, liveJobActive, liveJobId, normalizeFillJob]);
+  }, [applyLiveJobUpdate, crossApiBase, liveJobActive, liveJobId]);
+
+  useEffect(() => {
+    if (fillStatus === "done" || fillStatus === "error") setReviewOpen(false);
+  }, [fillStatus]);
 
   useEffect(() => {
     if (!liveJobId || !liveJobActive) return;
@@ -771,8 +785,7 @@ export function useScanwordFill({
         const res = await fetch(`${crossApiBase}/api/fill/${liveJobId}`);
         if (!res.ok || !active) return;
         const data = await res.json();
-        const job = normalizeFillJob(data);
-        if (job) setFillJob(job);
+        if (active) applyLiveJobUpdate(data);
       } catch {
         // ignore polling errors
       }
@@ -782,7 +795,7 @@ export function useScanwordFill({
       active = false;
       clearInterval(interval);
     };
-  }, [crossApiBase, liveJobActive, liveJobId, normalizeFillJob]);
+  }, [applyLiveJobUpdate, crossApiBase, liveJobActive, liveJobId]);
 
   useEffect(() => {
     if (!fillJob?.id || fillJob.status !== "review") return;
@@ -1263,7 +1276,6 @@ export function useScanwordFill({
     ],
   );
 
-  const fillStatus = fillJob?.status ?? null;
   const fillProgress = fillJob?.progress ?? 0;
   const fillCompleted = fillJob?.completedTemplates ?? null;
   const fillTotal = fillJob?.totalTemplates ?? null;

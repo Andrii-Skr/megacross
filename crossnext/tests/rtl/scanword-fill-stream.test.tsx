@@ -60,17 +60,20 @@ describe("fill status stream", () => {
       { initialProps: { issueId: "1" } },
     );
     await waitFor(() => expect(result.current.fillJob?.id).toBe("1"));
+    const firstStream = Stream.instances[0];
     let request: Promise<void>;
     act(() => {
       request = action === "start" ? result.current.handleFillStart() : result.current.regenerateTemplate("tpl-1");
     });
     rerender({ issueId: "2" });
     await waitFor(() => expect(result.current.fillJob?.id).toBe("2"));
+    act(() => firstStream.onmessage?.({ data: JSON.stringify({ id: "1", status: "done", archiveReady: true }) }));
     await act(async () => {
       resolveResponse(new Response(JSON.stringify({ id: "old-result", status: "running", progress: 10 })));
       await request;
     });
     expect(result.current.fillJob?.id).toBe("2");
+    expect(result.current.archiveUrl).toBeNull();
   });
 
   it("allows native reconnection after a transient stream error and closes on completion", async () => {
@@ -93,5 +96,44 @@ describe("fill status stream", () => {
     await waitFor(() => expect(result.current.fillStatus).toBe("done"));
     expect(stream.close).toHaveBeenCalledOnce();
     unmount();
+  });
+
+  it("makes the editor's archive available to a scanword author with an open review", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const payload = String(input).endsWith("/review")
+          ? { version: 1, issue: { issueId: "1" }, templates: [] }
+          : { id: "1", status: "review", progress: 100, archiveReady: false };
+        return new Response(JSON.stringify(payload));
+      }),
+    );
+    const { result } = renderHook(() =>
+      useScanwordFill({
+        canCreateVectors: false,
+        selectedEditionId: 1,
+        selectedIssueId: "1",
+        selectedTemplateId: 1,
+        filesSignature: "files",
+        crossApiBase: "/api/cross",
+        templateSetup: null,
+        t: ((key: string) => key) as Parameters<typeof useScanwordFill>[0]["t"],
+      }),
+    );
+
+    await waitFor(() => expect(result.current.fillStatus).toBe("review"));
+    expect(Stream.instances).toHaveLength(1);
+    expect(result.current.archiveUrl).toBeNull();
+    act(() => result.current.setReviewOpen(true));
+    expect(result.current.reviewOpen).toBe(true);
+
+    act(() => {
+      const stream = Stream.instances[0];
+      stream.onmessage?.({ data: JSON.stringify({ id: "1", status: "done", progress: 100, archiveReady: true }) });
+      stream.onmessage?.({ data: JSON.stringify({ id: "1", status: "review", progress: 100, archiveReady: false }) });
+    });
+
+    expect(result.current.reviewOpen).toBe(false);
+    expect(result.current.archiveUrl).toBe("/api/cross/api/fill/1/archive");
   });
 });

@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { generateWordImage, ImageGenerationError } from "@/lib/ai/providers/openaiImage";
-import { Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
+import { getImageWriteAccess } from "@/lib/reviewImageAccess";
 import { storeWordImage } from "@/lib/storeWordImage";
 import { getNumericUserId } from "@/lib/user";
 import { apiRoute } from "@/utils/appRoute";
@@ -17,16 +17,34 @@ const schema = z.object({
 });
 
 export const POST = apiRoute<z.infer<typeof schema>, { id: string }>(
-  async (_req, body, params, user) => {
+  async (req, body, params, user) => {
+    const access = await getImageWriteAccess(req, user);
+    if (!access) return NextResponse.json({ success: false, errorCode: "FORBIDDEN" }, { status: 403 });
     if (!/^[1-9]\d*$/.test(params.id)) {
       return NextResponse.json({ success: false, errorCode: "INVALID_WORD_ID" }, { status: 400 });
     }
     const wordId = BigInt(params.id);
     const word = await prisma.word_v.findFirst({
-      where: { id: wordId, is_deleted: false },
+      where: { id: wordId, is_deleted: false, ...access.wordConstraints },
       select: { word_text: true, imageGeneratedAt: true },
     });
     if (!word) return NextResponse.json({ success: false, errorCode: "WORD_NOT_FOUND" }, { status: 404 });
+
+    if (access.scope === "review") {
+      const { width, height } = access.photoArea;
+      if (body.targetWidth !== width || body.targetHeight !== height) {
+        return NextResponse.json({ success: false, errorCode: "INVALID_TARGET_DIMENSIONS" }, { status: 400 });
+      }
+      if (access.originalWordId !== params.id || access.originalDefinition !== body.definition) {
+        const definitions = await prisma.opred_v.findMany({
+          where: { word_id: wordId, is_deleted: false },
+          select: { text_opr: true },
+        });
+        if (!definitions.some((definition) => definition.text_opr.trim() === body.definition)) {
+          return NextResponse.json({ success: false, errorCode: "FORBIDDEN" }, { status: 403 });
+        }
+      }
+    }
 
     try {
       const image = await generateWordImage({ word: word.word_text, ...body });
@@ -46,5 +64,5 @@ export const POST = apiRoute<z.infer<typeof schema>, { id: string }>(
       throw error;
     }
   },
-  { schema, requireAuth: true, permissions: [Permissions.DictionaryWrite] },
+  { schema, requireAuth: true },
 );

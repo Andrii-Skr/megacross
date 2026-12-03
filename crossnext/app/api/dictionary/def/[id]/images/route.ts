@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/auth";
 import {
-  canEditDefinitionImages,
   canReadDictionaryImages,
   definitionImageError,
   findImageDefinition,
@@ -11,6 +10,7 @@ import {
   storeDefinitionImages,
 } from "@/lib/definitionImages";
 import { readWordImageUpload } from "@/lib/readWordImageUpload";
+import { getImageWriteAccess } from "@/lib/reviewImageAccess";
 import { getNumericUserId } from "@/lib/user";
 import { apiRoute } from "@/utils/appRoute";
 
@@ -29,14 +29,15 @@ export const GET = apiRoute<unknown, { id: string }>(
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions);
   if (!session?.user) return definitionImageError(401, "UNAUTHORIZED");
-  if (!(await canEditDefinitionImages(session.user.role ?? null))) return definitionImageError(403, "FORBIDDEN");
 
-  const id = parseDefinitionImageId((await params).id);
-  if (id === null) return definitionImageError(400, "INVALID_DEFINITION_ID");
   try {
-    const definition = await findImageDefinition(id);
+    const access = await getImageWriteAccess(req, session.user);
+    if (!access) return definitionImageError(403, "FORBIDDEN");
+    const id = parseDefinitionImageId((await params).id);
+    if (id === null) return definitionImageError(400, "INVALID_DEFINITION_ID");
+    const definition = await findImageDefinition(id, access.wordConstraints);
     if (!definition) return definitionImageError(404, "DEFINITION_NOT_FOUND");
-    const upload = await readWordImageUpload(req);
+    const upload = await readWordImageUpload(req, access.photoArea);
     if (upload instanceof NextResponse) return upload;
     return await storeDefinitionImages({
       opredId: id,

@@ -14,8 +14,6 @@ import {
   writeWordImageFile,
 } from "@/lib/scanwordWordImages";
 
-export const definitionImagePermissions = { permissions: [Permissions.DictionaryWrite] };
-
 export async function canEditDefinitionImages(role: string | null) {
   return hasPermissionAsync(role, Permissions.DictionaryWrite);
 }
@@ -40,17 +38,29 @@ const imageOrder = [
   { id: "desc" },
 ] satisfies Prisma.ScanwordDefinitionImageOrderByWithRelationInput[];
 
-export async function findImageDefinition(id: bigint) {
+type WordConstraints = { langId: number; length: number };
+
+function activeDefinitionScope(wordConstraints?: WordConstraints) {
+  return wordConstraints
+    ? { ...activeDefinition, word_v: { ...activeDefinition.word_v, ...wordConstraints } }
+    : activeDefinition;
+}
+
+export async function findImageDefinition(id: bigint, wordConstraints?: WordConstraints) {
   return prisma.opred_v.findUnique({
-    where: { id, ...activeDefinition },
+    where: { id, ...activeDefinitionScope(wordConstraints) },
     select: { id: true, word_id: true, text_opr: true, word_v: { select: { word_text: true } } },
   });
 }
 
-export async function findDefinitionImage(opredId: bigint, id: bigint) {
+export function definitionImageWhere(opredId: bigint, id: bigint, wordConstraints?: WordConstraints) {
+  return { id, opredId, definition: activeDefinitionScope(wordConstraints) };
+}
+
+export async function findDefinitionImage(opredId: bigint, id: bigint, wordConstraints?: WordConstraints) {
   return prisma.scanwordDefinitionImage.findUnique({
-    where: { id, opredId, definition: activeDefinition },
-    select: { id: true, mimeType: true, storageRelPath: true },
+    where: definitionImageWhere(opredId, id, wordConstraints),
+    select: { id: true, mimeType: true, storageRelPath: true, width: true, height: true },
   });
 }
 

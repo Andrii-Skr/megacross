@@ -106,6 +106,34 @@ describe("authenticated fill proxy", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("serves the completed archive of a scanwordist's own issue", async () => {
+    setAuthed({ id: "12", role: "SCANWORDIST" });
+    prisma.scanwordFillJob.findFirst.mockResolvedValueOnce({ id: 7n });
+    const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(zipBytes, {
+        headers: {
+          "content-type": "application/zip",
+          "content-disposition": 'attachment; filename="scanwords_7.zip"',
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const archivePath = "api/fill/7/archive";
+    const response = await GET(makeReq("GET", `http://localhost/api/cross/${archivePath}`), context(archivePath));
+
+    expect(prisma.scanwordFillJob.findFirst).toHaveBeenCalledWith({
+      where: { id: 7n, issue: { createdBy: 12, deletedAt: null, edition: { deletedAt: null } } },
+      select: { id: true },
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-disposition")).toBe('attachment; filename="scanwords_7.zip"');
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(zipBytes);
+  });
+
   it.each(["stream", "archive"])("streams %s bodies and preserves download/event headers", async (kind) => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response("payload", {

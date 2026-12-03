@@ -1,6 +1,6 @@
 "use client";
 
-import { NUMBERED_CLUE_NUMBERS } from "@megacross/cross-clues";
+import { getPhotoAreaSize, NUMBERED_CLUE_NUMBERS } from "@megacross/cross-clues";
 import {
   ArrowDown,
   ArrowUp,
@@ -45,7 +45,6 @@ import type {
   FillDefinitionLimits,
   FillFinalizePayload,
   FillMaskCandidate,
-  FillPhotoAreaBounds,
   FillReviewDefinitionOption,
   FillReviewPayload,
   FillReviewSlot,
@@ -136,6 +135,7 @@ type FillReviewDialogProps = {
   loading: boolean;
   finalizing: boolean;
   canWriteDictionary?: boolean;
+  canManageReviewImages?: boolean;
   error: string | null;
   onFinalize: (payload: FillFinalizePayload) => Promise<void>;
   onRequestCandidates: (params: {
@@ -324,17 +324,9 @@ function buildWordOptions(row: EditableSlot, candidates: FillMaskCandidate[]): W
   return [...byKey.values()];
 }
 
-function buildPhotoAreaSize(bounds: FillPhotoAreaBounds | null | undefined): { width: number; height: number } | null {
-  if (!bounds) return null;
-  const width = bounds.maxCol - bounds.minCol + 1;
-  const height = bounds.maxRow - bounds.minRow + 1;
-  if (!(width > 0) || !(height > 0)) return null;
-  return { width, height };
-}
-
 function isEffectivePhotoDefinition(template: FillReviewTemplate, slot: FillReviewSlot): boolean {
   if (slot.isPhotoDefinition !== true) return false;
-  const photoAreaSize = buildPhotoAreaSize(slot.photoAreaBounds);
+  const photoAreaSize = getPhotoAreaSize(slot.photoAreaBounds);
   if (!photoAreaSize || photoAreaSize.width * photoAreaSize.height <= 1) return false;
   if (!slot.clueCell) return true;
   const clueGroup = template.clueGroups.find((group) => group.key === slot.clueCell?.key) ?? null;
@@ -577,11 +569,13 @@ export function FillReviewDialog({
   loading,
   finalizing,
   canWriteDictionary = true,
+  canManageReviewImages = canWriteDictionary,
   error,
   onFinalize,
   onRequestCandidates,
 }: FillReviewDialogProps) {
   const t = useTranslations();
+  const canManageImages = canManageReviewImages && (canWriteDictionary || reviewJobId != null);
   const rowErrorIdPrefix = useId();
   const [reviewTab, setReviewTab] = useState<ReviewListTab>("byTemplate");
   const [allRowsSortField, setAllRowsSortField] = useState<ReviewListSortField>("word");
@@ -1481,7 +1475,7 @@ export function FillReviewDialog({
       row: EditableSlot,
       operation: { type: "upload" | "generate" | "delete"; url: string; init: RequestInit; deletedId?: string },
     ) => {
-      if (!row.wordId || imageMutationPendingRef.current) return;
+      if (!canManageImages || !row.wordId || imageMutationPendingRef.current) return;
       imageMutationPendingRef.current = true;
       imageMutationVersionRef.current += 1;
       const epoch = imageOperationEpochRef.current;
@@ -1497,7 +1491,12 @@ export function FillReviewDialog({
             ? "scanwordsReviewImageUploadError"
             : "scanwordsReviewImageGenerateError";
       try {
-        const response = await fetch(operation.url, operation.init);
+        const reviewQuery =
+          !canWriteDictionary && reviewJobId
+            ? new URLSearchParams({ reviewJobId, templateKey, slotId: String(row.slotId) })
+            : null;
+        const url = reviewQuery ? `${operation.url}?${reviewQuery}` : operation.url;
+        const response = await fetch(url, operation.init);
         const payload = (await response.json().catch(() => ({}))) as WordImageUploadErrorPayload & {
           image?: WordImageOption;
         };
@@ -1524,7 +1523,7 @@ export function FillReviewDialog({
         setImageGeneratingRowKey(null);
       }
     },
-    [applyRowImageChange, setRowImageError, t],
+    [applyRowImageChange, canManageImages, canWriteDictionary, reviewJobId, setRowImageError, t],
   );
 
   const applyNewWord = useCallback(
@@ -1905,7 +1904,7 @@ export function FillReviewDialog({
     const imageCollectionUrl = row.wordId
       ? rowImageCollectionUrl(row.wordId, imageScope === "definition" ? row.opredId : null)
       : null;
-    const photoAreaSize = buildPhotoAreaSize(slot.photoAreaBounds);
+    const photoAreaSize = getPhotoAreaSize(slot.photoAreaBounds);
     const imageError = imageErrorByRowKey[rowKey] ?? null;
     const imageBusy = imageBusyRowKey != null;
     const fileInputId = `${rowKey}-image-upload`;
@@ -2439,7 +2438,7 @@ export function FillReviewDialog({
                           })
                         : t("scanwordsReviewImageAreaUnknown")}
                     </div>
-                    {canWriteDictionary && (
+                    {canManageImages && (
                       <div className="flex flex-wrap items-center gap-2">
                         {row.wordId && row.opredId && (
                           <Select
@@ -2611,7 +2610,7 @@ export function FillReviewDialog({
                                       >
                                         {image.fileName}
                                       </button>
-                                      {canWriteDictionary && (
+                                      {canManageImages && (
                                         <Button
                                           type="button"
                                           size="sm"

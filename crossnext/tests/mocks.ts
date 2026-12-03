@@ -73,6 +73,7 @@ export const prisma = {
     findFirst: vi.fn(),
     create: vi.fn(),
     delete: vi.fn(),
+    deleteMany: vi.fn(),
   },
   scanwordDefinitionImage: {
     findMany: vi.fn(),

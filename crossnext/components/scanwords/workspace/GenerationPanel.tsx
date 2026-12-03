@@ -185,35 +185,35 @@ export function GenerationPanel({
                   </div>
                 )}
                 {fillJob.error && <div className="text-destructive">{templateErrorText(fillJob.error)}</div>}
-                {archiveUrl && (
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
-                    <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                      <Checkbox
-                        id={latestArchiveOnlyCheckboxId}
-                        className="size-4"
-                        checked={latestArchiveOnly}
-                        aria-label={t("scanwordsFillDownloadLatestOnly")}
-                        onCheckedChange={(checked) => onLatestArchiveOnlyChange(checked === true)}
-                      />
-                      <label htmlFor={latestArchiveOnlyCheckboxId} className="cursor-pointer">
-                        {t("scanwordsFillDownloadLatestOnly")}
-                      </label>
-                    </div>
-                    {latestArchiveOnly ? (
-                      <Button asChild variant="outline" className="bg-background sm:w-auto">
-                        <a href={archiveUrl}>{t("scanwordsFillDownload")}</a>
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="bg-background sm:w-auto"
-                        onClick={onOpenArchivesDialog}
-                      >
-                        {t("scanwordsFillDownload")}
-                      </Button>
-                    )}
-                  </div>
+              </div>
+            )}
+            {archiveUrl && (
+              <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
+                <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                  <Checkbox
+                    id={latestArchiveOnlyCheckboxId}
+                    className="size-4"
+                    checked={latestArchiveOnly}
+                    aria-label={t("scanwordsFillDownloadLatestOnly")}
+                    onCheckedChange={(checked) => onLatestArchiveOnlyChange(checked === true)}
+                  />
+                  <label htmlFor={latestArchiveOnlyCheckboxId} className="cursor-pointer">
+                    {t("scanwordsFillDownloadLatestOnly")}
+                  </label>
+                </div>
+                {latestArchiveOnly ? (
+                  <Button asChild variant="outline" className="bg-background sm:w-auto">
+                    <a href={archiveUrl}>{t("scanwordsFillDownload")}</a>
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="bg-background sm:w-auto"
+                    onClick={onOpenArchivesDialog}
+                  >
+                    {t("scanwordsFillDownload")}
+                  </Button>
                 )}
               </div>
             )}

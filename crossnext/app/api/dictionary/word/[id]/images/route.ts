@@ -2,10 +2,10 @@ import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/auth";
-import { hasPermissionAsync, Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
 import { canReadDictionaryImages, listDefinitionImages } from "@/lib/definitionImages";
 import { readWordImageUpload } from "@/lib/readWordImageUpload";
+import { getImageWriteAccess } from "@/lib/reviewImageAccess";
 import { isScanwordist } from "@/lib/roles";
 import { isMissingWordImagesRelationError } from "@/lib/scanwordWordImages";
 import { storeWordImage, toImageDto } from "@/lib/storeWordImage";
@@ -15,12 +15,10 @@ function error(status: number, message: string, errorCode: string) {
   return NextResponse.json({ success: false, message, errorCode }, { status });
 }
 
-async function ensureAuthorized(access: "read" | "write") {
+async function ensureReadAuthorized() {
   const session = await getServerSession(authOptions);
   const role = (session?.user as { role?: string | null } | null)?.role ?? null;
-  const allowed = await (access === "read"
-    ? canReadDictionaryImages(role)
-    : hasPermissionAsync(role, Permissions.DictionaryWrite));
+  const allowed = await canReadDictionaryImages(role);
   if (!session || !allowed) {
     return { session: null, response: error(session ? 403 : 401, "Unauthorized", "UNAUTHORIZED") };
   }
@@ -36,7 +34,7 @@ async function parseWordId(raw: string): Promise<bigint | null> {
 }
 
 export async function GET(req: Request, context: { params: Promise<{ id: string }> }) {
-  const auth = await ensureAuthorized("read");
+  const auth = await ensureReadAuthorized();
   if (auth.response) return auth.response;
 
   const { id } = await context.params;
@@ -93,35 +91,32 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
 }
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
-  const auth = await ensureAuthorized("write");
-  if (auth.response) return auth.response;
+  const session = await getServerSession(authOptions);
+  if (!session?.user) return error(401, "Unauthorized", "UNAUTHORIZED");
 
-  const { id } = await context.params;
-  const wordId = await parseWordId(id);
-  if (wordId == null) {
-    return error(400, "Invalid word id", "INVALID_WORD_ID");
-  }
-
-  let word: { id: bigint } | null;
+  let wordId: bigint | null;
+  let access: Awaited<ReturnType<typeof getImageWriteAccess>>;
   try {
-    word = await prisma.word_v.findFirst({
-      where: { id: wordId, is_deleted: false },
+    access = await getImageWriteAccess(req, session.user);
+    if (!access) return error(403, "Forbidden", "FORBIDDEN");
+    wordId = await parseWordId((await context.params).id);
+    if (wordId === null) return error(400, "Invalid word id", "INVALID_WORD_ID");
+    const word = await prisma.word_v.findFirst({
+      where: { id: wordId, is_deleted: false, ...access.wordConstraints },
       select: { id: true },
     });
+    if (!word) return error(404, "Word not found", "WORD_NOT_FOUND");
   } catch (dbError) {
     console.error("Word image upload failed while reading the word", dbError);
     return error(500, "Failed to read word data", "UPLOAD_DB_READ_FAILED");
   }
-  if (!word) {
-    return error(404, "Word not found", "WORD_NOT_FOUND");
-  }
 
-  const upload = await readWordImageUpload(req);
+  const upload = await readWordImageUpload(req, access.photoArea);
   if (upload instanceof NextResponse) return upload;
 
   return storeWordImage({
     wordId,
     ...upload,
-    createdBy: getNumericUserId(auth.session?.user as { id?: string | number | null } | null),
+    createdBy: getNumericUserId(session.user),
   });
 }

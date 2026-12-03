@@ -27,6 +27,7 @@ export function ScanwordsWorkspace(props: ScanwordsWorkspaceProps) {
   const {
     canCreateVectors,
     canWriteDictionary,
+    canManageReviewImages,
     selectedEdition,
     selectedIssue,
     templates,
@@ -352,6 +353,7 @@ export function ScanwordsWorkspace(props: ScanwordsWorkspaceProps) {
             <FillReviewDialog
               canFinalize={canCreateVectors}
               canWriteDictionary={canWriteDictionary}
+              canManageReviewImages={canManageReviewImages}
               open={fill.reviewOpen}
               onOpenChange={fill.setReviewOpen}
               reviewJobId={fill.fillJob?.id ?? null}

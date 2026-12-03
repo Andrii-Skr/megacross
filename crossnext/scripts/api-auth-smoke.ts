@@ -238,8 +238,7 @@ function hasAuthGuard(content: string): boolean {
     /getToken\s*\(/.test(content) ||
     /getValidatedSessionToken\s*\(/.test(content) ||
     content.includes('from "@/lib/templateJobRoute"') ||
-    (/\bapiRoute\b/.test(content) &&
-      /\broles:\s*\[\s*["']\w|\bpermissions:\s*\[\s*Permissions\.|\bdefinitionImagePermissions\b/.test(content)) ||
+    (/\bapiRoute\b/.test(content) && /\broles:\s*\[\s*["']\w|\bpermissions:\s*\[\s*Permissions\./.test(content)) ||
     /NextAuth\s*\(/.test(content)
   );
 }

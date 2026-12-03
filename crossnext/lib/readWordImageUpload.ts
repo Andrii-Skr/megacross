@@ -7,6 +7,7 @@ import {
   normalizeTargetBounds,
   SCANWORD_WORD_IMAGE_MAX_BYTES,
   sanitizeUploadFileName,
+  type WordImageTargetBounds,
 } from "@/lib/scanwordWordImages";
 
 const rasterMimeTypes: Record<string, string> = {
@@ -31,7 +32,7 @@ function isUploadedFile(value: FormDataEntryValue | null): value is File {
   );
 }
 
-export async function readWordImageUpload(req: Request) {
+export async function readWordImageUpload(req: Request, reviewArea?: WordImageTargetBounds) {
   let form: FormData;
   try {
     form = await req.formData();
@@ -80,10 +81,12 @@ export async function readWordImageUpload(req: Request) {
 
   const targetWidth = form.get("targetWidth");
   const targetHeight = form.get("targetHeight");
-  const targetBounds = normalizeTargetBounds({
-    width: typeof targetWidth === "string" ? targetWidth : null,
-    height: typeof targetHeight === "string" ? targetHeight : null,
-  });
+  const targetBounds =
+    reviewArea ??
+    normalizeTargetBounds({
+      width: typeof targetWidth === "string" ? targetWidth : null,
+      height: typeof targetHeight === "string" ? targetHeight : null,
+    });
   if (targetBounds && !isAspectRatioAllowed({ width, height }, targetBounds)) {
     return error(422, "Image aspect ratio does not match the cluster area", "UPLOAD_IMAGE_BAD_RATIO", {
       imageWidth: width,

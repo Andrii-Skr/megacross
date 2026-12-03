@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/auth";
-import { hasPermissionAsync, Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
+import { getImageWriteAccess } from "@/lib/reviewImageAccess";
 import {
   buildWordImageAbsolutePath,
+  isAspectRatioAllowed,
   isMissingWordImagesRelationError,
   SCANWORD_WORD_IMAGES_NOT_READY_MESSAGE,
   safeUnlink,
@@ -12,16 +13,6 @@ import {
 
 function error(status: number, message: string, errorCode: string) {
   return NextResponse.json({ success: false, message, errorCode }, { status });
-}
-
-async function ensureAuthorized() {
-  const session = await getServerSession(authOptions);
-  const role = (session?.user as { role?: string | null } | null)?.role ?? null;
-  const allowed = await hasPermissionAsync(role, Permissions.DictionaryWrite);
-  if (!session || !allowed) {
-    return error(session ? 403 : 401, "Unauthorized", "UNAUTHORIZED");
-  }
-  return null;
 }
 
 function parseBigIntSafe(raw: string): bigint | null {
@@ -32,9 +23,11 @@ function parseBigIntSafe(raw: string): bigint | null {
   }
 }
 
-export async function DELETE(_req: Request, context: { params: Promise<{ id: string; imageId: string }> }) {
-  const authError = await ensureAuthorized();
-  if (authError) return authError;
+export async function DELETE(req: Request, context: { params: Promise<{ id: string; imageId: string }> }) {
+  const session = await getServerSession(authOptions);
+  if (!session?.user) return error(401, "Unauthorized", "UNAUTHORIZED");
+  const access = await getImageWriteAccess(req, session.user);
+  if (!access) return error(403, "Forbidden", "FORBIDDEN");
 
   const { id, imageId } = await context.params;
   const wordId = parseBigIntSafe(id);
@@ -43,35 +36,33 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
     return error(400, "Invalid image id", "INVALID_IMAGE_ID");
   }
 
-  let image: { id: bigint; storageRelPath: string } | null = null;
+  const where = {
+    id: parsedImageId,
+    wordId,
+    ...(access.wordConstraints && { word: { is_deleted: false, ...access.wordConstraints } }),
+  };
   try {
-    image = await prisma.scanwordWordImage.findFirst({
-      where: {
-        id: parsedImageId,
-        wordId,
-      },
+    const image = await prisma.scanwordWordImage.findFirst({
+      where,
       select: {
-        id: true,
         storageRelPath: true,
+        width: true,
+        height: true,
       },
     });
+    if (!image || (access.photoArea && !isAspectRatioAllowed(image, access.photoArea))) {
+      return error(404, "Image not found", "IMAGE_NOT_FOUND");
+    }
+    if (access.scope === "review") {
+      const deleted = await prisma.scanwordWordImage.deleteMany({ where });
+      if (!deleted.count) return error(404, "Image not found", "IMAGE_NOT_FOUND");
+    } else {
+      await prisma.scanwordWordImage.delete({ where: { id: parsedImageId } });
+    }
+    await safeUnlink(buildWordImageAbsolutePath(image.storageRelPath));
+    return NextResponse.json({ success: true, id: imageId });
   } catch (dbError) {
     if (!isMissingWordImagesRelationError(dbError)) throw dbError;
     return error(503, SCANWORD_WORD_IMAGES_NOT_READY_MESSAGE, "WORD_IMAGE_STORAGE_NOT_READY");
   }
-  if (!image) {
-    return error(404, "Image not found", "IMAGE_NOT_FOUND");
-  }
-
-  try {
-    await prisma.scanwordWordImage.delete({
-      where: { id: parsedImageId },
-    });
-  } catch (dbError) {
-    if (!isMissingWordImagesRelationError(dbError)) throw dbError;
-    return error(503, SCANWORD_WORD_IMAGES_NOT_READY_MESSAGE, "WORD_IMAGE_STORAGE_NOT_READY");
-  }
-  await safeUnlink(buildWordImageAbsolutePath(image.storageRelPath));
-
-  return NextResponse.json({ success: true, id: imageId });
 }

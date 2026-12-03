@@ -9,6 +9,26 @@ const { sharpMetadataMock } = vi.hoisted(() => ({
   sharpMetadataMock: vi.fn(),
 }));
 
+const reviewPhotoJob = {
+  reviewData: {
+    version: 1,
+    templates: [
+      {
+        key: "grid",
+        langId: 4,
+        slots: [
+          {
+            slotId: 0,
+            len: 3,
+            isPhotoDefinition: true,
+            photoAreaBounds: { minRow: 0, maxRow: 1, minCol: 0, maxCol: 0 },
+          },
+        ],
+      },
+    ],
+  },
+};
+
 vi.mock("node:fs/promises", () => ({
   default: { mkdir: vi.fn(), writeFile: vi.fn(), rename: vi.fn(), access: vi.fn(), unlink: vi.fn() },
 }));
@@ -54,7 +74,7 @@ describe("/api/dictionary/word/[id]/images", () => {
     ]);
   });
 
-  it("allows a scanwordist to list active word images without uploading or deleting them", async () => {
+  it("allows a scanwordist to list active word images and denies direct uploads or deletes", async () => {
     setAuthed({ id: "17", role: "SCANWORDIST" });
     const url = "http://localhost/api/dictionary/word/10/images";
     const context = makeCtx({ id: "10" });
@@ -68,6 +88,39 @@ describe("/api/dictionary/word/[id]/images", () => {
       (await DELETE(new Request(`${url}/5`, { method: "DELETE" }), makeCtx({ id: "10", imageId: "5" }))).status,
     ).toBe(403);
     expect(prisma.scanwordWordImage.delete).not.toHaveBeenCalled();
+    expect(prisma.scanwordWordImage.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("validates review photo uploads with the stored slot bounds instead of the submitted ones", async () => {
+    setAuthed({ id: "17", role: "SCANWORDIST" });
+    prisma.scanwordFillJob.findFirst.mockResolvedValue(reviewPhotoJob);
+    prisma.word_v.findFirst.mockResolvedValue({ id: 10n });
+    prisma.scanwordWordImage.findUnique.mockResolvedValue({
+      id: 5n,
+      wordId: 10n,
+      fileName: "cat.png",
+      mimeType: "image/png",
+      width: 250,
+      height: 500,
+      aspectRatio: 0.5,
+    });
+    const form = new FormData();
+    const file = new File([new Uint8Array([1, 2, 3])], "cat.png", { type: "image/png" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([1, 2, 3]).buffer });
+    form.append("file", file);
+    form.append("targetWidth", "3");
+    form.append("targetHeight", "1");
+    const url = "http://localhost/api/dictionary/word/10/images?reviewJobId=52&templateKey=grid&slotId=0";
+    const request = { url, formData: async () => form } as Request;
+    const context = makeCtx({ id: "10" });
+
+    expect((await POST(request, context)).status).toBe(422);
+    expect(prisma.scanwordWordImage.findUnique).not.toHaveBeenCalled();
+    sharpMetadataMock.mockResolvedValue({ width: 250, height: 500 });
+    expect((await POST(request, context)).status).toBe(200);
+    expect(prisma.word_v.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 10n, is_deleted: false, length: 3, langId: 4 } }),
+    );
   });
 
   it("returns empty image list when migration is not applied yet", async () => {
@@ -321,6 +374,29 @@ describe("/api/dictionary/word/[id]/images", () => {
     expect(prisma.scanwordWordImage.delete).toHaveBeenCalledWith({
       where: { id: 5n },
     });
+  });
+
+  it("scopes scanwordist image deletion to an owned review photo slot and a compatible image", async () => {
+    setAuthed({ id: "17", role: "SCANWORDIST" });
+    const url = "http://localhost/api/dictionary/word/10/images/5?reviewJobId=52&templateKey=grid&slotId=";
+    const context = makeCtx({ id: "10", imageId: "5" });
+    const deleteImage = (slotId = 0) => DELETE(new Request(`${url}${slotId}`, { method: "DELETE" }), context);
+    prisma.scanwordFillJob.findFirst.mockResolvedValueOnce(null).mockResolvedValue(reviewPhotoJob);
+    expect((await deleteImage()).status).toBe(403);
+    expect((await deleteImage(1)).status).toBe(403);
+    prisma.scanwordWordImage.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ width: 250, height: 250 });
+    expect((await deleteImage()).status).toBe(404);
+    expect((await deleteImage()).status).toBe(404);
+    expect(prisma.scanwordWordImage.deleteMany).not.toHaveBeenCalled();
+
+    prisma.scanwordWordImage.findFirst.mockResolvedValue({ storageRelPath: "10/abc.png", width: 250, height: 500 });
+    prisma.scanwordWordImage.deleteMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    expect((await deleteImage()).status).toBe(200);
+    expect((await deleteImage()).status).toBe(404);
+    expect(prisma.scanwordWordImage.deleteMany).toHaveBeenCalledWith({
+      where: { id: 5n, wordId: 10n, word: { is_deleted: false, length: 3, langId: 4 } },
+    });
+    expect(prisma.scanwordWordImage.delete).not.toHaveBeenCalled();
   });
 
   it("returns 503 on upload when image storage table is missing", async () => {

@@ -75,6 +75,13 @@ describe("GenerationPanel", () => {
     expect(screen.getByText("boom")).toBeInTheDocument();
   });
 
+  it("exposes a completed archive even before the current job details are loaded", () => {
+    const archiveUrl = "/api/cross/api/fill/42/archive?file=scanwords_42.zip";
+    renderPanel({ ...baseProps, fillJob: null, fillStatus: null, archiveUrl });
+
+    expect(screen.getByRole("link", { name: "scanwordsFillDownload" })).toHaveAttribute("href", archiveUrl);
+  });
+
   it("uses confirm flow before restarting while in review", async () => {
     renderPanel({ ...baseProps, fillStatus: "review", reviewAvailable: true });
 

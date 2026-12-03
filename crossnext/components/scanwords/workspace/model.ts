@@ -447,6 +447,7 @@ export function buildTemplateSetupPayload(templates: TemplateSetupTemplate[]): T
 export type ScanwordsWorkspaceProps = {
   canCreateVectors: boolean;
   canWriteDictionary: boolean;
+  canManageReviewImages: boolean;
   selectedEdition: Edition | null;
   selectedIssue: Issue | null;
   templates: DictionaryTemplateItem[];

@@ -17,7 +17,8 @@ export async function generateMetadata() {
 export default async function ScanwordsPage() {
   const session = await requirePageSession("/scanwords");
   if (!(await canAccessScanwordWorkspace(session.user.role))) notFound();
-  const isEditionAdmin = !isScanwordist(session.user.role);
+  const isScanwordAuthor = isScanwordist(session.user.role);
+  const isEditionAdmin = !isScanwordAuthor;
   const [editions, canWriteDictionary] = await Promise.all([
     prisma.edition.findMany({
       where: { deletedAt: null },
@@ -53,6 +54,7 @@ export default async function ScanwordsPage() {
       canManageEditions={isEditionAdmin}
       canCreateVectors={isEditionAdmin}
       canWriteDictionary={canWriteDictionary}
+      canManageReviewImages={isScanwordAuthor || canWriteDictionary}
       selectionStorageKey={`scanwords:workspaceSelection:${session.user.id}`}
     />
   );
