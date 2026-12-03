@@ -175,16 +175,12 @@
 
 /*
  * Chrome 109 cannot use Tailwind 4's color-mix() override, so custom theme
- * opacity utilities fall back to an opaque destructive color. Keep only the
- * fill-review error backgrounds in broadly supported RGB syntax.
+ * opacity utilities fall back to an opaque destructive color. Use explicit
+ * RGB alpha for scanword error highlights.
  */
 .fill-review-error-row-bg {
   background-color: rgb(230 44 43 / 0.15);
   box-shadow: inset 4px 0 0 rgb(230 44 43);
-}
-
-.fill-review-error-panel-bg {
-  background-color: rgb(230 44 43 / 0.05);
 }
 
 .dark .fill-review-error-row-bg {
@@ -192,8 +188,20 @@
   box-shadow: inset 4px 0 0 rgb(255 101 104);
 }
 
-.dark .fill-review-error-panel-bg {
-  background-color: rgb(255 101 104 / 0.05);
+.fill-review-error-panel-bg,
+.scanwords-parse-error-panel {
+  --error-panel-rgb: 230 44 43;
+  background-color: rgb(var(--error-panel-rgb) / 0.05);
+}
+
+.dark .fill-review-error-panel-bg,
+.dark .scanwords-parse-error-panel {
+  --error-panel-rgb: 255 101 104;
+}
+
+.scanwords-parse-error-panel {
+  border-color: rgb(var(--error-panel-rgb) / 0.4);
+  color: rgb(var(--error-panel-rgb));
 }
 
 /* Mobile portrait typography tweaks for dictionary list */

@@ -3,6 +3,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { buildNumberedClueCells } from "@megacross/cross-clues";
+import { CLUE_MAP } from "@megacross/cross-format";
 import {
   isValidStorageName,
   resolveIssueStorageDirectory,
@@ -138,6 +139,7 @@ const PREVIEW_ARROW_FILES: Record<number, string> = {
   4: "04.svg",
   5: "05.svg",
   6: "06.svg",
+  7: "07.svg",
   8: "08.svg",
   16: "10.svg",
   24: "18.svg",
@@ -145,95 +147,6 @@ const PREVIEW_ARROW_FILES: Record<number, string> = {
   40: "28.svg",
   48: "30.svg",
   56: "38.svg",
-};
-
-const PREVIEW_CLUE_MAP: Record<number, Array<{ cluePos: number; dirKey: number }>> = {
-  1: [{ cluePos: 2, dirKey: 8 }],
-  2: [{ cluePos: 1, dirKey: 8 }],
-  3: [{ cluePos: 4, dirKey: 8 }],
-  4: [{ cluePos: 7, dirKey: 8 }],
-  5: [{ cluePos: 9, dirKey: 8 }],
-  6: [{ cluePos: 6, dirKey: 8 }],
-  7: [{ cluePos: 3, dirKey: 8 }],
-  8: [{ cluePos: 2, dirKey: 6 }],
-  10: [
-    { cluePos: 1, dirKey: 8 },
-    { cluePos: 2, dirKey: 6 },
-  ],
-  11: [
-    { cluePos: 2, dirKey: 6 },
-    { cluePos: 4, dirKey: 8 },
-  ],
-  13: [
-    { cluePos: 2, dirKey: 6 },
-    { cluePos: 9, dirKey: 8 },
-  ],
-  16: [{ cluePos: 1, dirKey: 6 }],
-  17: [
-    { cluePos: 2, dirKey: 8 },
-    { cluePos: 1, dirKey: 6 },
-  ],
-  19: [
-    { cluePos: 1, dirKey: 6 },
-    { cluePos: 4, dirKey: 8 },
-  ],
-  21: [
-    { cluePos: 1, dirKey: 6 },
-    { cluePos: 9, dirKey: 8 },
-  ],
-  24: [{ cluePos: 4, dirKey: 6 }],
-  25: [
-    { cluePos: 2, dirKey: 8 },
-    { cluePos: 4, dirKey: 6 },
-  ],
-  26: [
-    { cluePos: 1, dirKey: 8 },
-    { cluePos: 4, dirKey: 6 },
-  ],
-  28: [
-    { cluePos: 4, dirKey: 6 },
-    { cluePos: 7, dirKey: 8 },
-  ],
-  29: [
-    { cluePos: 4, dirKey: 6 },
-    { cluePos: 9, dirKey: 8 },
-  ],
-  32: [{ cluePos: 7, dirKey: 6 }],
-  33: [
-    { cluePos: 2, dirKey: 8 },
-    { cluePos: 7, dirKey: 6 },
-  ],
-  35: [
-    { cluePos: 4, dirKey: 8 },
-    { cluePos: 7, dirKey: 6 },
-  ],
-  40: [{ cluePos: 9, dirKey: 6 }],
-  41: [
-    { cluePos: 2, dirKey: 8 },
-    { cluePos: 9, dirKey: 6 },
-  ],
-  42: [
-    { cluePos: 3, dirKey: 2 },
-    { cluePos: 7, dirKey: 6 },
-  ],
-  43: [
-    { cluePos: 4, dirKey: 8 },
-    { cluePos: 9, dirKey: 6 },
-  ],
-  44: [
-    { cluePos: 7, dirKey: 8 },
-    { cluePos: 9, dirKey: 6 },
-  ],
-  48: [{ cluePos: 8, dirKey: 6 }],
-  56: [{ cluePos: 3, dirKey: 6 }],
-  57: [
-    { cluePos: 2, dirKey: 8 },
-    { cluePos: 3, dirKey: 6 },
-  ],
-  61: [
-    { cluePos: 3, dirKey: 6 },
-    { cluePos: 9, dirKey: 8 },
-  ],
 };
 
 const PREVIEW_CLUE_POS_FACTORS: Record<number, [number, number]> = {
@@ -249,7 +162,7 @@ const PREVIEW_CLUE_POS_FACTORS: Record<number, [number, number]> = {
 };
 
 const PREVIEW_SIMPLE_ARROW_CLUE_POS: Record<number, number> = Object.fromEntries(
-  Object.entries(PREVIEW_CLUE_MAP)
+  Object.entries(CLUE_MAP)
     .map(([key, entries]) => [Number(key), entries] as const)
     .filter(
       ([code, entries]) => Number.isFinite(code) && entries.length === 1 && PREVIEW_ARROW_FILES[code] !== undefined,
@@ -261,7 +174,7 @@ const PREVIEW_SIMPLE_ARROW_CLUE_POS: Record<number, number> = Object.fromEntries
 ) as Record<number, number>;
 
 const PREVIEW_SIMPLE_ARROW_BY_CLUE: Record<string, number> = Object.fromEntries(
-  Object.entries(PREVIEW_CLUE_MAP)
+  Object.entries(CLUE_MAP)
     .map(([key, entries]) => [Number(key), entries] as const)
     .filter(
       ([code, entries]) => Number.isFinite(code) && entries.length === 1 && PREVIEW_ARROW_FILES[code] !== undefined,
@@ -273,7 +186,7 @@ const PREVIEW_SIMPLE_ARROW_BY_CLUE: Record<string, number> = Object.fromEntries(
 ) as Record<string, number>;
 
 const PREVIEW_DOUBLE_ARROW_COMPONENTS: Record<number, number[]> = Object.fromEntries(
-  Object.entries(PREVIEW_CLUE_MAP)
+  Object.entries(CLUE_MAP)
     .map(([key, entries]) => [Number(key), entries] as const)
     .filter(([code, entries]) => {
       return (

@@ -6,7 +6,7 @@ dist
 coverage
 .next
 out
-output/imagegen/
+/output/
 var/
 temp/
 

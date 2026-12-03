@@ -69,9 +69,9 @@ export function ConflictsPanel({
         </div>
 
         {showParseErrors && (
-          <div className="rounded-md border border-destructive/40 bg-destructive/5 p-2">
-            <div className="text-xs font-medium text-destructive">{t("scanwordsConflictsParseErrorsTitle")}</div>
-            <ul className="mt-1 grid gap-1 text-xs text-destructive">
+          <div className="scanwords-parse-error-panel rounded-md border p-2">
+            <div className="text-xs font-medium">{t("scanwordsConflictsParseErrorsTitle")}</div>
+            <ul className="mt-1 grid gap-1 text-xs">
               {visibleParseErrors.map((err) => (
                 <li key={err.key}>{t("scanwordsConflictsParseErrorsItem", { name: err.name, reason: err.reason })}</li>
               ))}

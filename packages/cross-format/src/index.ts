@@ -66,6 +66,7 @@ export const CLUE_MAP: Readonly<Record<number, readonly ArrowEntry[]>> = {
   0x1a: [{ cluePos: 1, dirKey: 8 }, { cluePos: 4, dirKey: 6 }],
   0x1c: [{ cluePos: 4, dirKey: 6 }, { cluePos: 7, dirKey: 8 }],
   0x1d: [{ cluePos: 4, dirKey: 6 }, { cluePos: 9, dirKey: 8 }],
+  0x1f: [{ cluePos: 4, dirKey: 6 }, { cluePos: 3, dirKey: 8 }],
   0x20: [{ cluePos: 7, dirKey: 6 }],
   0x21: [{ cluePos: 2, dirKey: 8 }, { cluePos: 7, dirKey: 6 }],
   0x23: [{ cluePos: 4, dirKey: 8 }, { cluePos: 7, dirKey: 6 }],
@@ -77,6 +78,7 @@ export const CLUE_MAP: Readonly<Record<number, readonly ArrowEntry[]>> = {
   0x30: [{ cluePos: 8, dirKey: 6 }],
   0x38: [{ cluePos: 3, dirKey: 6 }],
   0x39: [{ cluePos: 2, dirKey: 8 }, { cluePos: 3, dirKey: 6 }],
+  0x3b: [{ cluePos: 4, dirKey: 8 }, { cluePos: 3, dirKey: 6 }],
   0x3d: [{ cluePos: 3, dirKey: 6 }, { cluePos: 9, dirKey: 8 }],
 };
 
@@ -89,7 +91,7 @@ export const CLUE_POSITION_OFFSETS: Readonly<Record<number, readonly [number, nu
 const HEADER = new TextEncoder().encode("SHABLON  ");
 const DOWN_CODES = new Set([0x01, 0x02, 0x03, 0x04, 0x05, 0x06]);
 const RIGHT_CODES = new Set([0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38]);
-const DOUBLE_CODES = new Set([0x07, 0x0a, 0x0b, 0x0d, 0x11, 0x13, 0x15, 0x19, 0x1a, 0x1c, 0x1d, 0x21, 0x23, 0x29, 0x2a, 0x2b, 0x2c, 0x2f, 0x39, 0x3d]);
+const DOUBLE_CODES = new Set([0x07, 0x0a, 0x0b, 0x0d, 0x11, 0x13, 0x15, 0x19, 0x1a, 0x1c, 0x1d, 0x1f, 0x21, 0x23, 0x29, 0x2a, 0x2b, 0x2c, 0x2f, 0x39, 0x3b, 0x3d]);
 
 function equalsPrefix(buf: Uint8Array, prefix: Uint8Array): boolean {
   if (buf.length < prefix.length) return false;

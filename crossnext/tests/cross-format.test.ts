@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   buildFsh,
+  CLUE_MAP,
   type Grid,
   markerFor,
   parseFshBytes,
@@ -11,6 +12,26 @@ import {
 } from "@megacross/cross-format";
 import { describe, expect, it } from "vitest";
 import { buildEntries } from "../../cross/server/src/services/fillJobTemplateService";
+
+describe("legacy double arrows", () => {
+  it.each([
+    [0x1f, 0x18, 0x07],
+    [0x3b, 0x03, 0x38],
+  ])("round-trips code %i with both arrow components", (code, firstComponent, secondComponent) => {
+    const bytes = Buffer.concat([Buffer.from("SHABLON  233"), Buffer.from([2, 2, 2, 2, 4, code, 1, 2, 1, 2])]);
+    const grid = parseFshBytes(bytes);
+    const { starts, slots } = scanSlotsDetailed(grid);
+
+    expect(grid.codes[1][1]).toBe(code);
+    expect(CLUE_MAP[code]).toEqual([...CLUE_MAP[firstComponent], ...CLUE_MAP[secondComponent]]);
+    expect(starts.map(({ r, c, dir }) => ({ r, c, dir }))).toEqual([
+      { r: 1, c: 1, dir: "down" },
+      { r: 1, c: 1, dir: "right" },
+    ]);
+    expect(() => validateSlotCoverage(grid, slots)).not.toThrow();
+    expect(Buffer.from(buildFsh(grid))).toEqual(bytes);
+  });
+});
 
 describe("cross format v2", () => {
   it.each([1, 2] as const)("round-trips single-byte dimension boundaries in version %i", (version) => {
