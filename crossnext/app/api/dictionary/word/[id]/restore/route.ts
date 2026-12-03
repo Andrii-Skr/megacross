@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import type { Session } from "next-auth";
 import { Permissions } from "@/lib/authz";
-import { prisma } from "@/lib/db";
+import { restoreDictionaryWord } from "@/lib/dictionaryDeletion";
 import { getNumericUserId } from "@/lib/user";
 import { apiRoute } from "@/utils/appRoute";
 
@@ -18,27 +18,11 @@ const postHandler = async (_req: NextRequest, _body: unknown, params: { id: stri
     return error(400, "Invalid id", "INVALID_ID");
   }
   const updateById = getNumericUserId(user as { id?: string | number | null } | null);
-  await prisma.$transaction(async (tx) => {
-    await tx.word_v.update({
-      where: { id: wordId },
-      data: {
-        is_deleted: false,
-        ...(updateById != null ? { updateBy: updateById } : {}),
-      },
-    });
-    await tx.opred_v.updateMany({
-      where: { word_id: wordId, is_deleted: true, deletedWithWord: true },
-      data: {
-        is_deleted: false,
-        deletedWithWord: false,
-        ...(updateById != null ? { updateBy: updateById } : {}),
-      },
-    });
-  });
+  await restoreDictionaryWord(wordId, updateById);
   return NextResponse.json({ id, is_deleted: false });
 };
 
 export const POST = apiRoute(postHandler, {
   requireAuth: true,
-  permissions: [Permissions.DictionaryWrite],
+  permissions: [Permissions.AdminAccess],
 });

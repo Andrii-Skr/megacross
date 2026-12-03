@@ -10,6 +10,8 @@ process.env.DATABASE_URL ||= "postgresql://user:pass@localhost:5432/db?schema=pu
 // Поднимаем общие моки (next-auth, prisma) до загрузки тестовых модулей
 import "./tests/mocks";
 
+vi.mock("server-only", () => ({}));
+
 // Mock Next.js app router hooks for component tests
 vi.mock("next/navigation", () => {
   const push = vi.fn();
@@ -33,6 +35,7 @@ console.error = (...args: unknown[]) => {
 };
 
 afterEach(() => {
+  if (typeof document === "undefined") return;
   cleanup();
   document.body.removeAttribute("data-scroll-locked");
   document.body.style.pointerEvents = "";

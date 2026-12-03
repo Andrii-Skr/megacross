@@ -1,0 +1,138 @@
+enum TwoFactorMode {
+  DISABLED
+  OPTIONAL
+  REQUIRED
+}
+
+enum LoginChallengePurpose {
+  VERIFY_LOGIN
+  ENROLL_LOGIN
+  ENROLL_PROFILE
+  EXCHANGE
+}
+
+enum SecurityAuditEvent {
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  TWO_FACTOR_ENABLED
+  TWO_FACTOR_DISABLED
+  TWO_FACTOR_VERIFY_SUCCESS
+  TWO_FACTOR_VERIFY_FAILED
+  TWO_FACTOR_RESET
+  TWO_FACTOR_POLICY_CHANGED
+  RECOVERY_CODE_USED
+  RECOVERY_CODES_REGENERATED
+  SESSIONS_REVOKED
+  TWO_FACTOR_ACTIVATION_ISSUED
+}
+
+model TwoFactorPolicy {
+  id                 Int           @id @default(1)
+  mode               TwoFactorMode @default(OPTIONAL)
+  generation         Int           @default(0)
+  requiredGeneration Int           @default(0)
+  optionalGeneration Int           @default(0)
+  updatedAt          DateTime      @updatedAt
+
+  @@map("two_factor_policy")
+}
+
+model UserSecurity {
+  userId         Int       @id
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionVersion Int       @default(0)
+  secret         String?
+  enabledAt      DateTime?
+  lastTimeStep   BigInt?
+  resetRequired  Boolean   @default(false)
+  lastResetAt    DateTime?
+
+  @@map("user_security")
+}
+
+model LoginChallenge {
+  id             String                @id @default(cuid())
+  userId         Int
+  user           User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash      String                @unique @db.VarChar(64)
+  purpose        LoginChallengePurpose
+  sessionVersion Int
+  createdAt      DateTime              @default(now())
+  expiresAt      DateTime
+  attempts       Int                   @default(0)
+  consumedAt     DateTime?
+  revokedAt      DateTime?
+  enrollment     TwoFactorEnrollment?
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+  @@map("login_challenges")
+}
+
+model TwoFactorEnrollment {
+  challengeId  String              @id
+  challenge    LoginChallenge      @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  secret       String
+  activationId String?
+  activation   SecurityActivation? @relation(fields: [activationId], references: [id], onDelete: SetNull)
+  createdAt    DateTime            @default(now())
+  expiresAt    DateTime
+
+  @@index([expiresAt])
+  @@index([activationId])
+  @@map("two_factor_enrollments")
+}
+
+model RecoveryCode {
+  id        String    @id @default(cuid())
+  userId    Int
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String    @db.VarChar(64)
+  createdAt DateTime  @default(now())
+  usedAt    DateTime?
+
+  @@unique([userId, codeHash])
+  @@index([userId, usedAt])
+  @@map("recovery_codes")
+}
+
+model SecurityActivation {
+  id             String                @id @default(cuid())
+  userId         Int
+  user           User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash      String                @unique @db.VarChar(64)
+  sessionVersion Int
+  createdAt      DateTime              @default(now())
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  revokedAt      DateTime?
+  enrollments    TwoFactorEnrollment[]
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("security_activations")
+}
+
+model SecurityRateLimit {
+  key       String   @id @db.VarChar(128)
+  attempts  Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@map("security_rate_limits")
+}
+
+model SecurityAuditLog {
+  id        BigInt             @id @default(autoincrement())
+  event     SecurityAuditEvent
+  userId    Int?
+  actorId   Int?
+  createdAt DateTime           @default(now())
+  ip        String?            @db.VarChar(45)
+  userAgent String?            @db.VarChar(384)
+  metadata  Json?
+
+  @@index([userId, createdAt])
+  @@index([event, createdAt])
+  @@map("security_audit_log")
+}

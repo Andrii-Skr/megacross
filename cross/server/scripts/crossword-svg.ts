@@ -1,5 +1,5 @@
 import { buildClueLayouts, findAnchorlessEdgeClusterCells } from "../src/utils/clues";
-import { buildStartNumberByCell, isCrosswordTemplate } from "../src/utils/crosswordTextExport";
+import { buildStartNumberByCell, formatAnswerLine, isCrosswordTemplate } from "../src/utils/crosswordTextExport";
 import type { Cell, Grid, Slot } from "../src/types";
 import { arrowSvg } from "./arrow-utils";
 import {
@@ -29,6 +29,7 @@ import {
   COREL_MIN_SVG_WIDTH_UNITS,
   COREL_STROKE_WIDTH_UNITS,
   COREL_UNITS_PER_MM,
+  DEFAULT_TEMPLATE_CELL_SIZE_MM,
   formatCorelSizeMm,
   WORD_TEXT_FILL,
 } from "./svg-theme";
@@ -80,6 +81,7 @@ export type BuildCrosswordSvgOptions = {
     text: string;
     cells: Array<{ row: number; col: number; index: number }>;
   } | null;
+  numberedClues?: ReadonlyMap<string, number>;
 };
 
 function buildAreaBounds(areaCells: Array<[number, number]>) {
@@ -199,7 +201,7 @@ export function buildCrosswordSvg(
   }
   const fontFaceCss = typography?.fontFaceCss ?? bundledFont?.fontFaceCss;
 
-  const usedWords = slots.map((slot) => slot.cells.map(([r, c]) => solved[r][c]).join("")).join("\n");
+  const usedWords = formatAnswerLine(slots.map((slot) => slot.cells.map(([r, c]) => solved[r][c]).join("")));
   const clueLayouts = buildClueLayouts(grid, slots, solved, definitions);
   const anchorlessCutoutCells = findAnchorlessEdgeClusterCells(grid, clueLayouts);
   const anchorlessCutout = new Set(anchorlessCutoutCells.map(([row, col]) => `${row},${col}`));
@@ -294,6 +296,9 @@ export function buildCrosswordSvg(
   const outerContourLayer: string[] = [];
 
   const clueMode = useCorelStyle ? "corel" : "default";
+  const numberedClueScale = Math.min(1, cellSizeMm / DEFAULT_TEMPLATE_CELL_SIZE_MM);
+  const numberedClueSize = convertCluePtToSvgUnits(28.3 * numberedClueScale, clueMode);
+  const numberedClueOutline = convertMmToSvgUnits(0.1 * numberedClueScale, useCorelStyle);
   const clueFontBasePt = Number.isFinite(typography?.clueFontBasePt)
     ? Number(typography?.clueFontBasePt)
     : CLUE_FONT_BASE_PT;
@@ -328,12 +333,13 @@ export function buildCrosswordSvg(
       const code = grid.codes[row][col];
       const clueKey = `${row},${col}`;
       const clueLayout = clueTextMap.get(clueKey);
+      const numberedClue = options.numberedClues?.get(clueKey);
 
       if (ch === "#") {
         const isClusterCell = clusterCells.has(clueKey) || anchorlessCutout.has(clueKey);
         const isPairedCell = pairedCells.has(clueKey);
         const pairedLayout = pairedLayouts.get(clueKey);
-        const blockFill = debugClusterFill && isClusterCell
+        const blockFill = numberedClue !== undefined ? "#808080" : debugClusterFill && isClusterCell
           ? debugClusterColor
           : isType0Template && code === 0x02
             ? type0BlockFill
@@ -353,7 +359,11 @@ export function buildCrosswordSvg(
           }
         }
 
-        if (clueLayout?.text) {
+        if (numberedClue !== undefined) {
+          const digit = `<text x="${x + cell / 2}" y="${y + cell / 2 + numberedClueSize * 0.35}" font-family="Arial, Liberation Sans, sans-serif" font-size="${numberedClueSize}" font-weight="bold" text-anchor="middle" dominant-baseline="alphabetic" fill="#fff" stroke="#000" stroke-width="${numberedClueOutline}" paint-order="stroke fill">${numberedClue}</text>`;
+          clueLayer.push(digit);
+          clueRawLayer.push(digit);
+        } else if (clueLayout?.text) {
           const { definitionAreaCells, isExpandedDefinition, isClusterDefinition } =
             resolveClueRenderLayout(clueLayout);
           const photoHref = photoClueMap.get(clueKey);

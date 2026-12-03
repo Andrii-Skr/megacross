@@ -14,8 +14,13 @@ model User {
   updatedAt                DateTime                   @updatedAt
   id                       Int                        @id @default(autoincrement())
   filterTemplates          DictionaryFilterTemplate[]
+  createdIssues            Issue[]
   scanwordFillSettings     ScanwordFillSettings[]
   scanwordFillReviewDrafts ScanwordFillReviewDraft[]
+  security                 UserSecurity?
+  loginChallenges          LoginChallenge[]
+  recoveryCodes            RecoveryCode[]
+  securityActivations      SecurityActivation[]
 
   @@map("auth_users")
 }

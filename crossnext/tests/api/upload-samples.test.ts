@@ -16,7 +16,7 @@ const { mkdir, mkdtemp, rename, rm, access, writeFile, findFirst, findUnique } =
 
 vi.mock("node:fs/promises", () => ({ default: { mkdir, mkdtemp, rename, rm, access, writeFile } }));
 vi.mock("@/lib/authz", () => ({
-  Permissions: { DictionaryWrite: "dictionary:write" },
+  Permissions: { AdminAccess: "admin:access" },
   hasPermissionAsync: vi.fn().mockResolvedValue(true),
 }));
 
@@ -81,6 +81,28 @@ describe("/api/upload/samples job protection", () => {
     expect(response.status).toBe(200);
     expect((await response.json()).saved).toEqual([{ name: "new.fsh", size: validBytes.length }]);
     expect(writeFile).toHaveBeenCalledOnce();
+  });
+
+  it("checks scanwordist ownership before replacing any files", async () => {
+    setAuthed({ id: "17", role: "SCANWORDIST" });
+
+    const response = await upload();
+
+    expect(response.status).toBe(403);
+    expect(prisma.issue.findFirst).toHaveBeenCalledWith({
+      where: { id: 74n, createdBy: 17, deletedAt: null, edition: { deletedAt: null } },
+      select: { id: true },
+    });
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("requires an issue for scanwordist uploads", async () => {
+    setAuthed({ id: "17", role: "SCANWORDIST" });
+    const response = await POST({ formData: async () => new FormData() } as Request);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ errorCode: "UPLOAD_INVALID_ISSUE_ID" });
+    expect(writeFile).not.toHaveBeenCalled();
   });
 
   it("rejects uncovered cells with coordinates before replacing any files in the batch", async () => {

@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { vi } from "vitest";
 import { GenerationPanel } from "@/components/scanwords/workspace/GenerationPanel";
 import type { FillTemplateStatus } from "@/components/scanwords/workspace/model";
@@ -36,6 +37,7 @@ describe("GenerationPanel", () => {
     archiveUrl: null,
     latestArchiveOnly: true,
     fillCanStart: true,
+    fillCanRegenerate: true,
     fillStarting: false,
     finalizing: false,
     reviewAvailable: false,
@@ -55,7 +57,7 @@ describe("GenerationPanel", () => {
     vi.clearAllMocks();
   });
 
-  function renderPanel(props = baseProps) {
+  function renderPanel(props: ComponentProps<typeof GenerationPanel> = baseProps) {
     return render(
       <TooltipProvider>
         <GenerationPanel {...props} />
@@ -100,5 +102,21 @@ describe("GenerationPanel", () => {
     for (const button of screen.getAllByRole("button", { name: /scanwordsTemplateRegenerate/i })) {
       expect(button).toBeDisabled();
     }
+  });
+
+  it("keeps review readable but blocks regeneration without loaded setup", async () => {
+    renderPanel({
+      ...baseProps,
+      fillStatus: "review",
+      reviewAvailable: true,
+      fillCanRegenerate: false,
+      fillError: "Failed to load templates",
+    });
+    expect(screen.getByText("Failed to load templates")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "scanwordsFillReviewOpen" })).toBeEnabled();
+    const buttons = screen.getAllByRole("button", { name: "scanwordsTemplateRegenerate" });
+    for (const button of buttons) expect(button).toBeDisabled();
+    await userEvent.click(buttons[0]);
+    expect(baseProps.onRegenerateTemplate).not.toHaveBeenCalled();
   });
 });

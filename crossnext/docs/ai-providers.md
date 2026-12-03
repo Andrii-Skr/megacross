@@ -86,11 +86,13 @@ GEMINI_API_KEY=AIza...
 
 ## Word images in fill review
 
-Photo slots offer **Generate image** using the current answer and selected definition. Generation is manual, one image per click. Existing uploads and image selection remain available. The generated image is selected immediately, saved in the word image library with `needsReview=true`, and fitted with white padding to the slot ratio without cutting off the subject. The operator must visually inspect it before finalizing.
+Photo slots offer **Generate image** using the current answer and selected definition. The prompt asks for a realistic full-color scene with enough contrast in lightness to distinguish the subject at small print size. The result is center-cropped to the exact slot ratio without adding borders, saved in the image library with `needsReview=true`, and selected immediately. Grayscale conversion happens during print export. Before finalizing, check the crop, readability at print size, and any visible lettering that could give away the answer.
+
+Generation in the dictionary definition gallery uses one square source and saves three versions of the same scene in 1:1, 5:4, and 4:5 formats. The prompt asks for identifying details to remain visible in all three crops.
 
 - `OPENAI_API_KEY` — server-side key for both definitions and images (`AI_API_KEY` is a fallback).
 - `OPENAI_MODEL` — definition model, default `gpt-4.1-mini`.
-- `OPENAI_IMAGE_MODEL` — image model, default `gpt-image-1.5`.
+- `OPENAI_IMAGE_MODEL` — image model, default `gpt-image-2.6-flare`.
 - `OPENAI_IMAGE_MAX_EDGE` — maximum stored image edge in pixels, default `512` (128–2048). Dimensions preserve the exact slot ratio: 5:4 becomes 510×408, 1:1 becomes 512×512. OpenAI may return a larger source image; it is resized before saving.
 - `OPENAI_IMAGE_TIMEOUT_MS` — image timeout, default `180000`, maximum `300000`.
 - `OPENAI_BASE_URL` — optional OpenAI endpoint override; the Images API uses `/v1/images/generations` independently of `AI_PATH` and legacy provider settings.

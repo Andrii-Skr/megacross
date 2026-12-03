@@ -1,5 +1,6 @@
 "use client";
 
+import { getMissingNumberedClueNumbers, hasDuplicateNumberedClueWords } from "@megacross/cross-clues";
 import { Sparkles } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useState } from "react";
@@ -24,6 +25,8 @@ import { WorkspaceProgressHeader } from "./workspace/WorkspaceProgressHeader";
 
 export function ScanwordsWorkspace(props: ScanwordsWorkspaceProps) {
   const {
+    canCreateVectors,
+    canWriteDictionary,
     selectedEdition,
     selectedIssue,
     templates,
@@ -60,6 +63,7 @@ export function ScanwordsWorkspace(props: ScanwordsWorkspaceProps) {
   });
 
   const fill = useScanwordFill({
+    canCreateVectors,
     selectedEditionId: selectedEdition?.id ?? null,
     selectedIssueId,
     selectedTemplateId,
@@ -126,7 +130,19 @@ export function ScanwordsWorkspace(props: ScanwordsWorkspaceProps) {
   const conflictsHasIssues = upload.uploadHasErrors || hasShortage || hasExcess;
 
   const fillReady = dictionaryComplete && upload.uploadHasFiles && !upload.uploadHasErrors && upload.uploadClicked;
-  const fillCanStart = fillReady && !fill.fillStarting && fill.fillStatus !== "running" && fill.fillStatus !== "queued";
+  const invalidNumberedTemplate = templateSetup.templates.find((template) => {
+    const setup = templateSetup.templateMap.get(template.key)?.numberedClues;
+    return setup?.enabled && (getMissingNumberedClueNumbers(setup).length > 0 || hasDuplicateNumberedClueWords(setup));
+  });
+  const fillCanStart =
+    fillReady &&
+    templateSetup.ready &&
+    !invalidNumberedTemplate &&
+    !fill.fillStarting &&
+    fill.fillStatus !== "running" &&
+    fill.fillStatus !== "queued";
+  const templateSetupUnavailable =
+    !templateSetup.loading && !templateSetup.ready && (fillReady || fill.fillStatus === "review");
 
   const completedSteps =
     (dictionaryComplete ? 1 : 0) +
@@ -250,6 +266,7 @@ export function ScanwordsWorkspace(props: ScanwordsWorkspaceProps) {
                 templates={templateSetup.templates}
                 templateMap={templateSetup.templateMap}
                 onKeywordChange={templateSetup.setKeyword}
+                onNumberedCluesChange={templateSetup.setNumberedClues}
                 onFixedSlotChange={templateSetup.setFixedSlot}
                 onFixedSlotClear={templateSetup.clearFixedSlot}
               />
@@ -257,7 +274,13 @@ export function ScanwordsWorkspace(props: ScanwordsWorkspaceProps) {
               <GenerationPanel
                 active={activeTab === "generation"}
                 fillReady={fillReady}
-                fillError={fill.fillError}
+                fillError={
+                  templateSetupUnavailable
+                    ? t("templateListError")
+                    : invalidNumberedTemplate
+                      ? t("scanwordsNumberedClueIncompleteTemplate", { template: invalidNumberedTemplate.name })
+                      : fill.fillError
+                }
                 fillJob={fill.fillJob}
                 fillStatus={fill.fillStatus}
                 hasTemplateErrors={generationHasTemplateErrors}
@@ -268,6 +291,7 @@ export function ScanwordsWorkspace(props: ScanwordsWorkspaceProps) {
                 archiveUrl={fill.archiveUrl}
                 latestArchiveOnly={fill.latestArchiveOnly}
                 fillCanStart={fillCanStart}
+                fillCanRegenerate={templateSetup.ready}
                 fillStarting={fill.fillStarting}
                 finalizing={fill.reviewFinalizing}
                 reviewAvailable={fill.fillStatus === "review"}
@@ -285,6 +309,7 @@ export function ScanwordsWorkspace(props: ScanwordsWorkspaceProps) {
             </div>
 
             <FillSettingsDialog
+              canCreateVectors={canCreateVectors}
               open={fill.settingsOpen}
               onOpenChange={fill.setSettingsOpen}
               selectedEditionName={selectedEdition?.name ?? null}
@@ -325,6 +350,8 @@ export function ScanwordsWorkspace(props: ScanwordsWorkspaceProps) {
             />
 
             <FillReviewDialog
+              canFinalize={canCreateVectors}
+              canWriteDictionary={canWriteDictionary}
               open={fill.reviewOpen}
               onOpenChange={fill.setReviewOpen}
               reviewJobId={fill.fillJob?.id ?? null}

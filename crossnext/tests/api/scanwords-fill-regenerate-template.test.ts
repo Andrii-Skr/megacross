@@ -17,7 +17,31 @@ describe("/api/scanwords/fill/regenerate-template", () => {
     vi.clearAllMocks();
   });
 
-  it("loads review draft, overlays it, proxies regenerate upstream, and removes target template rows", async () => {
+  it.each([
+    { outcome: "successful fill", numberedWordCount: 8 },
+    { outcome: "rejected numbered clues", numberedWordCount: 7 },
+  ])("overlays the draft and preserves it on failure ($outcome)", async ({ numberedWordCount }) => {
+    const numberedClueError = "Template 8: numbered clues require eight distinct dictionary words";
+    const templateSetup = {
+      version: 1,
+      templates: [
+        {
+          templateKey: "tpl-1",
+          keyword: null,
+          fixedSlots: [{ slotId: 1, wordId: "777", word: "АББА", imageId: null }],
+          numberedClues: {
+            enabled: true,
+            words: ["МЕРУ", "АЗОТ", "НОТА", "ФЛЮИД", "ЖЕНИТЬБА", "ШТОФ", "АВСТРИЕЦ", "ТЕРАКТ"]
+              .slice(0, numberedWordCount)
+              .map((word, index) => ({
+                number: index + 1,
+                wordId: String(index + 101),
+                word,
+              })),
+          },
+        },
+      ],
+    };
     prisma.scanwordFillReviewDraft.findUnique.mockResolvedValue({
       data: {
         version: 2,
@@ -126,23 +150,11 @@ describe("/api/scanwords/fill/regenerate-template", () => {
         expect(init?.method).toBe("POST");
         const body = JSON.parse(String(init?.body)) as {
           templateKey: string;
+          definitionLimits: { maxPerCell: number; maxPerHalfCell: number };
           templates: Array<{ key: string; slots: Array<{ slotId: number; word: string; definition: string }> }>;
-          templateSetup: {
-            version: 1;
-            templates: Array<{ templateKey: string; fixedSlots: Array<{ word: string }> }>;
-          };
         };
         expect(body.templateKey).toBe("tpl-1");
-        expect(body.templateSetup).toEqual({
-          version: 1,
-          templates: [
-            {
-              templateKey: "tpl-1",
-              keyword: null,
-              fixedSlots: [{ slotId: 1, wordId: "777", word: "АББА", imageId: null }],
-            },
-          ],
-        });
+        expect(body.definitionLimits).toEqual({ maxPerCell: 24, maxPerHalfCell: 12 });
         expect(body.templates).toEqual([
           {
             key: "tpl-1",
@@ -171,7 +183,9 @@ describe("/api/scanwords/fill/regenerate-template", () => {
             ],
           },
         ]);
-        return jsonResponse({ id: "123", status: "review" });
+        return numberedWordCount === 8
+          ? jsonResponse({ id: "123", status: "review" })
+          : jsonResponse({ error: numberedClueError }, 400);
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
@@ -181,21 +195,24 @@ describe("/api/scanwords/fill/regenerate-template", () => {
       makeReq("POST", "http://localhost/api/scanwords/fill/regenerate-template", {
         jobId: "123",
         templateKey: "tpl-1",
-        templateSetup: {
-          version: 1,
-          templates: [
-            {
-              templateKey: "tpl-1",
-              keyword: null,
-              fixedSlots: [{ slotId: 1, wordId: "777", word: "АББА", imageId: null }],
-            },
-          ],
-        },
+        definitionLimits: { maxPerCell: 24, maxPerHalfCell: 12 },
+        templateSetup,
       }),
       makeCtx({}),
     );
-    const { status, json } = await readJson<{ id: string; status: string }>(res);
+    const { status, json } = await readJson<unknown>(res);
 
+    const regenerateCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith("/api/fill/123/regenerate-template"),
+    );
+    expect(JSON.parse(String(regenerateCall?.[1]?.body)).templateSetup).toEqual(templateSetup);
+    if (numberedWordCount !== 8) {
+      expect(status).toBe(400);
+      expect(json).toMatchObject({ success: false, message: numberedClueError });
+      expect(prisma.scanwordFillReviewDraft.update).not.toHaveBeenCalled();
+      expect(prisma.scanwordFillReviewDraft.deleteMany).not.toHaveBeenCalled();
+      return;
+    }
     expect(status).toBe(200);
     expect(json).toMatchObject({ id: "123", status: "review" });
     expect(prisma.scanwordFillReviewDraft.update).toHaveBeenCalledWith({

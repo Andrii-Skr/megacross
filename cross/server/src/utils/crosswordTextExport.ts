@@ -4,6 +4,15 @@ function capitalizeFirstLetter(value: string): string {
   return value.replace(/\p{L}/u, (letter) => letter.toLocaleUpperCase("ru"));
 }
 
+function formatClue(value: string): string {
+  const clue = capitalizeFirstLetter(value.replace(/\s+/gu, " ").trim());
+  return clue && !/[.!?…]$/u.test(clue) ? `${clue}.` : clue;
+}
+
+export function formatAnswerLine(answers: readonly string[]): string {
+  return answers.map((answer) => `${answer}.`).join(" ");
+}
+
 export function isCrosswordTemplate(grid: Grid): boolean {
   return grid.templateTypeCode === "0" || grid.templateTypeCode === "<";
 }
@@ -34,20 +43,21 @@ export function buildCrosswordTextFiles(
       number: numberByCell.get(`${slot.r},${slot.c}`) ?? 0,
       direction: slot.dir.dr === 0 ? "right" : "down",
       word: capitalizeFirstLetter(word.toLocaleLowerCase("ru")),
-      clue: capitalizeFirstLetter((definitions.get(word.toUpperCase()) ?? "").replace(/\s+/gu, " ").trim()),
+      clue: formatClue(definitions.get(word.toUpperCase()) ?? ""),
     };
   });
 
-  const format = (field: "word" | "clue") => {
-    const section = (direction: "right" | "down", heading: string) => [
-      heading,
-      ...entries
-        .filter((entry) => entry.direction === direction)
-        .sort((a, b) => a.number - b.number)
-        .map((entry) => `${entry.number}. ${entry[field]}`),
-    ].join("\n");
-    return `${section("right", "По горизонтали:")}\n\n${section("down", "По вертикали:")}\n`;
+  const section = (direction: "right" | "down", heading: string) => {
+    const ordered = entries.filter((entry) => entry.direction === direction).sort((a, b) => a.number - b.number);
+    const answers = formatAnswerLine(ordered.map(({ number, word }) => `${number}. ${word}`));
+    const clues = ordered.map(({ number, clue }) => (clue ? `${number}. ${clue}` : `${number}.`));
+    return {
+      words: answers ? `${heading}\n${answers}` : heading,
+      clues: [heading, ...clues].join("\n"),
+    };
   };
 
-  return { words: format("word"), clues: format("clue") };
+  const across = section("right", "По горизонтали:");
+  const down = section("down", "По вертикали:");
+  return { words: `${across.words}\n\n${down.words}\n`, clues: `${across.clues}\n\n${down.clues}\n` };
 }

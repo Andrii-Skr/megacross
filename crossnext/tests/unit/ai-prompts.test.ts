@@ -83,10 +83,21 @@ describe("AI clues and image prompts", () => {
     ).toHaveLength(3);
     expect(normalizeGeneratedDefinitions("small pet", "cat", [], 20)).toEqual(["small pet"]);
   });
-  it("ties an illustration to exactly the selected meaning", () => {
+  it("frames the selected meaning as a full-color print clue without revealing text", () => {
     const prompt = buildWordImagePrompt("лук", "огородное растение", 1.25);
+    expect(prompt).toMatch(/^Create one full-color, realistic photo clue/);
     expect(prompt).toContain(JSON.stringify({ answer: "лук", selectedDefinition: "огородное растение" }));
-    expect(prompt).toContain("1.250:1");
-    expect(prompt).toContain("No answer lettering");
+    expect(prompt).toContain("final centered 1.250:1 width-to-height crop");
+    expect(prompt).toContain("natural setting that fills the frame");
+    expect(prompt).toContain("clear differences in lightness");
+    expect(prompt).not.toMatch(/\b(?:gr[ae]yscale|monochrome|black-and-white)\b/i);
+    expect(prompt).toContain("No visible text that gives away the answer, including translations or transliterations");
+    expect(prompt).not.toContain("also be center-cropped");
+  });
+  it("keeps the identifying features visible in all three dictionary gallery formats", () => {
+    const prompt = buildWordImagePrompt("книга", "Видання з надрукованими сторінками", 1, true);
+    expect(prompt).toContain("final centered 1.000:1 width-to-height crop");
+    expect(prompt).toContain("The square image will also be center-cropped to 5:4 and 4:5");
+    expect(prompt).toContain("Keep the identifying features within the area shared by all three frames");
   });
 });

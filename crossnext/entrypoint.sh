@@ -40,6 +40,8 @@ load_secret() {
 # Load selected secrets needed at runtime. ADMIN_PASSWORD is intentionally
 # NOT loaded here to keep it seed-only; seed script reads secrets directly.
 load_secret NEXTAUTH_SECRET nextauth_secret
+load_secret TWO_FACTOR_ENCRYPTION_KEY two_factor_encryption_key
+load_secret TWO_FACTOR_PREVIOUS_ENCRYPTION_KEYS two_factor_previous_encryption_keys
 load_secret GEMINI_API_KEY gemini_api_key
 load_secret NVIDIA_API_KEY nvidia_api_key
 load_secret LEGACY_MYSQL_URL legacy_mysql_url

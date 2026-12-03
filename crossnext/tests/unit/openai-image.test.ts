@@ -10,12 +10,22 @@ afterEach(() => {
 });
 
 describe("OpenAI image provider", () => {
-  it("requests exactly one image for the selected meaning and pads it to the slot ratio", async () => {
+  it("requests one image for the selected meaning and center-crops it without padding", async () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-test");
     vi.stubEnv("OPENAI_BASE_URL", "https://api.openai.com");
-    vi.stubEnv("OPENAI_IMAGE_MODEL", "gpt-image-1.5");
+    vi.stubEnv("OPENAI_IMAGE_MODEL", undefined);
     vi.stubEnv("OPENAI_IMAGE_MAX_EDGE", "512");
-    const source = await sharp({ create: { width: 30, height: 20, channels: 3, background: "red" } })
+    const source = await sharp(
+      Buffer.from(`
+      <svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+        <rect width="10" height="50" fill="#ff0000"/>
+        <rect x="10" width="25" height="50" fill="#00ff00"/>
+        <rect x="35" width="30" height="50" fill="#0000ff"/>
+        <rect x="65" width="25" height="50" fill="#ffff00"/>
+        <rect x="90" width="10" height="50" fill="#ff00ff"/>
+      </svg>
+    `),
+    )
       .png()
       .toBuffer();
     const fetchMock = vi
@@ -25,7 +35,13 @@ describe("OpenAI image provider", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("https://api.openai.com/v1/images/generations");
     expect(JSON.parse(String(init?.body))).toEqual(
-      expect.objectContaining({ model: "gpt-image-1.5", n: 1, size: "1024x1024", output_format: "png" }),
+      expect.objectContaining({
+        model: "gpt-image-2.6-flare",
+        n: 1,
+        size: "1024x1024",
+        quality: "medium",
+        output_format: "png",
+      }),
     );
     expect(JSON.parse(String(init?.body)).prompt).toContain('"selectedDefinition":"огородное растение"');
     const metadata = await sharp(result.bytes).metadata();
@@ -34,6 +50,9 @@ describe("OpenAI image provider", () => {
     expect(result.width).toBe(510);
     expect(result.height).toBe(408);
     expect(result.width / result.height).toBe(5 / 4);
+    const pixels = await sharp(result.bytes).removeAlpha().raw().toBuffer();
+    expect([...pixels.subarray(0, 3)]).toEqual([0, 255, 0]);
+    expect([...pixels.subarray(-3)]).toEqual([255, 255, 0]);
   });
   it.each([
     [4, 5, 256, 204, 255],

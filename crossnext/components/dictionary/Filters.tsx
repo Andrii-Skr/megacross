@@ -51,6 +51,7 @@ export function Filters({
   bulkApplyDisabled,
   bulkApplyPending,
   canUseBulkTags = true,
+  canCreateTags = true,
 }: {
   value: FiltersValue;
   onChange: (v: FiltersValue) => void;
@@ -65,6 +66,7 @@ export function Filters({
   bulkApplyDisabled?: boolean;
   bulkApplyPending?: boolean;
   canUseBulkTags?: boolean;
+  canCreateTags?: boolean;
 }) {
   const t = useTranslations();
   // Mount guard to avoid Radix Select SSR hydration id drift and Chrome-injected attrs
@@ -126,6 +128,7 @@ export function Filters({
             ) : (
               <TagSelector
                 selected={filterTags.map((name, idx) => ({ id: -(idx + 1), name }))}
+                allowCreate={canCreateTags}
                 onChange={(next) => {
                   const nextTags = next.map((n) => n.name);
                   const nextExcluded = excludeTags.filter((tag) => !nextTags.includes(tag));

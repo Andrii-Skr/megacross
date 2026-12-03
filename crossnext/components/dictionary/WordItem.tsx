@@ -16,6 +16,7 @@ type Def = {
 export type Word = {
   id: string;
   word_text: string;
+  roots: string[];
   isImageable?: boolean;
   hasImage: boolean;
   is_pending_edit?: boolean;

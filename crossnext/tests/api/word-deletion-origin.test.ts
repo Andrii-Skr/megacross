@@ -54,6 +54,23 @@ beforeEach(() => {
 });
 
 describe("word deletion origin", () => {
+  it("requires administrative permission for word and definition restoration", async () => {
+    setAuthed({ id: "21", role: "EDITOR" });
+    const word = await restoreWord(
+      makeReq("POST", "http://localhost/api/dictionary/word/10/restore", {}),
+      makeCtx({ id: "10" }),
+    );
+    const definition = await restoreDefinition(
+      makeReq("POST", "http://localhost/api/dictionary/def/2/restore", {}),
+      makeCtx({ id: "2" }),
+    );
+
+    expect(word.status).toBe(403);
+    expect(definition.status).toBe(403);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.opred_v.update).not.toHaveBeenCalled();
+  });
+
   it("restores only definitions deleted with the word, preserving independent deletions", async () => {
     await mutateWord(deleteWord, "DELETE");
     expect(definitions[0]).toMatchObject({ is_deleted: true, deletedWithWord: false });

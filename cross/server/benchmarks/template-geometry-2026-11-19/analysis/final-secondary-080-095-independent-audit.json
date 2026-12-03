@@ -1,0 +1,199 @@
+{
+  "scope": "Completed secondary080-095 only; primary not read or recomputed",
+  "passed": true,
+  "deviations": [],
+  "engineSha256": {
+    "baseline": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+    "candidate": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+  },
+  "artifactSha256": {
+    "/tmp/megacross-grid-20261118/baseline/template_generator-fresh.node": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+    "/tmp/megacross-grid-20261118/root-final-v1/template_generator.node": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+  },
+  "commonFlags": {
+    "kind": "configuration",
+    "repeats": 2,
+    "attempts": 40,
+    "count": 4,
+    "maxCalls": 8,
+    "maxMs": 120000,
+    "engines": [
+      {
+        "label": "baseline",
+        "path": "/tmp/megacross-grid-20261118/baseline/template_generator-fresh.node",
+        "sha256": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084"
+      },
+      {
+        "label": "candidate",
+        "path": "/tmp/megacross-grid-20261118/root-final-v1/template_generator.node",
+        "sha256": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+      }
+    ],
+    "dictionaryCounts": {
+      "2": 96,
+      "3": 721,
+      "4": 1979,
+      "5": 3393,
+      "6": 3817,
+      "7": 3497,
+      "8": 2758,
+      "9": 2041,
+      "10": 1323,
+      "11": 996
+    },
+    "profile": false,
+    "ignoredDiagnostics": [],
+    "system": {
+      "platform": "darwin",
+      "arch": "arm64",
+      "node": "v24.11.1",
+      "cpu": "Apple M4 Pro"
+    },
+    "trajectoryChangesAllowed": false
+  },
+  "distinctSeeds": 16,
+  "pairedPackages": 32,
+  "ABBAOrderCounts": {
+    "baseline/candidate": 16,
+    "candidate/baseline": 16
+  },
+  "rawTotals": {
+    "baseline": {
+      "packages": 32,
+      "requested": 128,
+      "accepted": 128,
+      "completePackages": 32,
+      "calls": 128,
+      "stopped": 0,
+      "totalMs": 950508.0816669998
+    },
+    "candidate": {
+      "packages": 32,
+      "requested": 128,
+      "accepted": 128,
+      "completePackages": 32,
+      "calls": 128,
+      "stopped": 0,
+      "totalMs": 396921.356168
+    }
+  },
+  "qualityTotals": {
+    "baseline": {
+      "count": 128,
+      "sum": 60.5160686844729,
+      "mean": 0.4727817865974445,
+      "min": 0.265052099669317,
+      "max": 0.6371401828285346
+    },
+    "candidate": {
+      "count": 128,
+      "sum": 60.5160686844729,
+      "mean": 0.4727817865974445,
+      "min": 0.265052099669317,
+      "max": 0.6371401828285346
+    }
+  },
+  "aggregateNonMsDiagnostics": {
+    "baseline": {
+      "balanceIterationLimitStops": 174,
+      "balanceIterations": 45380,
+      "balanceRejected": 174,
+      "cacheHits": 10146,
+      "evaluations": 17689674,
+      "familyAttempts_banded": 86,
+      "familyAttempts_periodic": 158,
+      "familyAttempts_woven": 58,
+      "lastBad": 0,
+      "lastGap": -34,
+      "lastScore": 376.55289591502435,
+      "lastUnmatched": 52,
+      "matchingBudgetExhaustions": 384318,
+      "matchingCacheHits": 69456444,
+      "matchingSearchNodes": 48238444,
+      "regionalRepairCalls": 498,
+      "regionalRepairTrials": 191232,
+      "regionalRepairMoves": 118
+    },
+    "candidate": {
+      "balanceIterationLimitStops": 174,
+      "balanceIterations": 45380,
+      "balanceRejected": 174,
+      "cacheHits": 10146,
+      "evaluations": 17689674,
+      "familyAttempts_banded": 86,
+      "familyAttempts_periodic": 158,
+      "familyAttempts_woven": 58,
+      "lastBad": 0,
+      "lastGap": -34,
+      "lastScore": 376.55289591502435,
+      "lastUnmatched": 52,
+      "matchingBudgetExhaustions": 384318,
+      "matchingCacheHits": 69456444,
+      "matchingSearchNodes": 48238444,
+      "regionalRepairCalls": 498,
+      "regionalRepairTrials": 191232,
+      "regionalRepairMoves": 118
+    }
+  },
+  "allNonMsDiagnosticsEqual": true,
+  "fullSignaturesAndLogicalRepeatsEqual": true,
+  "cohorts": [
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-secondary-080-087.jsonl",
+      "rawSha256": "34db932912cffefbe10a58a67e3405ff08906a4c0e10927e896516a51ced6b95",
+      "distinctSeeds": 8,
+      "pairedPackages": 16,
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 557440.6771219999
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 233471.23604400002
+        }
+      },
+      "descriptiveRatio": 2.3876203620087253
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-secondary-088-095.jsonl",
+      "rawSha256": "3b1aaaf89560ffd8ec233f7f10af099572af59dcce07da8ff91ed90196b22c1c",
+      "distinctSeeds": 8,
+      "pairedPackages": 16,
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 393067.40454499994
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 163450.12012399998
+        }
+      },
+      "descriptiveRatio": 2.4048156357841943
+    }
+  ],
+  "descriptiveAggregateRatio": 2.394701285019015,
+  "descriptiveMedianPairedRatio": 2.405443583010422,
+  "operations": "Read secondary raw JSONL/artifacts, arithmetic, new audit JSON only; no primary recalculation, bootstrap, distances, generation, builds, tests or code/harness edits"
+}

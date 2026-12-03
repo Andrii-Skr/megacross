@@ -86,12 +86,16 @@ export async function loadFillJobById(prisma: PrismaClient, jobId: bigint): Prom
   return rows[0] ?? null;
 }
 
-export async function claimFillJobForFinalization(prisma: PrismaClient, jobId: bigint): Promise<FillJobRow | null> {
-  const rows = await prisma.$queryRaw<FillJobRow[]>(Prisma.sql`
-    UPDATE scanword_fill_jobs
+export async function claimFillJobForFinalization(
+  prisma: PrismaClient,
+  jobId: bigint
+): Promise<(FillJobRow & { storageById: boolean }) | null> {
+  const rows = await prisma.$queryRaw<Array<FillJobRow & { storageById: boolean }>>(Prisma.sql`
+    UPDATE scanword_fill_jobs AS job
     SET status = 'running', "updatedAt" = now()
-    WHERE id = ${jobId} AND status = 'review'
-    RETURNING *
+    FROM issues AS issue
+    WHERE job.id = ${jobId} AND job.status = 'review' AND issue.id = job."issueId"
+    RETURNING job.*, issue."storageById"
   `);
   return rows[0] ?? null;
 }

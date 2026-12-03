@@ -1,7 +1,7 @@
 "use client";
 
+import type { NumberedClueSetup } from "@megacross/cross-clues";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import { getScanwordTemplateSetupPreviewAction, saveScanwordTemplateSetupAction } from "@/app/actions/scanwords";
 import {
   buildTemplateSetupPayload,
@@ -20,84 +20,114 @@ type UseScanwordTemplateSetupParams = {
 
 const TEMPLATE_SETUP_AUTOSAVE_DELAY_MS = 700;
 
-function buildTemplatesFromPayload(payload: TemplateSetupPayload | null | undefined): TemplateSetupTemplate[] {
-  return payload?.templates ?? [];
-}
+type PendingSave = {
+  payload: TemplateSetupPayload | null;
+  timer: number | null;
+  writing: boolean;
+  error: string | null;
+};
 
-function serializeTemplateSetup(payload: TemplateSetupPayload | null | undefined): string {
-  return JSON.stringify(payload ?? null);
-}
+type SetupRequest = { issueId: string; reloadToken: string };
+
+type SetupView = {
+  request: SetupRequest;
+  preview: TemplateSetupPreviewPayload | null;
+  payload: TemplateSetupPayload | null;
+  error: string | null;
+};
 
 export function useScanwordTemplateSetup({ selectedIssueId, reloadToken }: UseScanwordTemplateSetupParams) {
-  const [preview, setPreview] = useState<TemplateSetupPreviewPayload | null>(null);
-  const [templateSetup, setTemplateSetup] = useState<TemplateSetupPayload | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
-  const loadedRef = useRef<string>("");
-  const latestTemplateSetupRef = useRef<TemplateSetupPayload | null>(null);
-  const lastSavedSnapshotRef = useRef<string>(serializeTemplateSetup(null));
-
-  useEffect(() => {
-    latestTemplateSetupRef.current = templateSetup;
-  }, [templateSetup]);
-
-  const templateSetupSnapshot = useMemo(() => serializeTemplateSetup(templateSetup), [templateSetup]);
-
-  const load = useCallback(async () => {
-    if (!selectedIssueId) {
-      setPreview(null);
-      setTemplateSetup(null);
-      setError(null);
-      setDirty(false);
-      latestTemplateSetupRef.current = null;
-      lastSavedSnapshotRef.current = serializeTemplateSetup(null);
-      return;
-    }
-    const requestKey = `${selectedIssueId}:${reloadToken}`;
-    loadedRef.current = requestKey;
-    setLoading(true);
-    setError(null);
-    try {
-      const nextPreview = await getScanwordTemplateSetupPreviewAction({ issueId: selectedIssueId });
-      if (loadedRef.current !== requestKey) return;
-      setPreview(nextPreview);
-      setTemplateSetup(nextPreview?.templateSetup ?? null);
-      setDirty(false);
-      latestTemplateSetupRef.current = nextPreview?.templateSetup ?? null;
-      lastSavedSnapshotRef.current = serializeTemplateSetup(nextPreview?.templateSetup ?? null);
-    } catch (err) {
-      if (loadedRef.current !== requestKey) return;
-      setPreview(null);
-      setTemplateSetup(null);
-      setError(err instanceof Error ? err.message : "Failed to load template setup");
-    } finally {
-      if (loadedRef.current === requestKey) {
-        setLoading(false);
-      }
-    }
-  }, [reloadToken, selectedIssueId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
+  const [view, setView] = useState<SetupView | null>(null);
+  const currentView = useRef<SetupView | null>(null);
+  const pendingSaves = useRef(new Map<string, PendingSave>());
+  const request = useMemo(
+    () => (selectedIssueId ? { issueId: selectedIssueId, reloadToken } : null),
+    [selectedIssueId, reloadToken],
+  );
+  const activeView = view?.request === request ? view : null;
+  const templateSetup = activeView?.payload ?? null;
   const templateMap = useMemo(() => mapTemplateSetupByKey(templateSetup), [templateSetup]);
+
+  const showView = useCallback((next: SetupView) => {
+    currentView.current = next;
+    setView(next);
+  }, []);
+
+  useEffect(() => {
+    if (!request) return;
+    const { issueId } = request;
+    let cancelled = false;
+    const pendingAtLoad = pendingSaves.current.get(issueId);
+    void getScanwordTemplateSetupPreviewAction({ issueId }).then(
+      (preview) => {
+        if (cancelled) return;
+        const pending = pendingSaves.current.get(issueId) ?? pendingAtLoad;
+        showView({
+          request,
+          preview,
+          payload: pending ? pending.payload : (preview?.templateSetup ?? null),
+          error: pending?.error ?? null,
+        });
+      },
+      (error: unknown) => {
+        if (cancelled) return;
+        showView({
+          request,
+          preview: null,
+          payload: null,
+          error: error instanceof Error ? error.message : "Failed to load template setup",
+        });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [request, showView]);
+
+  const scheduleSave = useCallback(
+    function schedule(issueId: string, pending: PendingSave) {
+      if (pending.writing) return;
+      if (pending.timer !== null) window.clearTimeout(pending.timer);
+      pending.timer = window.setTimeout(async () => {
+        pending.timer = null;
+        pending.writing = true;
+        const payload = pending.payload;
+        try {
+          await saveScanwordTemplateSetupAction({ issueId, templateSetup: payload });
+          if (pending.payload === payload) pendingSaves.current.delete(issueId);
+        } catch (error) {
+          if (pending.payload === payload) {
+            pending.error = error instanceof Error ? error.message : "Failed to save template setup";
+            const active = currentView.current;
+            if (active?.request.issueId === issueId) showView({ ...active, error: pending.error });
+          }
+        } finally {
+          pending.writing = false;
+          if (pending.payload !== payload) schedule(issueId, pending);
+        }
+      }, TEMPLATE_SETUP_AUTOSAVE_DELAY_MS);
+    },
+    [showView],
+  );
 
   const updateTemplate = useCallback(
     (templateKey: string, updater: (current: TemplateSetupTemplate | null) => TemplateSetupTemplate | null) => {
-      setTemplateSetup((currentPayload) => {
-        const currentMap = mapTemplateSetupByKey(currentPayload);
-        const nextValue = updater(currentMap.get(templateKey) ?? null);
-        if (nextValue) currentMap.set(templateKey, nextValue);
-        else currentMap.delete(templateKey);
-        const nextPayload = buildTemplateSetupPayload([...currentMap.values()]);
-        setDirty(true);
-        return nextPayload;
-      });
+      const active = currentView.current;
+      if (active?.request !== request || !active.preview) return;
+      const { issueId } = active.request;
+      const currentMap = mapTemplateSetupByKey(active.payload);
+      const nextValue = updater(currentMap.get(templateKey) ?? null);
+      if (nextValue) currentMap.set(templateKey, nextValue);
+      else currentMap.delete(templateKey);
+      const payload = buildTemplateSetupPayload([...currentMap.values()]);
+      const pending = pendingSaves.current.get(issueId) ?? { payload, timer: null, writing: false, error: null };
+      pending.payload = payload;
+      pending.error = null;
+      pendingSaves.current.set(issueId, pending);
+      showView({ ...active, payload, error: null });
+      scheduleSave(issueId, pending);
     },
-    [],
+    [request, scheduleSave, showView],
   );
 
   const setKeyword = useCallback(
@@ -108,6 +138,7 @@ export function useScanwordTemplateSetup({ selectedIssueId, reloadToken }: UseSc
             version: 1,
             templates: [
               {
+                ...current,
                 templateKey,
                 keyword,
                 fixedSlots: current?.fixedSlots ?? [],
@@ -132,6 +163,7 @@ export function useScanwordTemplateSetup({ selectedIssueId, reloadToken }: UseSc
             version: 1,
             templates: [
               {
+                ...current,
                 templateKey,
                 keyword: current?.keyword ?? null,
                 fixedSlots: [...nextSlots.values()],
@@ -153,6 +185,7 @@ export function useScanwordTemplateSetup({ selectedIssueId, reloadToken }: UseSc
             version: 1,
             templates: [
               {
+                ...current,
                 templateKey,
                 keyword: current?.keyword ?? null,
                 fixedSlots: nextSlots,
@@ -165,57 +198,28 @@ export function useScanwordTemplateSetup({ selectedIssueId, reloadToken }: UseSc
     [updateTemplate],
   );
 
-  const save = useCallback(
-    async (nextTemplateSetup?: TemplateSetupPayload | null) => {
-      if (!selectedIssueId) return;
-      const payload = nextTemplateSetup ?? latestTemplateSetupRef.current;
-      const payloadSnapshot = serializeTemplateSetup(payload);
-      setSaving(true);
-      setError(null);
-      try {
-        await saveScanwordTemplateSetupAction({
-          issueId: selectedIssueId,
-          templateSetup: payload,
-        });
-        lastSavedSnapshotRef.current = payloadSnapshot;
-        setDirty(serializeTemplateSetup(latestTemplateSetupRef.current) !== payloadSnapshot);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Failed to save template setup";
-        setError(message);
-        toast.error("Не удалось сохранить настройки шаблонов");
-      } finally {
-        setSaving(false);
-      }
+  const setNumberedClues = useCallback(
+    (templateKey: string, numberedClues: NumberedClueSetup) => {
+      updateTemplate(templateKey, (current) => ({
+        templateKey,
+        keyword: current?.keyword ?? null,
+        fixedSlots: current?.fixedSlots ?? [],
+        numberedClues,
+      }));
     },
-    [selectedIssueId],
+    [updateTemplate],
   );
 
-  useEffect(() => {
-    if (!selectedIssueId || !dirty || saving) return;
-    const timeoutId = window.setTimeout(() => {
-      if (serializeTemplateSetup(latestTemplateSetupRef.current) !== templateSetupSnapshot) return;
-      void save(latestTemplateSetupRef.current);
-    }, TEMPLATE_SETUP_AUTOSAVE_DELAY_MS);
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [dirty, save, saving, selectedIssueId, templateSetupSnapshot]);
-
   return {
-    preview,
-    templates: preview?.templates ?? [],
+    templates: activeView?.preview?.templates ?? [],
     templateSetup,
     templateMap,
-    loading,
-    saving,
-    error,
-    dirty,
+    loading: Boolean(request && !activeView),
+    ready: Boolean(activeView?.preview),
+    error: activeView?.error ?? null,
     setKeyword,
+    setNumberedClues,
     setFixedSlot,
     clearFixedSlot,
-    save,
-    reload: load,
-    hasPreview: (preview?.templates.length ?? 0) > 0,
-    configuredTemplates: buildTemplatesFromPayload(templateSetup).length,
   };
 }

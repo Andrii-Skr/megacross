@@ -1,0 +1,803 @@
+{
+  "status": "stopped_for_final_checks",
+  "startedUtc": "2026-11-19T00:52:57.951333+00:00",
+  "manifest": "/tmp/megacross-grid-20261118/final-manifest.json",
+  "batches": [
+    {
+      "name": "final-primary-016-023",
+      "kind": "primary",
+      "seedStart": 16,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-primary-016-023.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T00:52:57.952438+00:00",
+      "seconds": 930.4209739170037,
+      "finishedUtc": "2026-11-19T01:08:28.376995+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T01:08:28.319Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 653835.4356659999,
+            "stopped": 0,
+            "meanQuality": 0.4729982543401986
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 274042.351753,
+            "stopped": 0,
+            "meanQuality": 0.4729982543401986
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.3858919305119497,
+        "medianPairedSpeedup": 2.3985277075645666,
+        "totalSearchTimeRatio": 2.3858919305119497
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-primary-024-031",
+      "kind": "primary",
+      "seedStart": 24,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-primary-024-031.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T01:08:28.388324+00:00",
+      "seconds": 931.1007292499999,
+      "finishedUtc": "2026-11-19T01:23:59.493162+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T01:23:59.437Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 653083.509957,
+            "stopped": 0,
+            "meanQuality": 0.5061364010063889
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 275673.280455,
+            "stopped": 0,
+            "meanQuality": 0.5061364010063889
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.369049002061726,
+        "medianPairedSpeedup": 2.371283134054702,
+        "totalSearchTimeRatio": 2.369049002061726
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-primary-032-039",
+      "kind": "primary",
+      "seedStart": 32,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-primary-032-039.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T01:23:59.504805+00:00",
+      "seconds": 874.5968686670531,
+      "finishedUtc": "2026-11-19T01:38:34.105333+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T01:38:34.085Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 617219.9905429999,
+            "stopped": 0,
+            "meanQuality": 0.4773319583043735
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 254970.07066799997,
+            "stopped": 0,
+            "meanQuality": 0.4773319583043735
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.4207546749543423,
+        "medianPairedSpeedup": 2.431342325985992,
+        "totalSearchTimeRatio": 2.4207546749543423
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-primary-040-047",
+      "kind": "primary",
+      "seedStart": 40,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-primary-040-047.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T01:38:34.115031+00:00",
+      "seconds": 634.4962572089862,
+      "finishedUtc": "2026-11-19T01:49:08.613867+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T01:49:08.563Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 444270.576748,
+            "stopped": 0,
+            "meanQuality": 0.4952564889127769
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 188004.097376,
+            "stopped": 0,
+            "meanQuality": 0.4952564889127769
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.3630898631931316,
+        "medianPairedSpeedup": 2.3518830622354567,
+        "totalSearchTimeRatio": 2.3630898631931316
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-primary-048-055",
+      "kind": "primary",
+      "seedStart": 48,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-primary-048-055.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T01:49:08.625024+00:00",
+      "seconds": 1152.0696694580838,
+      "finishedUtc": "2026-11-19T02:08:20.699447+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T02:08:20.657Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 807952.650666,
+            "stopped": 0,
+            "meanQuality": 0.4813064923459585
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 341797.165168,
+            "stopped": 0,
+            "meanQuality": 0.4813064923459585
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.3638366054583146,
+        "medianPairedSpeedup": 2.3175077442359564,
+        "totalSearchTimeRatio": 2.3638366054583146
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-primary-056-063",
+      "kind": "primary",
+      "seedStart": 56,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-primary-056-063.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T02:08:20.710542+00:00",
+      "seconds": 748.0490960830357,
+      "finishedUtc": "2026-11-19T02:20:48.762692+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T02:20:48.708Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 526789.5325,
+            "stopped": 0,
+            "meanQuality": 0.4893080078506698
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 218984.68925099995,
+            "stopped": 0,
+            "meanQuality": 0.4893080078506698
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.405599835777535,
+        "medianPairedSpeedup": 2.3989354588520437,
+        "totalSearchTimeRatio": 2.405599835777535
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-primary-064-071",
+      "kind": "primary",
+      "seedStart": 64,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-primary-064-071.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T02:20:48.776230+00:00",
+      "seconds": 907.0242272920441,
+      "finishedUtc": "2026-11-19T02:35:55.803844+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T02:35:55.772Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 636709.5375839999,
+            "stopped": 0,
+            "meanQuality": 0.5012468458460133
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 267981.65799900005,
+            "stopped": 0,
+            "meanQuality": 0.5012468458460133
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.3759444670141407,
+        "medianPairedSpeedup": 2.3964047931921373,
+        "totalSearchTimeRatio": 2.3759444670141407
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-primary-072-079",
+      "kind": "primary",
+      "seedStart": 72,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-primary-072-079.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T02:35:55.814191+00:00",
+      "seconds": 1308.4875422089826,
+      "finishedUtc": "2026-11-19T02:57:44.306520+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T02:57:44.298Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 924949.1435,
+            "stopped": 0,
+            "meanQuality": 0.49282926718618775
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 381214.183083,
+            "stopped": 0,
+            "meanQuality": 0.49282926718618775
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.4263240575669114,
+        "medianPairedSpeedup": 2.441774324416526,
+        "totalSearchTimeRatio": 2.4263240575669114
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-secondary-080-087",
+      "kind": "secondary",
+      "seedStart": 80,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-secondary-080-087.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T02:57:44.316036+00:00",
+      "seconds": 793.204513625009,
+      "finishedUtc": "2026-11-19T03:10:57.523641+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T03:10:57.479Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 557440.6771219999,
+            "stopped": 0,
+            "meanQuality": 0.47018725987843585
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 233471.23604400002,
+            "stopped": 0,
+            "meanQuality": 0.47018725987843585
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.3876203620087253,
+        "medianPairedSpeedup": 2.3965828870766153,
+        "totalSearchTimeRatio": 2.3876203620087253
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-secondary-088-095",
+      "kind": "secondary",
+      "seedStart": 88,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-secondary-088-095.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T03:10:57.534668+00:00",
+      "seconds": 558.7736774160294,
+      "finishedUtc": "2026-11-19T03:20:16.310574+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T03:20:16.254Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 393067.40454499994,
+            "stopped": 0,
+            "meanQuality": 0.4753763133164532
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 163450.12012399998,
+            "stopped": 0,
+            "meanQuality": 0.4753763133164532
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.4048156357841943,
+        "medianPairedSpeedup": 2.4154037275540414,
+        "totalSearchTimeRatio": 2.4048156357841943
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-secondary-096-103",
+      "kind": "secondary",
+      "seedStart": 96,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-secondary-096-103.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T03:20:16.322341+00:00",
+      "seconds": 844.886301874998,
+      "finishedUtc": "2026-11-19T03:34:21.211941+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T03:34:21.167Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 593979.622166,
+            "stopped": 0,
+            "meanQuality": 0.48355289319856337
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 248633.889833,
+            "stopped": 0,
+            "meanQuality": 0.48355289319856337
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.388972889274903,
+        "medianPairedSpeedup": 2.4321513246223816,
+        "totalSearchTimeRatio": 2.388972889274903
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-secondary-104-111",
+      "kind": "secondary",
+      "seedStart": 104,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-secondary-104-111.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T03:34:21.223118+00:00",
+      "seconds": 776.3435962500516,
+      "finishedUtc": "2026-11-19T03:47:17.569381+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T03:47:17.518Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 544153.537335,
+            "stopped": 0,
+            "meanQuality": 0.5020002677969355
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 229889.67987399994,
+            "stopped": 0,
+            "meanQuality": 0.5020002677969355
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.3670202926605697,
+        "medianPairedSpeedup": 2.3541140697390643,
+        "totalSearchTimeRatio": 2.3670202926605697
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-secondary-112-119",
+      "kind": "secondary",
+      "seedStart": 112,
+      "seedCount": 8,
+      "output": "/tmp/megacross-grid-20261118/results/final-secondary-112-119.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T03:47:17.580665+00:00",
+      "seconds": 777.2319768749876,
+      "finishedUtc": "2026-11-19T04:00:14.815602+00:00",
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T04:00:14.791Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 545257.803959,
+            "stopped": 0,
+            "meanQuality": 0.48952683518310197
+          },
+          {
+            "label": "candidate",
+            "samples": 16,
+            "accepted": 64,
+            "requested": 64,
+            "completePackages": 16,
+            "totalMs": 229698.486331,
+            "stopped": 0,
+            "meanQuality": 0.48952683518310197
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 16,
+        "completePairSpeedup": 2.373797984777631,
+        "medianPairedSpeedup": 2.3722527690775017,
+        "totalSearchTimeRatio": 2.373797984777631
+      },
+      "returnCode": 0
+    },
+    {
+      "name": "final-secondary-120-123",
+      "kind": "secondary",
+      "phase": "tail",
+      "seedStart": 120,
+      "seedCount": 4,
+      "seedEnd": 123,
+      "output": "/private/tmp/megacross-grid-20261118/results/final-secondary-120-123.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T04:01:29.533211+00:00",
+      "tailPlanSha256": "8ae7637b88406d20fc5393bc8080fed1bc95da054a02d704d35763ba5c800ddc",
+      "admission": {
+        "seedStart": 120,
+        "seedCount": 4,
+        "seedEnd": 123,
+        "remainingSecondsAtAdmission": 1160.466970205307,
+        "requiredAdmissionSeconds": 817.8047138806141,
+        "maxCompletedBatchSecondsPerSeed": 163.56094277612283,
+        "candidateSizesChecked": [
+          {
+            "seedCount": 4,
+            "remainingSeconds": 1160.466970205307,
+            "requiredSeconds": 817.8047138806141,
+            "maxCompletedBatchSecondsPerSeed": 163.56094277612283
+          }
+        ]
+      },
+      "returnCode": 0,
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T04:10:01.526Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 8,
+            "accepted": 32,
+            "requested": 32,
+            "completePackages": 8,
+            "totalMs": 357161.820125,
+            "stopped": 0,
+            "meanQuality": 0.5145041101294668
+          },
+          {
+            "label": "candidate",
+            "samples": 8,
+            "accepted": 32,
+            "requested": 32,
+            "completePackages": 8,
+            "totalMs": 153533.226582,
+            "stopped": 0,
+            "meanQuality": 0.5145041101294668
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 8,
+        "completePairSpeedup": 2.3262835548775804,
+        "medianPairedSpeedup": 2.3053097017911877,
+        "totalSearchTimeRatio": 2.3262835548775804
+      },
+      "seconds": 512.0360469160369,
+      "finishedUtc": "2026-11-19T04:10:01.571454+00:00"
+    },
+    {
+      "name": "final-secondary-124-125",
+      "kind": "secondary",
+      "phase": "tail",
+      "seedStart": 124,
+      "seedCount": 2,
+      "seedEnd": 125,
+      "output": "/private/tmp/megacross-grid-20261118/results/final-secondary-124-125.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T04:10:01.575047+00:00",
+      "tailPlanSha256": "8ae7637b88406d20fc5393bc8080fed1bc95da054a02d704d35763ba5c800ddc",
+      "admission": {
+        "seedStart": 124,
+        "seedCount": 2,
+        "seedEnd": 125,
+        "remainingSecondsAtAdmission": 648.4252359867096,
+        "requiredAdmissionSeconds": 408.9023569403071,
+        "maxCompletedBatchSecondsPerSeed": 163.56094277612283,
+        "candidateSizesChecked": [
+          {
+            "seedCount": 4,
+            "remainingSeconds": 648.4252359867096,
+            "requiredSeconds": 817.8047138806141,
+            "maxCompletedBatchSecondsPerSeed": 163.56094277612283
+          },
+          {
+            "seedCount": 2,
+            "remainingSeconds": 648.4252359867096,
+            "requiredSeconds": 408.9023569403071,
+            "maxCompletedBatchSecondsPerSeed": 163.56094277612283
+          }
+        ]
+      },
+      "returnCode": 0,
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T04:12:10.650Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 4,
+            "accepted": 16,
+            "requested": 16,
+            "completePackages": 4,
+            "totalMs": 90195.153709,
+            "stopped": 0,
+            "meanQuality": 0.46928173031712106
+          },
+          {
+            "label": "candidate",
+            "samples": 4,
+            "accepted": 16,
+            "requested": 16,
+            "completePackages": 4,
+            "totalMs": 38293.779501,
+            "stopped": 0,
+            "meanQuality": 0.46928173031712106
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 4,
+        "completePairSpeedup": 2.355347392822499,
+        "medianPairedSpeedup": 2.352248793604673,
+        "totalSearchTimeRatio": 2.355347392822499
+      },
+      "seconds": 129.0918483750429,
+      "finishedUtc": "2026-11-19T04:12:10.667675+00:00"
+    },
+    {
+      "name": "final-secondary-126-127",
+      "kind": "secondary",
+      "phase": "tail",
+      "seedStart": 126,
+      "seedCount": 2,
+      "seedEnd": 127,
+      "output": "/private/tmp/megacross-grid-20261118/results/final-secondary-126-127.jsonl",
+      "status": "complete",
+      "startedUtc": "2026-11-19T04:12:10.670166+00:00",
+      "tailPlanSha256": "8ae7637b88406d20fc5393bc8080fed1bc95da054a02d704d35763ba5c800ddc",
+      "admission": {
+        "seedStart": 126,
+        "seedCount": 2,
+        "seedEnd": 127,
+        "remainingSecondsAtAdmission": 519.3298559188843,
+        "requiredAdmissionSeconds": 408.9023569403071,
+        "maxCompletedBatchSecondsPerSeed": 163.56094277612283,
+        "candidateSizesChecked": [
+          {
+            "seedCount": 4,
+            "remainingSeconds": 519.3298559188843,
+            "requiredSeconds": 817.8047138806141,
+            "maxCompletedBatchSecondsPerSeed": 163.56094277612283
+          },
+          {
+            "seedCount": 2,
+            "remainingSeconds": 519.3298559188843,
+            "requiredSeconds": 408.9023569403071,
+            "maxCompletedBatchSecondsPerSeed": 163.56094277612283
+          }
+        ]
+      },
+      "returnCode": 0,
+      "summary": {
+        "kind": "summary",
+        "finishedUtc": "2026-11-19T04:14:39.200Z",
+        "engines": [
+          {
+            "label": "baseline",
+            "samples": 4,
+            "accepted": 16,
+            "requested": 16,
+            "completePackages": 4,
+            "totalMs": 104456.642333,
+            "stopped": 0,
+            "meanQuality": 0.4959149147276385
+          },
+          {
+            "label": "candidate",
+            "samples": 4,
+            "accepted": 16,
+            "requested": 16,
+            "completePackages": 4,
+            "totalMs": 43489.697166,
+            "stopped": 0,
+            "meanQuality": 0.4959149147276385
+          }
+        ],
+        "allPackagesComplete": true,
+        "completePairs": 4,
+        "completePairSpeedup": 2.4018709979581927,
+        "medianPairedSpeedup": 2.389228105064963,
+        "totalSearchTimeRatio": 2.4018709979581927
+      },
+      "seconds": 148.5923574580811,
+      "finishedUtc": "2026-11-19T04:14:39.263345+00:00"
+    }
+  ],
+  "activeProcessGroup": null,
+  "primaryBatchesExecuted": 8,
+  "mainFinishedUtc": "2026-11-19T04:00:14.824621+00:00",
+  "tailRuns": [
+    {
+      "phase": "tail",
+      "status": "stopped_for_final_checks",
+      "startedUtc": "2026-11-19T04:01:29.530759+00:00",
+      "plan": "/private/tmp/megacross-grid-20261118/final-tail-plan.json",
+      "planSha256": "8ae7637b88406d20fc5393bc8080fed1bc95da054a02d704d35763ba5c800ddc",
+      "tailScriptSha256": "a47b2e615cac37331d61e7c89d6c5d4f51676eb2e29f0f18b9d485c04180411b",
+      "previousCampaignStatus": "stopped_for_final_checks",
+      "previousFinishedUtc": "2026-11-19T04:00:14.824621+00:00",
+      "firstUnexecutedSeed": 120,
+      "batchesAppended": 3,
+      "stopReason": {
+        "reason": "insufficient_clock_budget",
+        "remainingSeconds": 370.7345609664917,
+        "maxCompletedBatchSecondsPerSeed": 163.56094277612283,
+        "candidateSizesChecked": [
+          {
+            "seedCount": 4,
+            "remainingSeconds": 370.7345609664917,
+            "requiredSeconds": 817.8047138806141,
+            "maxCompletedBatchSecondsPerSeed": 163.56094277612283
+          },
+          {
+            "seedCount": 2,
+            "remainingSeconds": 370.7345609664917,
+            "requiredSeconds": 408.9023569403071,
+            "maxCompletedBatchSecondsPerSeed": 163.56094277612283
+          }
+        ]
+      },
+      "finishedUtc": "2026-11-19T04:14:39.265456+00:00"
+    }
+  ],
+  "phase": "tail",
+  "finishedUtc": "2026-11-19T04:14:39.265456+00:00"
+}

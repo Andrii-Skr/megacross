@@ -1,3 +1,4 @@
+import type { NumberedClueWord } from "@megacross/cross-clues";
 import { buildClueLayouts, buildPhotoAreaBoundsBySlotId } from "../utils/clues";
 import type { SlotStart } from "../utils/grid";
 import { DIRS, type Grid, type Slot } from "../types";
@@ -21,6 +22,9 @@ export type ReviewSlotIntersection = {
 export type ReviewStartPosition = SlotStart;
 
 export type ReviewSlot = {
+  numberedClue?: number;
+  manualNumberedClue?: number | null;
+  numberedClueEligible?: boolean;
   slotId: number;
   r: number;
   c: number;
@@ -323,6 +327,7 @@ export function buildReviewTemplate(
     cells: FillTemplateKeywordCell[];
   } | null,
   previousTemplate?: ReviewTemplate | null,
+  numberedSlots?: ReadonlyMap<number, NumberedClueWord>,
 ): ReviewTemplate {
   const wordsBySlot = new Map<number, string>();
   entry.slots.forEach((slot) => {
@@ -342,6 +347,7 @@ export function buildReviewTemplate(
 
   const slots: ReviewSlot[] = entry.slots.map((slot) => {
     const word = wordsBySlot.get(slot.id) ?? "";
+    const numbered = numberedSlots?.get(slot.id);
     const selection = selections.get(word);
     const fallbackDefinition = normalizeDefinitionText(fallbackDefinitions.get(word));
     const templateMatchedDefinition = normalizeDefinitionText(selection?.definition);
@@ -386,13 +392,14 @@ export function buildReviewTemplate(
 
     return {
       slotId: slot.id,
+      ...(numbered && { numberedClue: numbered.number }),
       r: slot.r,
       c: slot.c,
       dir: slotDirName(slot),
       len: slot.len,
       cells: slot.cells,
       word,
-      wordId: selection ? String(selection.wordId) : null,
+      wordId: numbered?.wordId ?? (selection ? String(selection.wordId) : null),
       opredId: selectedOpredId,
       definition,
       definitionOptions: options,
@@ -403,7 +410,13 @@ export function buildReviewTemplate(
       })(),
       availableImages: selection ? (wordImagesByWordId.get(String(selection.wordId)) ?? []) : [],
       selectedImageId: (() => {
-        const previousSelectedImageId = previousSlotById.get(slot.id)?.selectedImageId ?? null;
+        const previousSlot = previousSlotById.get(slot.id);
+        const previousSelectedImageId = previousSlot?.selectedImageId ?? null;
+        if (previousSelectedImageId?.startsWith("definition:")
+          && previousSlot?.wordId === String(selection?.wordId)
+          && previousSlot?.opredId === selectedOpredId) {
+          return previousSelectedImageId;
+        }
         const images = selection ? (wordImagesByWordId.get(String(selection.wordId)) ?? []) : [];
         return previousSelectedImageId && images.some((image) => image.id === previousSelectedImageId)
           ? previousSelectedImageId

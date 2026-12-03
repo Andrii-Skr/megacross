@@ -6,16 +6,21 @@ import { getScanwordUploadSnapshotAction } from "@/app/actions/scanwords";
 import { buildFsh } from "@/utils/cross/parseFsh";
 import { setAuthed } from "../mocks";
 
-const { findUnique, upsert, findIssue } = vi.hoisted(() => ({
+const { findUnique, upsert, findIssue, findOwnedIssue } = vi.hoisted(() => ({
   findUnique: vi.fn(),
   upsert: vi.fn(),
   findIssue: vi.fn(),
+  findOwnedIssue: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { scanwordUploadSnapshot: { findUnique, upsert }, issue: { findUnique: findIssue } },
+  prisma: {
+    scanwordUploadSnapshot: { findUnique, upsert },
+    issue: { findUnique: findIssue, findFirst: findOwnedIssue },
+  },
 }));
 vi.mock("@/lib/authz", () => ({
   Permissions: { AdminAccess: "admin:access" },
+  hasPermissionAsync: vi.fn(async () => true),
   requirePermissionAsync: vi.fn(async () => undefined),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -43,6 +48,7 @@ describe("legacy scanword upload snapshots", () => {
     directory = path.join(root, "edition", "old-issue");
     await mkdir(directory, { recursive: true });
     findIssue.mockResolvedValue({ edition: { code: "edition" }, issueNumber: { label: "old-issue" } });
+    findOwnedIssue.mockResolvedValue(null);
     findUnique.mockResolvedValue(null);
     upsert.mockResolvedValue({ id: 1 });
   });
@@ -107,5 +113,33 @@ describe("legacy scanword upload snapshots", () => {
     expect(await getScanwordUploadSnapshotAction({ issueId: "42" })).toMatchObject({ fileCount: 1 });
     expect(findIssue).not.toHaveBeenCalled();
     expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("checks scanwordist issue ownership before reading snapshots or files", async () => {
+    setAuthed({ id: "17", role: "SCANWORDIST" });
+    await expect(getScanwordUploadSnapshotAction({ issueId: "42" })).rejects.toMatchObject({ status: 403 });
+    expect(findOwnedIssue).toHaveBeenCalledWith({
+      where: { id: 42n, createdBy: 17, deletedAt: null, edition: { deletedAt: null } },
+      select: { id: true },
+    });
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(findIssue).not.toHaveBeenCalled();
+  });
+
+  it("recovers new issue snapshots from ID-based storage only", async () => {
+    setAuthed({ id: "17", role: "SCANWORDIST" });
+    findOwnedIssue.mockResolvedValue({ id: 42n });
+    findIssue.mockResolvedValue({
+      storageById: true,
+      edition: { code: "edition" },
+      issueNumber: { label: "old-issue" },
+    });
+    const idDirectory = path.join(root, "~issues", "42");
+    await mkdir(idDirectory, { recursive: true });
+    await writeFile(path.join(idDirectory, "own.fsh"), bytes);
+    await writeFile(path.join(directory, "other.fsh"), bytes);
+
+    const snapshot = await getScanwordUploadSnapshotAction({ issueId: "42" });
+    expect(snapshot?.files.map((file) => file.name)).toEqual(["own.fsh"]);
   });
 });

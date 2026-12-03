@@ -12,7 +12,7 @@ fn add(mask: &Mask, fixed: &[bool], marked: &mut [bool], focus: &mut Vec<usize>,
         }
     }
 }
-fn inspect(mask: &Mask, fixed: &[bool], arrows: &ArrowTable) -> (f64, Vec<usize>) {
+pub(crate) fn inspect(mask: &Mask, fixed: &[bool], arrows: &ArrowTable) -> (f64, Vec<usize>) {
     let runs = topology::scan(mask);
     let (h, v, cross) = topology::memberships(mask, &runs);
     let mut seen = vec![false; runs.len()];
@@ -68,9 +68,12 @@ fn inspect(mask: &Mask, fixed: &[bool], arrows: &ArrowTable) -> (f64, Vec<usize>
         .filter(|r| r.cells.len() == 2)
         .count()
         .saturating_sub(1);
-    let invalid_lengths = runs.iter().filter(|r| r.cells.len() > 11).count();
+    let invalid_lengths = runs
+        .iter()
+        .filter(|r| r.cells.len() > MAX_ANSWER_LENGTH)
+        .count();
     for r in &runs {
-        if r.cells.len() > 11 || (excess_short > 0 && r.cells.len() == 2) {
+        if r.cells.len() > MAX_ANSWER_LENGTH || (excess_short > 0 && r.cells.len() == 2) {
             for &i in r.cells.iter() {
                 add(mask, fixed, &mut marked, &mut focus, i);
             }

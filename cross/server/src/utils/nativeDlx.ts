@@ -24,6 +24,7 @@ type NativeSolveOptions = {
   progressStdout?: boolean;
   failStdout?: boolean;
   wordPriority?: Record<string, number>;
+  requiredWords?: Record<string, number[]>;
   strongPropagation?: boolean;
   seed?: number;
   searchPortfolio?: boolean;
@@ -32,6 +33,30 @@ type NativeSolveOptions = {
   dlxLegacyHeuristic?: boolean;
 };
 
+function serializeRequiredWords(
+  slots: Slot[],
+  requiredWords: SolveOptions["requiredWords"]
+): NativeSolveOptions["requiredWords"] {
+  if (!requiredWords?.size) return undefined;
+  return Object.fromEntries(
+    [...requiredWords].map(([word, allowed]) => [
+      word,
+      slots.flatMap((slot, index) => allowed.has(slot.id) ? [index] : []),
+    ])
+  );
+}
+
+type CspSolveResult = {
+  rows: string[] | null;
+  budgetExhausted: boolean;
+};
+
+type NativeCspAsync = (
+  inputJson: string,
+  progress?: (payload: unknown) => void,
+  withStatus?: boolean,
+) => Promise<string[] | null | { rows?: string[]; budgetExhausted: boolean }>;
+
 type NativeModule = {
   solve_dlx?: (inputJson: string, progress?: (payload: unknown) => void) => string[] | null;
   solveDlx?: (inputJson: string, progress?: (payload: unknown) => void) => string[] | null;
@@ -39,8 +64,8 @@ type NativeModule = {
   solveDlxAsync?: (inputJson: string, progress?: (payload: unknown) => void) => Promise<string[] | null>;
   solve_csp?: (inputJson: string, progress?: (payload: unknown) => void) => string[] | null;
   solveCsp?: (inputJson: string, progress?: (payload: unknown) => void) => string[] | null;
-  solve_csp_async?: (inputJson: string, progress?: (payload: unknown) => void) => Promise<string[] | null>;
-  solveCspAsync?: (inputJson: string, progress?: (payload: unknown) => void) => Promise<string[] | null>;
+  solve_csp_async?: NativeCspAsync;
+  solveCspAsync?: NativeCspAsync;
 };
 
 let nativeModule: NativeModule | null | undefined;
@@ -203,6 +228,7 @@ export function solveDlxNative(
       progressStdout: options?.progressStdout,
       failStdout: options?.failStdout,
       wordPriority: wordPriorityObj,
+      requiredWords: serializeRequiredWords(slots, options?.requiredWords),
     } satisfies NativeSolveOptions,
   };
 
@@ -311,6 +337,7 @@ export function solveCspNative(
       progressStdout: options?.progressStdout,
       failStdout: options?.failStdout,
       wordPriority: wordPriorityObj,
+      requiredWords: serializeRequiredWords(slots, options?.requiredWords),
     } satisfies NativeSolveOptions,
   };
 
@@ -421,6 +448,7 @@ export async function solveDlxNativeAsync(
       progressStdout: options?.progressStdout,
       failStdout: options?.failStdout,
       wordPriority: wordPriorityObj,
+      requiredWords: serializeRequiredWords(slots, options?.requiredWords),
     } satisfies NativeSolveOptions,
   };
 
@@ -446,9 +474,20 @@ export async function solveCspNativeAsync(
   rawRows: string[],
   slots: Slot[],
   dict: Dict,
-  options?: SolveOptions
+  options?: SolveOptions,
+  diagnostics?: { recordFailure?: boolean },
 ): Promise<string[] | null | undefined> {
-  lastFail = null;
+  return (await solveCspNativeAsyncWithStatus(rawRows, slots, dict, options, diagnostics))?.rows;
+}
+
+export async function solveCspNativeAsyncWithStatus(
+  rawRows: string[],
+  slots: Slot[],
+  dict: Dict,
+  options?: SolveOptions,
+  { recordFailure = true }: { recordFailure?: boolean } = {},
+): Promise<CspSolveResult | undefined> {
+  if (recordFailure) lastFail = null;
   const native = loadNative();
   if (!native) {
     if (!loggedMissing) {
@@ -472,6 +511,7 @@ export async function solveCspNativeAsync(
   const onProgress = options?.onProgress;
   const onFail = options?.onFail;
   let progressSeen = false;
+  let reportedBudgetExhaustion = false;
   const progressWrapper = onProgress || onFail
     ? (payloadOrErr: unknown, payloadMaybe?: unknown) => {
         try {
@@ -485,8 +525,11 @@ export async function solveCspNativeAsync(
               }
             }
             if ((data as { type?: string }).type === "fail") {
-              lastFail = data as Parameters<NonNullable<SolveOptions["onFail"]>>[0];
-              onFail?.(lastFail);
+              const failure = data as Parameters<NonNullable<SolveOptions["onFail"]>>[0];
+              reportedBudgetExhaustion ||= failure.reason === "aborted" &&
+                (failure.detail?.limit === "maxNodes" || failure.detail?.limit === "maxMs");
+              if (recordFailure) lastFail = failure;
+              onFail?.(failure);
               return;
             }
             onProgress?.(data as Parameters<NonNullable<SolveOptions["onProgress"]>>[0]);
@@ -530,17 +573,22 @@ export async function solveCspNativeAsync(
       progressStdout: options?.progressStdout,
       failStdout: options?.failStdout,
       wordPriority: wordPriorityObj,
+      requiredWords: serializeRequiredWords(slots, options?.requiredWords),
     } satisfies NativeSolveOptions,
   };
 
   try {
-    const result = await solveAsync(JSON.stringify(input), progressWrapper);
+    const result = await solveAsync(JSON.stringify(input), progressWrapper, true);
     if (options?.debugDlx && onProgress && !progressSeen) {
       console.warn(
         `[native-csp] progress callback never fired (logEveryMs=${options?.logEveryMs ?? 0} logEveryNodes=${options?.logEveryNodes ?? 0})`
       );
     }
-    return result;
+    if (result === null || Array.isArray(result)) {
+      // Older native builds return rows directly and report limits through progress callbacks.
+      return { rows: result, budgetExhausted: result === null && reportedBudgetExhaustion };
+    }
+    return { rows: result.rows ?? null, budgetExhausted: result.budgetExhausted };
   } catch (err) {
     if (!loggedCspAsyncError) {
       const msg = err instanceof Error ? err.message : String(err);

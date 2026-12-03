@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
   InvalidStorageNameError,
   resolveIssueStorageDirectory,
@@ -30,6 +33,26 @@ describe("shared scanword storage paths", () => {
     for (const [index, label] of labels.entries()) {
       vi.stubEnv("CROSS_SAMPLES_DIR", root);
       expect(getSamplesDirForIssue({ editionCode: "EDITION", issueLabel: label })).toBe(paths[index]);
+    }
+  });
+
+  it("isolates new issue storage by ID and keeps the global fallback for legacy issues only", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "scanword-paths-"));
+    try {
+      vi.stubEnv("CROSS_SAMPLES_DIR", root);
+      const legacy = { editionCode: "EDITION", issueLabel: "ABC" };
+      const first = getSamplesDirForIssue({ ...legacy, storageIssueId: 1n }, { allowLegacyFallback: true });
+      const second = getSamplesDirForIssue(
+        { ...legacy, issueLabel: "abc", storageIssueId: 2n },
+        { allowLegacyFallback: true },
+      );
+      expect(first.toLowerCase()).not.toEqual(second.toLowerCase());
+      expect(first).toEqual(path.join(root, "~issues", "1"));
+      expect(second).toEqual(path.join(root, "~issues", "2"));
+      expect(getSamplesDirForIssue(legacy)).toEqual(path.join(root, "EDITION", "ABC"));
+      expect(getSamplesDirForIssue(legacy, { allowLegacyFallback: true })).toEqual(root);
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

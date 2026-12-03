@@ -7,9 +7,9 @@ import { getLocale } from "next-intl/server";
 import { z } from "zod";
 import { authOptions } from "@/auth";
 import { actionError } from "@/lib/action-error";
-import { hasPermissionAsync, Permissions } from "@/lib/authz";
+import { getPendingAccess } from "@/lib/pendingAccess";
 import { prisma } from "@/lib/prisma";
-import { getNumericUserId } from "@/lib/user";
+import { isScanwordist } from "@/lib/roles";
 import { normalizeWordTextForLang } from "@/lib/word-normalize";
 import { pendingImageability } from "@/lib/wordImageability";
 
@@ -62,66 +62,19 @@ async function maybeCleanupResolvedPending(): Promise<void> {
   }
 }
 
-type PendingScope = "all" | "own";
-type PendingAccess = { scope: PendingScope; currentLabel: string; userId: number | null };
-
-function userLabel(user: { email?: string | null; name?: string | null; id?: string | null } | null): string {
-  if (!user) return "unknown";
-  return (user.email || user.name || user.id || "unknown") as string;
-}
-
-function isCreatedBy(
-  note: string | null | undefined,
-  label: string,
-  creatorId: number | null | undefined,
-  userId: number | null | undefined,
-): boolean {
-  if (creatorId != null && userId != null && creatorId === userId) return true;
-  if (!note) return false;
-  try {
-    const parsed = JSON.parse(note) as unknown;
-    if (parsed && typeof parsed === "object") {
-      const obj = parsed as { createdBy?: unknown };
-      return typeof obj.createdBy === "string" && obj.createdBy === label;
-    }
-  } catch {
-    // ignore non-JSON notes
-  }
-  return false;
-}
-
-export async function ensurePendingAccess(): Promise<PendingAccess> {
+export async function ensurePendingAccess() {
   const session = await getServerSession(authOptions);
-  const user = session?.user ?? null;
-  if (!user) {
+  const access = await getPendingAccess(session?.user);
+  if (!access) {
+    if (isScanwordist(session?.user?.role)) throw actionError("FORBIDDEN", 403);
     throw actionError("UNAUTHORIZED", 401);
   }
-  const { role, email, name, id } = user as {
-    role?: string | null;
-    email?: string | null;
-    name?: string | null;
-    id?: string | null;
-  };
-  const roleStr = role ?? null;
-  const currentLabel = userLabel({ email, name, id });
-  const userId = getNumericUserId({ id });
-
-  // Moderators (ADMIN / CHIEF_EDITOR with pending:review) can see/approve all
-  const hasGlobal = await hasPermissionAsync(roleStr ?? null, Permissions.PendingReview);
-  if (hasGlobal) {
-    return { scope: "all", currentLabel, userId };
-  }
-
-  // Editors see only their own cards and cannot approve
-  if (roleStr === "EDITOR") {
-    return { scope: "own", currentLabel, userId };
-  }
-
-  throw actionError("FORBIDDEN", 403);
+  return access;
 }
 
 export async function savePendingAction(formData: FormData) {
-  const { scope, currentLabel, userId } = await ensurePendingAccess();
+  const { scope, userId, canEdit } = await ensurePendingAccess();
+  if (!canEdit) throw actionError("FORBIDDEN", 403);
   const updateById = userId ?? null;
   const idRaw = formData.get("id");
   if (!idRaw) return;
@@ -130,11 +83,11 @@ export async function savePendingAction(formData: FormData) {
     await tx.$queryRaw`SELECT id FROM pending_words WHERE id = ${pendingId} FOR UPDATE`;
     const pw = await tx.pendingWords.findUnique({
       where: { id: pendingId },
-      select: { targetWordId: true, note: true, createBy: true, status: true },
+      select: { targetWordId: true, createBy: true, status: true },
     });
     if (!pw || pw.status !== "PENDING") return;
 
-    if (scope === "own" && !isCreatedBy(pw.note, currentLabel, pw.createBy, userId)) {
+    if (scope === "own" && pw.createBy !== userId) {
       return;
     }
 
@@ -372,7 +325,9 @@ export async function approvePendingAction(formData: FormData) {
       approvedById?: number | null,
     ) => {
       if (tags === null) return;
-      await tx.opredTag.deleteMany({ where: { opredId } });
+      await tx.opredTag.deleteMany({
+        where: { opredId, ...(tags.length > 0 ? { tagId: { notIn: tags } } : {}) },
+      });
       if (tags.length > 0) {
         const addedById = updateById ?? approvedById ?? null;
         await tx.opredTag.createMany({
@@ -381,6 +336,7 @@ export async function approvePendingAction(formData: FormData) {
             tagId,
             ...(addedById != null ? { addedBy: addedById } : {}),
           })),
+          skipDuplicates: true,
         });
       }
     };
@@ -601,7 +557,8 @@ export async function approvePendingAction(formData: FormData) {
 }
 
 export async function rejectPendingAction(formData: FormData) {
-  const { scope, currentLabel, userId } = await ensurePendingAccess();
+  const { scope, userId, canEdit } = await ensurePendingAccess();
+  if (!canEdit) throw actionError("FORBIDDEN", 403);
   const id = formData.get("id");
   if (!id) return;
   const pendingId = BigInt(String(id));
@@ -614,7 +571,7 @@ export async function rejectPendingAction(formData: FormData) {
     });
     if (!pw || pw.status !== "PENDING") return;
 
-    if (scope === "own" && !isCreatedBy(pw.note, currentLabel, pw.createBy, userId)) {
+    if (scope === "own" && pw.createBy !== userId) {
       return;
     }
 

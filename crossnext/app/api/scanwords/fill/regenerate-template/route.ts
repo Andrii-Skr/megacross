@@ -1,3 +1,4 @@
+import { isNumberedClueNumber } from "@megacross/cross-clues";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -7,9 +8,9 @@ import {
   mapPersistedRowsByTemplate,
   normalizePersistedRows,
 } from "@/components/scanwords/workspace/reviewDraftState";
-import { Permissions } from "@/lib/authz";
 import { crossApiHeaders } from "@/lib/crossApiAuth";
 import { prisma } from "@/lib/db";
+import { canAccessScanwordJob, parseScanwordId } from "@/lib/scanwordAccess";
 import { getNumericUserId } from "@/lib/user";
 import { apiRoute } from "@/utils/appRoute";
 
@@ -28,6 +29,18 @@ const templateSetupSchema = z
             imageId: z.string().nullable().optional(),
           }),
         ),
+        numberedClues: z
+          .object({
+            enabled: z.boolean(),
+            words: z.array(
+              z.object({
+                number: z.custom<number>(isNumberedClueNumber),
+                wordId: z.string().min(1),
+                word: z.string().min(1),
+              }),
+            ),
+          })
+          .optional(),
       }),
     ),
   })
@@ -37,6 +50,9 @@ const schema = z.object({
   jobId: z.string().min(1),
   templateKey: z.string().min(1).max(128),
   templateSetup: templateSetupSchema.optional(),
+  definitionLimits: z
+    .object({ maxPerCell: z.number().int().min(1).max(1024), maxPerHalfCell: z.number().int().min(1).max(1024) })
+    .optional(),
 });
 
 type Body = z.infer<typeof schema>;
@@ -175,12 +191,9 @@ export const POST = apiRoute<Body>(
       return errorResponse(401, "Unauthorized", "UNAUTHORIZED");
     }
 
-    let jobId: bigint;
-    try {
-      jobId = BigInt(body.jobId);
-    } catch {
-      return errorResponse(400, "Invalid jobId", "INVALID_JOB_ID");
-    }
+    const jobId = parseScanwordId(body.jobId);
+    if (jobId === null) return errorResponse(400, "Invalid jobId", "INVALID_JOB_ID");
+    if (!(await canAccessScanwordJob(user, jobId))) return errorResponse(403, "Forbidden", "FORBIDDEN");
 
     const upstreamTargets = crossApiBases();
     let reviewPayload: FillReviewPayload | null = null;
@@ -216,6 +229,7 @@ export const POST = apiRoute<Body>(
         key: template.key,
         slots: template.slots.map((slot) => ({
           slotId: slot.slotId,
+          ...(slot.manualNumberedClue !== undefined && { manualNumberedClue: slot.manualNumberedClue }),
           word: slot.word,
           definition: slot.definition,
           wordId: slot.wordId,
@@ -239,6 +253,7 @@ export const POST = apiRoute<Body>(
             templateKey: body.templateKey,
             templates: editableTemplates,
             templateSetup: body.templateSetup,
+            definitionLimits: body.definitionLimits,
           }),
           cache: "no-store",
           signal: controller.signal,
@@ -280,6 +295,5 @@ export const POST = apiRoute<Body>(
   {
     schema,
     requireAuth: true,
-    permissions: [Permissions.DictionaryWrite],
   },
 );

@@ -1,7 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ComponentProps, ReactNode } from "react";
+import userEvent from "@testing-library/user-event";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TemplateSetupPreviewTemplate, TemplateSetupTemplate } from "@/components/scanwords/workspace/model";
+import {
+  normalizeTemplateSetupPayload,
+  type TemplateSetupPreviewTemplate,
+  type TemplateSetupTemplate,
+} from "@/components/scanwords/workspace/model";
 import { TemplateSetupPanel } from "@/components/scanwords/workspace/TemplateSetupPanel";
 
 vi.mock("next-intl", () => ({
@@ -32,8 +37,8 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogFooter: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
-function renderPanel(props: ComponentProps<typeof TemplateSetupPanel>) {
-  return render(<TemplateSetupPanel {...props} />);
+function renderPanel(props: Omit<ComponentProps<typeof TemplateSetupPanel>, "onNumberedCluesChange">) {
+  return render(<TemplateSetupPanel onNumberedCluesChange={vi.fn()} {...props} />);
 }
 
 afterEach(() => {
@@ -118,6 +123,71 @@ function makeTemplate(): TemplateSetupPreviewTemplate {
 }
 
 describe("TemplateSetupPanel", () => {
+  it("selects numbered words with the keyboard and restores them when the mode is reopened", async () => {
+    const user = userEvent.setup();
+    const template = { ...makeTemplate(), numberedClueLengths: [3] };
+    const onSave = vi.fn();
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ items: [{ id: "10", word_text: "КОТ" }] }),
+    } as Response);
+
+    function Panel({ initial }: { initial?: TemplateSetupTemplate }) {
+      const [settings, setSettings] = useState(initial);
+      return (
+        <TemplateSetupPanel
+          active
+          loading={false}
+          error={null}
+          dictionaryFilter={{ language: "ru", scope: "def", query: "животное", difficultyMin: 2 }}
+          dictionaryLanguage="ru"
+          dictionaryReady
+          templates={[template]}
+          templateMap={new Map(settings ? [[template.key, settings]] : [])}
+          onKeywordChange={vi.fn()}
+          onFixedSlotChange={vi.fn()}
+          onFixedSlotClear={vi.fn()}
+          onNumberedCluesChange={(templateKey, numberedClues) => {
+            const payload = normalizeTemplateSetupPayload({
+              version: 1,
+              templates: [{ templateKey, keyword: null, fixedSlots: [], numberedClues }],
+            });
+            onSave(JSON.stringify(payload));
+            setSettings(payload?.templates[0]);
+          }}
+        />
+      );
+    }
+
+    const panel = render(<Panel />);
+    const checkbox = screen.getByRole("checkbox", { name: "1-8" });
+    await user.click(checkbox);
+    const inputs = screen.getAllByRole("combobox", { name: "scanwordsNumberedClueWord" });
+    expect(inputs).toHaveLength(8);
+    expect(screen.getByText("scanwordsNumberedClueMissing")).toBeVisible();
+    await user.type(inputs[0], "ко");
+    expect(await screen.findByRole("option", { name: "КОТ" })).toBeVisible();
+    const request = new URL(String(vi.mocked(fetch).mock.calls.at(-1)?.[0]), "http://localhost");
+    expect(request.searchParams.get("wordPrefix")).toBe("ко");
+    expect(request.searchParams.get("q")).toBe("животное");
+    expect(request.searchParams.get("scope")).toBe("def");
+    expect(request.searchParams.get("difficultyMin")).toBe("2");
+    expect(request.searchParams.getAll("wordLength")).toEqual(["3"]);
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(inputs[0]).toHaveValue("КОТ");
+    await user.type(inputs[1], "ко");
+    expect(await screen.findByText("scanwordsNumberedClueNoWords")).toBeVisible();
+    await user.click(checkbox);
+    expect(screen.queryByRole("combobox", { name: "scanwordsNumberedClueWord" })).not.toBeInTheDocument();
+
+    const stored = JSON.parse(onSave.mock.lastCall?.[0]).templates[0] as TemplateSetupTemplate;
+    expect(stored.numberedClues).toEqual({ enabled: false, words: [{ number: 1, wordId: "10", word: "КОТ" }] });
+    panel.unmount();
+    render(<Panel initial={stored} />);
+    await user.click(screen.getByRole("checkbox", { name: "1-8" }));
+    expect(screen.getAllByRole("combobox", { name: "scanwordsNumberedClueWord" })[0]).toHaveValue("КОТ");
+  });
+
   it("keeps the template list position while updating the independently scrollable preview", () => {
     const templates = Array.from({ length: 100 }, (_, index) => ({
       ...makeTemplate(),

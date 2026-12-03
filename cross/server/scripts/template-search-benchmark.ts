@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { prisma } from "../src/db/prisma";
 import { loadDictionaryByTemplate } from "../src/services/dictionary";
 import { generateStructuralCandidate, buildSolverRows, slotsForSolver, SeededRandom, verifyTemplateInvariants } from "../src/templateGenerator/generator";
+import { TEMPLATE_ANSWER_LENGTHS } from "../src/templateGenerator/lengths";
 import { verifyClueOwnership } from "../src/templateGenerator/clueMatcher";
 import type { GeneratedTemplate, TemplateGenerationRequest } from "../src/templateGenerator/types";
 import { calculateLengthWeights, countDictionaryByLength } from "../src/templateGenerator/weights";
@@ -15,7 +16,7 @@ try {
   const request = job.parameters as unknown as TemplateGenerationRequest;
   assert.ok(request.dictionaryFilterId);
   const filter = await prisma.dictionary_filter_templates.findUniqueOrThrow({ where: { id: request.dictionaryFilterId } });
-  const dictionary = await loadDictionaryByTemplate(filter, { lengths: Array.from({ length: 10 }, (_, i) => i + 2) });
+  const dictionary = await loadDictionaryByTemplate(filter, { lengths: TEMPLATE_ANSWER_LENGTHS });
   const counts = countDictionaryByLength(dictionary);
   const weights = calculateLengthWeights(counts);
   let rng = new SeededRandom(job.seed);

@@ -6,6 +6,11 @@ import { getServerSession, type Session } from "next-auth";
 import type { ZodSchema } from "zod";
 import { authOptions } from "@/auth";
 import { legacySessionCookieNames, sessionCookieName } from "@/lib/authCookies";
+import {
+  SessionValidationUnavailableError,
+  sessionUnavailableResponse,
+  withSessionValidation,
+} from "@/lib/authSession";
 import { hasPermissionAsync, hasRole, type PermissionCode } from "@/lib/authz";
 
 const authDebug = process.env.AUTH_DEBUG === "1";
@@ -177,7 +182,7 @@ export function apiRoute<TBody = unknown, TParams extends Record<string, string>
       }
 
       /* ---------- Аутентификация ---------- */
-      const session = await getServerSession(authOptions);
+      const session = await withSessionValidation(() => getServerSession(authOptions));
       user = (session?.user ?? null) as Session["user"] | null;
 
       const requiresAuth = options.requireAuth || Boolean(options.roles?.length || options.permissions?.length);
@@ -229,6 +234,10 @@ export function apiRoute<TBody = unknown, TParams extends Record<string, string>
       }
       return res;
     } catch (err: unknown) {
+      if (err instanceof SessionValidationUnavailableError) {
+        status = 503;
+        return sessionUnavailableResponse();
+      }
       // Expose error during tests (vitest setup ignores only lines starting with "API Error:")
       // eslint-disable-next-line no-console
       console.error("API ERROR CAUGHT:", err);

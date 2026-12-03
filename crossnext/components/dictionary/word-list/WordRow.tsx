@@ -18,6 +18,7 @@ import { useUiStore } from "@/store/ui";
 
 export function WordRow({
   word,
+  readOnly = false,
   onEditWordStart,
   onEditDefStart,
   onRequestDeleteWord,
@@ -35,6 +36,7 @@ export function WordRow({
   onToggleSelectDef,
 }: {
   word: Word;
+  readOnly?: boolean;
   onEditWordStart: (currentText: string) => void;
   onEditDefStart: (defId: string, currentText: string, difficulty?: number | null, endDate?: string | null) => void;
   onRequestDeleteWord: () => void;
@@ -57,6 +59,7 @@ export function WordRow({
   const [loadingDefs, setLoadingDefs] = useState(false);
   const defsKey = useMemo(() => `${word.id}:${word.opred_v.map((d) => d.id).join(",")}`, [word.id, word.opred_v]);
   const defs = expandedDefs ?? word.opred_v;
+  const roots = word.roots ?? [];
   const defsTotal = word.defs_total ?? defs.length;
   const isExpanded = !!expandedDefs;
   const hiddenCount = isExpanded ? 0 : Math.max(defsTotal - defs.length, 0);
@@ -95,7 +98,7 @@ export function WordRow({
       <li className="flex flex-col gap-3 py-3 border-b md:flex-row md:items-start">
         {/* Left: word */}
         <div className="w-full px-1 md:w-1/3 md:min-w-56">
-          <div className="group relative font-medium md:pr-16 wrap-break-word">
+          <div className={cn("group relative font-medium wrap-break-word", !readOnly && "md:pr-16")}>
             {word.word_text}
             {word.isImageable && (
               <div className="flex items-center gap-2 text-muted-foreground">
@@ -127,75 +130,91 @@ export function WordRow({
                 )}
               </div>
             )}
-            <div className="mt-2 md:mt-0 md:absolute md:right-0 md:top-0 flex gap-1 controls-hover-visible transition">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-6 text-muted-foreground hover:text-foreground"
-                    onClick={() => {
-                      if (hasCollapsedAddDef) {
-                        toast.warning(t("minimizedAddDefinitionExists"));
-                        return;
-                      }
-                      onAddDefinitionOpenChange(true);
-                    }}
-                    aria-label={t("addDefinition")}
-                  >
-                    <CirclePlus className="size-4" aria-hidden />
-                    <span className="sr-only">{t("addDefinition")}</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t("addDefinition")}</TooltipContent>
-              </Tooltip>
-              {!word.is_pending_edit && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-6 text-muted-foreground hover:text-foreground"
-                      onClick={() => onEditWordStart(word.word_text)}
-                      aria-label={t("editWord")}
-                    >
-                      <SquarePen className="size-4" aria-hidden />
-                      <span className="sr-only">{t("editWord")}</span>
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t("editWord")}</TooltipContent>
-                </Tooltip>
-              )}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-6 text-muted-foreground hover:text-foreground"
-                    onClick={onRequestDeleteWord}
-                    aria-label={t("delete")}
-                  >
-                    <Trash2 className="size-4" aria-hidden />
-                    <span className="sr-only">{t("delete")}</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t("delete")}</TooltipContent>
-              </Tooltip>
-            </div>
-            <AddDefinitionModal
-              wordId={word.id}
-              open={isAddDefinitionOpen}
-              onOpenChange={onAddDefinitionOpenChange}
-              existing={defs.map((d) => ({
-                id: d.id,
-                text: d.text_opr,
-              }))}
-              wordText={word.word_text}
-            />
+            {!readOnly && (
+              <>
+                <div className="mt-2 md:mt-0 md:absolute md:right-0 md:top-0 flex gap-1 controls-hover-visible transition">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-6 text-muted-foreground hover:text-foreground"
+                        onClick={() => {
+                          if (hasCollapsedAddDef) {
+                            toast.warning(t("minimizedAddDefinitionExists"));
+                            return;
+                          }
+                          onAddDefinitionOpenChange(true);
+                        }}
+                        aria-label={t("addDefinition")}
+                      >
+                        <CirclePlus className="size-4" aria-hidden />
+                        <span className="sr-only">{t("addDefinition")}</span>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t("addDefinition")}</TooltipContent>
+                  </Tooltip>
+                  {!word.is_pending_edit && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-6 text-muted-foreground hover:text-foreground"
+                          onClick={() => onEditWordStart(word.word_text)}
+                          aria-label={t("editWord")}
+                        >
+                          <SquarePen className="size-4" aria-hidden />
+                          <span className="sr-only">{t("editWord")}</span>
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{t("editWord")}</TooltipContent>
+                    </Tooltip>
+                  )}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-6 text-muted-foreground hover:text-foreground"
+                        onClick={onRequestDeleteWord}
+                        aria-label={t("delete")}
+                      >
+                        <Trash2 className="size-4" aria-hidden />
+                        <span className="sr-only">{t("delete")}</span>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t("delete")}</TooltipContent>
+                  </Tooltip>
+                </div>
+                <AddDefinitionModal
+                  wordId={word.id}
+                  open={isAddDefinitionOpen}
+                  onOpenChange={onAddDefinitionOpenChange}
+                  existing={defs.map((d) => ({
+                    id: d.id,
+                    text: d.text_opr,
+                  }))}
+                  wordText={word.word_text}
+                />
+              </>
+            )}
           </div>
+        </div>
+
+        <div className="min-w-0 px-1 text-sm wrap-break-word md:w-28 md:shrink-0">
+          <span className="mr-2 text-muted-foreground md:sr-only">{t("wordRoot")}</span>
+          {roots.length > 0 ? (
+            roots.join(", ")
+          ) : (
+            <span className="text-muted-foreground">
+              <span aria-hidden>—</span>
+              <span className="sr-only">{t("wordRootUnknown")}</span>
+            </span>
+          )}
         </div>
 
         {/* Right: definitions */}
@@ -231,24 +250,8 @@ export function WordRow({
                       ))}
                     </span>
                   </span>
-                  <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:ml-auto sm:self-start">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-6 text-muted-foreground controls-hover-visible hover:text-foreground transition"
-                          onClick={() => onDefTagsOpenChange(d.id, true)}
-                          aria-label={t("tags")}
-                        >
-                          <Hash className="size-4" aria-hidden />
-                          <span className="sr-only">{t("manageTags")}</span>
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>{t("manageTags")}</TooltipContent>
-                    </Tooltip>
-                    {!d.is_pending_edit && (
+                  {!readOnly && (
+                    <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:ml-auto sm:self-start">
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
@@ -256,40 +259,60 @@ export function WordRow({
                             variant="ghost"
                             size="icon"
                             className="size-6 text-muted-foreground controls-hover-visible hover:text-foreground transition"
-                            onClick={() => onEditDefStart(d.id, d.text_opr, d.difficulty, d.end_date ?? null)}
-                            aria-label={t("editDefinition")}
+                            onClick={() => onDefTagsOpenChange(d.id, true)}
+                            aria-label={t("tags")}
                           >
-                            <SquarePen className="size-4" aria-hidden />
-                            <span className="sr-only">{t("editDefinition")}</span>
+                            <Hash className="size-4" aria-hidden />
+                            <span className="sr-only">{t("manageTags")}</span>
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent>{t("editDefinition")}</TooltipContent>
+                        <TooltipContent>{t("manageTags")}</TooltipContent>
                       </Tooltip>
-                    )}
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-6 text-muted-foreground controls-hover-visible hover:text-foreground transition"
-                          onClick={() => onRequestDeleteDef(d.id, d.text_opr)}
-                          aria-label={t("delete")}
-                        >
-                          <Trash2 className="size-4" aria-hidden />
-                          <span className="sr-only">{t("delete")}</span>
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>{t("delete")}</TooltipContent>
-                    </Tooltip>
-                  </div>
+                      {!d.is_pending_edit && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="size-6 text-muted-foreground controls-hover-visible hover:text-foreground transition"
+                              onClick={() => onEditDefStart(d.id, d.text_opr, d.difficulty, d.end_date ?? null)}
+                              aria-label={t("editDefinition")}
+                            >
+                              <SquarePen className="size-4" aria-hidden />
+                              <span className="sr-only">{t("editDefinition")}</span>
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{t("editDefinition")}</TooltipContent>
+                        </Tooltip>
+                      )}
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-6 text-muted-foreground controls-hover-visible hover:text-foreground transition"
+                            onClick={() => onRequestDeleteDef(d.id, d.text_opr)}
+                            aria-label={t("delete")}
+                          >
+                            <Trash2 className="size-4" aria-hidden />
+                            <span className="sr-only">{t("delete")}</span>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("delete")}</TooltipContent>
+                      </Tooltip>
+                    </div>
+                  )}
                 </div>
-                <DefTagsModal
-                  defId={d.id}
-                  open={openTagsForDefId === d.id}
-                  onOpenChange={(v) => onDefTagsOpenChange(d.id, v)}
-                  onSaved={onDefTagsSaved}
-                />
+                {!readOnly && (
+                  <DefTagsModal
+                    defId={d.id}
+                    open={openTagsForDefId === d.id}
+                    onOpenChange={(v) => onDefTagsOpenChange(d.id, v)}
+                    onSaved={onDefTagsSaved}
+                  />
+                )}
               </li>
             ))}
             {showToggle && (

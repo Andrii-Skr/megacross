@@ -1,0 +1,28 @@
+{
+  "createdUtc": "2026-11-19T04:20:27.166527+00:00",
+  "archivedPrimaryReanalysis": "pass",
+  "compiledAddonsRequired": false,
+  "numericalAndLogicalFieldsExact": {
+    "primaryComplete": true,
+    "independentSeedClusters": true,
+    "pairedRepeatsPerSeed": true,
+    "pairedPackageObservations": true,
+    "successfulGenerationInstancesPerEngine": true,
+    "distinctGeometriesPerEngine": true,
+    "bootstrapAndPairedStatistics": true,
+    "latencyReductionPercent": true,
+    "baselineMeanMsPerGeneration": true,
+    "candidateMeanMsPerGeneration": true,
+    "qualityLayoutRngAndDiagnosticParity": true,
+    "repeatDeterminism": true
+  },
+  "expectedMetadataDifferences": [
+    "createdUtc",
+    "absolute source paths",
+    "liveArtifactChecks requested=false"
+  ],
+  "serverLintAfterEvidenceFiles": "pass:412files",
+  "gitDiffCheckAfterDocsAndEvidence": "pass",
+  "sourceAnalysisSha256": "21ae3521f3abf25247da321089817c65b90a4a531f234829ef61464b2df880bb",
+  "replayedAnalysisSha256": "8b6aa53ca5d3e4f80d8265969effc04662368bbfa780528f86f4dbae00cf92b8"
+}

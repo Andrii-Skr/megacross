@@ -21,6 +21,13 @@ describe("/api/pending/create (POST)", () => {
     expect(status).toBe(401);
   });
 
+  it("rejects dictionary submissions from scanword authors", async () => {
+    setAuthed({ id: "27", role: "SCANWORDIST" });
+    const req = makeReq("POST", "http://localhost/api/pending/create", { wordId: "1", definition: "d" });
+    expect((await POST(req, makeCtx({}))).status).toBe(403);
+    expect(prisma.pendingWords.create).not.toHaveBeenCalled();
+  });
+
   it("404 if base word not found", async () => {
     setAuthed({ id: "u1" });
     prisma.word_v.findUnique.mockResolvedValueOnce(null);

@@ -31,6 +31,7 @@ export type DlxProbeResult = {
 
 type DlxProbeOptions = {
   allowedWordsBySlot?: Map<number, ReadonlySet<string>>;
+  requiredWords?: ReadonlyMap<string, ReadonlySet<number>>;
   engine?: FillSolverEngine;
   shuffle?: boolean;
   seed?: number;
@@ -123,6 +124,7 @@ export function runSolverProbe(
     label: options.label,
     wordPriority: options.wordPriority,
     allowedWordsBySlot: options.allowedWordsBySlot,
+    requiredWords: options.requiredWords,
     onFail: (info) => {
       failInfo = info;
     },

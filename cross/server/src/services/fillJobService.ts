@@ -4,7 +4,7 @@ import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import os from "node:os";
 import path from "node:path";
 import { resolveIssueStorageDirectory, resolveStorageChild } from "@megacross/cross-format/storage-paths";
-import { buildPhotoAreaBoundsBySlotId, isPhotoImageRatioAllowed } from "@megacross/cross-clues";
+import { buildNumberedClueCells, buildPhotoAreaBoundsBySlotId, isNumberedClueNumber, isPhotoImageRatioAllowed, NUMBERED_CLUE_NUMBERS } from "@megacross/cross-clues";
 import { Prisma, prisma } from "../db/prisma";
 import type { SolveFailInfo, SolveProgress, SolveOptions } from "../utils/solver";
 import {
@@ -41,10 +41,10 @@ import { loadEditionUsageSnapshot, type EditionUsageSnapshot } from "../utils/ed
 import { polishSolvedRowsByCost } from "../utils/solutionPolish";
 import { DEFAULT_FILL_SOLVER, fillSolverSearchProfile } from "../utils/fillSolverProfile";
 import {
-  consumeLastNativeFail,
   isNativeCspAvailable,
   isNativeDlxAvailable,
   solveCspNativeAsync,
+  solveCspNativeAsyncWithStatus,
   solveDlxNativeAsync,
 } from "../utils/nativeDlx";
 import {
@@ -56,7 +56,8 @@ import {
 import { buildCrw } from "../utils/writeCrw";
 import { buildCrosswordTextFiles } from "../utils/crosswordTextExport";
 import { type Grid, type Slot } from "../types";
-import { loadDefinitions, loadDictionaryByTemplate, type DictionaryFilterTemplate } from "./dictionary";
+import { loadDefinitions, loadDictionaryByTemplate, loadDictionaryWithDefinitionLengthsByTemplate, loadDictionaryWordIdsByTemplate, type DictionaryFilterTemplate } from "./dictionary";
+import { orderTemplatesWithProbes } from "./fillTemplateOrder";
 import {
   areSetsEqual,
   buildAdaptiveBlockedWords,
@@ -83,10 +84,14 @@ import {
   buildSolveRows,
   buildTemplateSetupMap,
   findKeywordPlacement,
+  findKeywordPlacements,
+  findSolvedNumberedClues,
   parseTemplateSetupPayload,
   resolveTemplateSetupForEntry,
   type FillTemplateKeywordCell,
+  type FillTemplateKeywordPlacement,
   type FillTemplateSetup,
+  validateNumberedClueSetup,
 } from "./fillJobTemplateSetupService";
 import {
   buildReviewTemplate,
@@ -99,9 +104,12 @@ import {
   type ReviewTemplate,
   type ReviewWordSelection,
 } from "./fillJobReviewService";
+import { resolveDefinitionConflicts } from "./fillDefinitionConflicts";
+import { repairReviewAnswerConflicts } from "./regionalAnswerRepair";
 import {
   buildWordImageAbsolutePath,
-  loadWordImagesByIds,
+  loadReviewImagesByIds,
+  loadReviewImagesByWordIds,
   loadWordImagesByWordIds,
   type ReviewWordImageOption,
 } from "./fillWordImageService";
@@ -111,7 +119,7 @@ import {
 } from "../utils/svgEmbeddedImage";
 import {
   applyReviewTemplateOverrides,
-  applyTemplateReviewResult,
+  applyRegeneratedTemplate,
   buildFillReviewPayload,
   collectReviewUsageState,
   type ReviewTemplateOverrideInput,
@@ -122,6 +130,7 @@ import {
   buildSolvedGridFromSlots,
   collectTemplateWords,
   convertReviewSlotToSlot,
+  imageMatchesFinalSlot,
   registerUsedDefinitions,
   validateDefinitionConsistency,
   validateDefinitionReuseAcrossTemplates,
@@ -181,6 +190,7 @@ export type FillJobUpdate = {
 
 export type FillJobOptions = {
   engine: "dlx" | "csp";
+  tryDlxForNumberedClues?: boolean;
   shuffle: boolean;
   unique: boolean;
   lcv: boolean;
@@ -198,6 +208,7 @@ export type FillJobOptions = {
   editionHotBan: boolean;
   filterTemplateId?: number | null;
   templateSetup?: FillTemplateSetup[];
+  definitionLimits?: DefinitionLengthLimits;
 };
 
 type FinalizeTemplateInput = {
@@ -226,6 +237,7 @@ type RegenerateTemplatePayload = {
   templateKey?: unknown;
   templates?: ReviewTemplateOverrideInput[] | null;
   templateSetup?: unknown;
+  definitionLimits?: unknown;
 };
 
 type ParsedFinalizeSvgTypography = {
@@ -259,6 +271,7 @@ export type FillMaskCandidate = {
 
 type IssueContext = {
   issueId: bigint;
+  storageIssueId?: bigint;
   editionId: number;
   editionCode: string;
   issueLabel: string;
@@ -283,6 +296,7 @@ type FillExecutionContext = {
   invalidByKey: Map<string, TemplateError>;
   templateNeighbors: Map<string, Set<string>>;
   dict: Map<number, string[]>;
+  minimumDefinitionLength?: Map<string, number>;
   imageableDict: Map<number, string[]>;
   wordLengthByWord: Map<string, number>;
   usageCountByWord: Map<string, number>;
@@ -300,6 +314,7 @@ type FillExecutionContext = {
   languageCode: string;
   languageId: number | null;
   templateSetupByKey: Map<string, FillTemplateSetup>;
+  numberedDictionaryWords: Map<string, string>;
 };
 
 type SolveSingleTemplateState = {
@@ -347,6 +362,7 @@ const finalizingJobs = new Set<string>();
 
 const DEFAULT_OPTIONS: FillJobOptions = {
   engine: DEFAULT_FILL_SOLVER,
+  tryDlxForNumberedClues: true,
   shuffle: true,
   unique: true,
   lcv: true,
@@ -371,6 +387,7 @@ const DEFAULT_OPTIONS: FillJobOptions = {
 // are intentionally not part of FillJobOptions.
 const START_FILL_JOB_DEFAULT_OPTIONS: FillJobOptions = {
   engine: DEFAULT_FILL_SOLVER,
+  tryDlxForNumberedClues: true,
   shuffle: true,
   unique: true,
   lcv: true,
@@ -391,6 +408,7 @@ const START_FILL_JOB_DEFAULT_OPTIONS: FillJobOptions = {
 };
 
 const ARCHIVE_TTL_MS = 1000 * 60 * 60 * 24 * 30 * 6;
+const NUMBERED_CLUE_DLX_BUDGET_MS = 6_000;
 
 type WordDefinitionCandidate = {
   id: bigint;
@@ -587,6 +605,61 @@ function buildDefinitionWhereFromTemplate(template: DictionaryFilterTemplate): P
   return where;
 }
 
+export function repairFillReviewDefinitions(
+  templates: readonly ReviewTemplate[],
+  context: Pick<FillExecutionContext, "dictionaryTemplate" | "templateSetupByKey"> & {
+    issue: Pick<IssueContext, "editionId">;
+  },
+  options: Pick<FillJobOptions, "usageStats" | "definitionLimits">,
+  editableTemplateKey?: string,
+  repairLengths = false,
+): Promise<number> {
+  return resolveDefinitionConflicts(
+    templates,
+    async (wordIds) => {
+      const ids = wordIds.filter((id) => /^\d+$/u.test(id)).map((id) => BigInt(id));
+      const rows = await prisma.opred_v.findMany({
+        where: {
+          AND: [
+            buildDefinitionWhereFromTemplate(context.dictionaryTemplate),
+            { word_id: { in: ids }, word_v: { is_deleted: false } },
+          ],
+        },
+        orderBy: { id: "asc" },
+        select: {
+          id: true,
+          word_id: true,
+          text_opr: true,
+          edition_opred_stat: options.usageStats
+            ? { where: { editionId: context.issue.editionId }, select: { useCount: true } }
+            : false,
+        },
+      });
+      const byWordId = new Map<string, Array<{ opredId: string; text: string; usage: number }>>();
+      for (const row of rows) {
+        const text = normalizeDefinitionText(row.text_opr);
+        if (!text) continue;
+        const wordId = String(row.word_id);
+        const candidates = byWordId.get(wordId) ?? [];
+        candidates.push({ opredId: String(row.id), text, usage: row.edition_opred_stat?.[0]?.useCount ?? 0 });
+        byWordId.set(wordId, candidates);
+      }
+      for (const candidates of byWordId.values()) {
+        candidates.sort((a, b) => definitionSelectionBucket(a.text) - definitionSelectionBucket(b.text) || a.usage - b.usage);
+      }
+      return byWordId;
+    },
+    options.definitionLimits,
+    (template, slot) => {
+      if (editableTemplateKey !== undefined && template.key !== editableTemplateKey) return false;
+      // A fixed photo can carry an image selected in template setup.
+      return !slot.isPhotoDefinition ||
+        !context.templateSetupByKey.get(template.key)?.fixedSlots.some((fixed) => fixed.slotId === slot.slotId);
+    },
+    repairLengths,
+  );
+}
+
 async function selectWordsAndDefinitionsForEdition(
   words: string[],
   params: {
@@ -596,6 +669,7 @@ async function selectWordsAndDefinitionsForEdition(
     definitionWhere: Prisma.opred_vWhereInput;
     usedDefinitions?: Set<string>;
     imageableWords?: ReadonlySet<string>;
+    allowDefinition?: (word: string, definition: string) => boolean;
   }
 ): Promise<Map<string, ReviewWordSelection>> {
   const uniqueWords = [...new Set(words.map(normalizeWordKey).filter(Boolean))];
@@ -720,7 +794,10 @@ async function selectWordsAndDefinitionsForEdition(
   for (const [word, candidates] of byWord) {
     const bestWord = pickBestWordCandidate(candidates, wordUseCount);
     if (!bestWord) continue;
-    const bestOpred = pickBestOpred(bestWord.opred_v, opredUseCount, params.usedDefinitions);
+    const allowDefinition = params.allowDefinition;
+    const candidatesForOpred = allowDefinition === undefined ? bestWord.opred_v :
+      bestWord.opred_v.filter(({ text_opr }) => allowDefinition(word, normalizeDefinitionText(text_opr)));
+    const bestOpred = pickBestOpred(candidatesForOpred, opredUseCount, params.usedDefinitions);
     const definitions = (allDefinitionsByWordId.get(bestWord.id) ?? []).map((item) => ({
       opredId: item.opredId == null ? null : BigInt(item.opredId),
       text: item.text,
@@ -736,6 +813,46 @@ async function selectWordsAndDefinitionsForEdition(
     }
   }
   return selected;
+}
+
+export function repairFillReviewAnswers(
+  templates: ReviewTemplate[],
+  context: FillExecutionContext,
+  options: FillJobOptions,
+  minimumDefinitionLength?: ReadonlyMap<string, number>,
+) {
+  const blockedWords = new Set(options.editionHotBan ? context.editionHotBannedWords : []);
+  const protectedTemplates = new Set<string>();
+  for (const [key, { keyword, fixedSlots, numberedClues }] of context.templateSetupByKey) {
+    if (keyword || fixedSlots.length || numberedClues?.enabled) protectedTemplates.add(key);
+    for (const { word } of fixedSlots) blockedWords.add(word);
+    if (numberedClues?.enabled) for (const { word } of numberedClues.words) blockedWords.add(word);
+  }
+  return repairReviewAnswerConflicts(templates, {
+    dict: context.dict,
+    imageableDict: context.imageableDict,
+    priorityByWord: context.usagePriorityByWord,
+    protectedTemplates,
+    blockedWords,
+    shuffle: options.shuffle,
+    lcv: options.lcv,
+    maxNodes: options.maxNodes,
+    maxMs: options.maxMs,
+    definitionLimits: options.definitionLimits,
+    minimumDefinitionLength,
+    doNotIntroduceWords: minimumDefinitionLength && context.usageRebalanceContext
+      ? new Set([...context.usageRebalanceContext.hardCandidatesByLen.values()]
+        .flatMap(candidates => candidates.map(({ word }) => word)))
+      : undefined,
+    loadImages: loadReviewImagesByWordIds,
+    selectDefinitions: (template, words, request) => selectWordsAndDefinitionsForEdition(words, {
+      ...request,
+      langId: template.langId!,
+      editionId: context.issue.editionId,
+      preferUsageStats: options.usageStats,
+      definitionWhere: context.definitionWhere,
+    }),
+  });
 }
 
 async function persistUsageStatsForIssue(
@@ -1037,6 +1154,7 @@ async function loadIssueContext(issueId: bigint): Promise<IssueContext | null> {
     SELECT
       i.id,
       i."editionId" as "editionId",
+      i."storageById",
       i."filterTemplateId" as "filterTemplateId",
       e.code as "editionCode",
       n.label as "issueLabel",
@@ -1052,6 +1170,7 @@ async function loadIssueContext(issueId: bigint): Promise<IssueContext | null> {
   const row = rows[0];
   return {
     issueId,
+    storageIssueId: row.storageById ? issueId : undefined,
     editionId: Number(row.editionId),
     editionCode: row.editionCode,
     issueLabel: row.issueLabel,
@@ -1152,9 +1271,7 @@ export function buildInitialTemplatesState(
   });
 }
 
-async function loadFillExecutionContext(issueId: bigint, options: FillJobOptions): Promise<FillExecutionContext> {
-  const issue = await loadIssueContext(issueId);
-  if (!issue) throw new Error("Issue not found");
+async function resolveFillDictionary(issue: IssueContext, options: FillJobOptions) {
   const overrideTemplateId =
     typeof options.filterTemplateId === "number" &&
     Number.isFinite(options.filterTemplateId) &&
@@ -1166,22 +1283,47 @@ async function loadFillExecutionContext(issueId: bigint, options: FillJobOptions
 
   const dictionaryTemplate = await loadFilterTemplate(templateId);
   if (!dictionaryTemplate) throw new Error("Filter template not found");
+  return { dictionaryTemplate, overrideTemplateId, templateId };
+}
+
+function getEnabledNumberedSetup(templates: FillTemplateSetup[] | undefined) {
+  return (templates ?? []).flatMap(({ templateKey, numberedClues }) => numberedClues?.enabled ? [{ templateKey, numberedClues }] : []);
+}
+
+async function loadNumberedDictionaryWords(dictionary: DictionaryFilterTemplate, setup: FillTemplateSetup[] | undefined) {
+  const ids = getEnabledNumberedSetup(setup).flatMap(({ numberedClues }) => numberedClues.words.map(({ wordId }) => wordId));
+  return loadDictionaryWordIdsByTemplate(dictionary, ids);
+}
+
+async function loadFillExecutionContext(
+  issueId: bigint,
+  options: FillJobOptions,
+  { collectDefinitionLengths = true }: { collectDefinitionLengths?: boolean } = {},
+): Promise<FillExecutionContext> {
+  const issue = await loadIssueContext(issueId);
+  if (!issue) throw new Error("Issue not found");
+  const { dictionaryTemplate, overrideTemplateId, templateId } = await resolveFillDictionary(issue, options);
 
   const snapshotFiles = await loadSnapshotFiles(issueId);
   if (!snapshotFiles.length) throw new Error("No uploaded templates for this issue");
 
-  const issueSamplesDir = getSamplesDirForIssue(issue);
-  const baseSamplesDir = getSamplesDir();
-  const samplesDir = existsSync(issueSamplesDir) ? issueSamplesDir : baseSamplesDir;
+  const samplesDir = getSamplesDirForIssue(issue, { allowLegacyFallback: true });
   const resolved = resolveTemplatePaths(snapshotFiles, samplesDir);
   if (!resolved.length) {
     throw new Error("Uploaded template files not found on disk");
   }
 
   const { entries, lengths, invalid } = buildEntries(resolved);
-  const [dict, imageableDict] = await Promise.all([
-    loadDictionaryByTemplate(dictionaryTemplate, { lengths }),
+  const dictionaryRequest = collectDefinitionLengths && options.engine === "csp" && options.unique
+    ? loadDictionaryWithDefinitionLengthsByTemplate(dictionaryTemplate, { lengths })
+    : loadDictionaryByTemplate(dictionaryTemplate, { lengths }).then(dictionary => ({
+        dictionary,
+        minimumDefinitionLength: undefined,
+      }));
+  const [{ dictionary: dict, minimumDefinitionLength }, imageableDict, numberedDictionaryWords] = await Promise.all([
+    dictionaryRequest,
     loadDictionaryByTemplate(dictionaryTemplate, { lengths, isImageable: true }),
+    loadNumberedDictionaryWords(dictionaryTemplate, options.templateSetup),
   ]);
   if (!dict.size) throw new Error("Dictionary is empty for selected template");
 
@@ -1253,10 +1395,13 @@ async function loadFillExecutionContext(issueId: bigint, options: FillJobOptions
     entry.stats.pressure = computePressure(entry.lenCounts, dictCounts);
   }
 
-  const sortedEntries = [...entries].sort((a, b) => compareByComplexity(a.stats, b.stats));
   const entryByKey = new Map(entries.map((entry) => [entry.key, entry]));
   const invalidByKey = new Map(invalid.map((entry) => [entry.key, entry]));
   const templateSetupByKey = buildTemplateSetupMap(options.templateSetup, new Set(resolved.map((template) => template.key)));
+  const numberedPriority = (entry: TemplateEntry) => Number(templateSetupByKey.get(entry.key)?.numberedClues?.enabled === true);
+  const sortedEntries = [...entries].sort((a, b) =>
+    numberedPriority(b) - numberedPriority(a) || compareByComplexity(a.stats, b.stats)
+  );
   const templateNeighbors = buildTemplateNeighbors(resolved);
   const cpuParallel = detectCpuParallelism();
   const effectiveParallelRestarts = resolveParallelRestarts(options.restarts, options.parallelRestarts);
@@ -1281,6 +1426,7 @@ async function loadFillExecutionContext(issueId: bigint, options: FillJobOptions
     invalidByKey,
     templateNeighbors,
     dict,
+    minimumDefinitionLength,
     imageableDict,
     wordLengthByWord,
     usageCountByWord,
@@ -1298,6 +1444,7 @@ async function loadFillExecutionContext(issueId: bigint, options: FillJobOptions
     languageCode,
     languageId,
     templateSetupByKey,
+    numberedDictionaryWords,
   };
 }
 
@@ -1310,6 +1457,7 @@ function buildSvg(
     style: "default" | "corel";
     svgTypography?: ResolvedFinalizeSvgTypography | null;
     svgLayout: SvgCellSizesMm;
+    numberedClues?: ReadonlyMap<string, number>;
     photoClues?: Array<{
       clueKey: string;
       href: string;
@@ -1344,6 +1492,7 @@ function buildSvg(
     photoClues: options.photoClues ?? [],
     type0Features: true,
     keyword: options.keyword ?? null,
+    numberedClues: options.numberedClues,
   });
 }
 
@@ -1431,16 +1580,46 @@ async function solveSingleTemplateForReview(
     probeSolver?: typeof runSolverProbe;
     onSolverTiming?: (elapsedMs: number) => void;
   } = {},
-): Promise<{ reviewTemplate: ReviewTemplate; wordCounts: Map<string, number> } | { error: string }> {
+): Promise<{ reviewTemplate: ReviewTemplate; wordCounts: Map<string, number> } | { error: string; budgetExhausted?: boolean }> {
   let lastFail: SolveFailInfo | null = null;
+  let budgetExhausted = false;
+  const templateSetup = context.templateSetupByKey.get(entry.key);
+  const numberedSetup = templateSetup?.numberedClues;
+  const numberedWords = numberedSetup?.enabled ? numberedSetup.words : [];
+  const numberedPlacementError = `Template ${entry.name}: could not place all eight numbered clues`;
+  if (numberedSetup?.enabled) {
+    const error = validateNumberedClueSetup(entry.name, numberedSetup, context.numberedDictionaryWords);
+    if (error) return { error };
+  }
   const resolvedSetupResult = resolveTemplateSetupForEntry(
     entry,
     context.dict,
-    context.templateSetupByKey.get(entry.key),
+    templateSetup,
   );
   if (resolvedSetupResult.errors.length > 0) {
     return { error: resolvedSetupResult.errors[0] ?? "invalid-template-setup" };
   }
+  const requiredWords = new Map<string, ReadonlySet<number>>();
+  if (numberedWords.length) {
+    const eligible = buildNumberedClueCells(entry.grid, entry.slots);
+    const fixedLetters = resolvedSetupResult.resolved.fixedLetters;
+    for (const { word } of numberedWords) {
+      const slots = entry.slots.filter((slot) => eligible.has(slot.id) && slot.len === word.length &&
+        slot.cells.every(([row, col], index) => {
+          const letter = fixedLetters.get(`${row},${col}`);
+          return !letter || letter === word[index];
+        }));
+      if (!slots.length || !context.dict.get(word.length)?.includes(word)) return { error: numberedPlacementError };
+      requiredWords.set(word, new Set(slots.map((slot) => slot.id)));
+    }
+  }
+  const neighborReservations = new Set<string>();
+  for (const key of context.templateNeighbors.get(entry.key) ?? []) {
+    const setup = context.templateSetupByKey.get(key)?.numberedClues;
+    if (!setup?.enabled) continue;
+    for (const { word } of setup.words) neighborReservations.add(word);
+  }
+  if ([...requiredWords.keys()].some((word) => neighborReservations.has(word))) return { error: numberedPlacementError };
   const photoAreas = buildPhotoAreaBoundsBySlotId(entry.grid, entry.slots, entry.grid.data, new Map());
   const allowedWordsBySlot = new Map<number, ReadonlySet<string>>();
   for (const slot of entry.slots) {
@@ -1462,32 +1641,31 @@ async function solveSingleTemplateForReview(
     const invalid = fixedPhotoSlots.find((slot) => eligibleWords.get(slot.wordId) !== slot.word);
     if (invalid) return { error: `Template ${entry.name}: fixed word in photo slot ${invalid.slotId} must be imageable` };
   }
-  const solveRowsBase = buildSolveRows(entry.grid.data, resolvedSetupResult.resolved.fixedLetters);
-  let currentSolveRows = solveRowsBase;
   let constrainedLetters = resolvedSetupResult.resolved.fixedLetters;
+  let currentSolveRows = buildSolveRows(entry.grid.data, constrainedLetters);
   let keywordResult: { text: string; cells: FillTemplateKeywordCell[] } | null = null;
-  if (resolvedSetupResult.resolved.keyword) {
-    const placement = findKeywordPlacement(
-      entry,
-      context.dict,
-      resolvedSetupResult.resolved.fixedLetters,
-      resolvedSetupResult.resolved.keyword,
-      { shuffle: options.shuffle, allowedWordsBySlot },
-    );
-    if ("error" in placement) {
-      return { error: placement.error };
-    }
+  const keyword = resolvedSetupResult.resolved.keyword;
+  let keywordPlacements: FillTemplateKeywordPlacement[] = [];
+  const applyKeywordPlacement = (placement: FillTemplateKeywordPlacement) => {
     currentSolveRows = buildSolveRows(entry.grid.data, placement.letters);
     constrainedLetters = placement.letters;
-    keywordResult = {
-      text: resolvedSetupResult.resolved.keyword,
-      cells: placement.cells,
-    };
+    if (keyword) keywordResult = { text: keyword, cells: placement.cells };
+  };
+  if (keyword) {
+    const placementOptions = { shuffle: options.shuffle, allowedWordsBySlot, requiredWords };
+    if (numberedWords.length) {
+      const result = findKeywordPlacements(entry, context.dict, constrainedLetters, keyword, 8, placementOptions);
+      if ("error" in result) return { error: result.error };
+      keywordPlacements = result.placements;
+      applyKeywordPlacement(keywordPlacements[0]);
+    } else {
+      const placement = findKeywordPlacement(entry, context.dict, constrainedLetters, keyword, placementOptions);
+      if ("error" in placement) return { error: placement.error };
+      applyKeywordPlacement(placement);
+    }
   }
   const onFail = options.explainFail
-    ? (info: SolveFailInfo) => {
-        lastFail = info;
-      }
+    ? (info: SolveFailInfo) => { lastFail = info; }
     : undefined;
   const rebalanceLcvPrioritySlack =
     !options.usageRebalance
@@ -1498,6 +1676,8 @@ async function solveSingleTemplateForReview(
           ? COST_REBALANCE_PRIORITY_FIRST_LCV_SLACK
           : 0;
 
+  let tryNumberedClueDlx = requiredWords.size > 0 && options.engine === "csp" && options.tryDlxForNumberedClues === true;
+
   const solveWithDictionary = async (
     dictForSolve: Map<number, string[]>,
     overrides: {
@@ -1507,21 +1687,27 @@ async function solveSingleTemplateForReview(
       lcv?: boolean;
       shuffle?: boolean;
       lcvPrioritySlack?: number;
+      searchPortfolio?: boolean;
     } = {},
   ) => {
     const effectiveWordPriority =
       overrides.wordPriority ?? (options.usageStats ? context.usagePriorityByWord : undefined);
+    if ([...requiredWords.keys()].some((word) => !dictForSolve.get(word.length)?.includes(word))) return null;
+    const placementCount = Math.max(1, keywordPlacements.length);
+    const perPlacementBudget = (limit: number | undefined) => limit === undefined ? undefined : Math.max(1, Math.floor(limit / placementCount));
     const nativeOptions = {
       allowedWordsBySlot,
+      requiredWords,
       ...fillSolverSearchProfile(options.engine),
       ...callbacks.solverTuning,
+      searchPortfolio: overrides.searchPortfolio,
       shuffle: overrides.shuffle ?? options.shuffle,
       lcv: overrides.lcv ?? options.lcv,
       lcvPrioritySlack: overrides.lcvPrioritySlack ?? rebalanceLcvPrioritySlack,
       restarts: options.restarts,
       parallelRestarts: context.effectiveParallelRestarts,
-      maxNodes: overrides.maxNodes ?? options.maxNodes,
-      maxMs: overrides.maxMs ?? options.maxMs,
+      maxNodes: perPlacementBudget(overrides.maxNodes ?? options.maxNodes),
+      maxMs: perPlacementBudget(overrides.maxMs ?? options.maxMs),
       nativeDlx: true,
       label: entry.name,
       wordPriority: effectiveWordPriority,
@@ -1529,26 +1715,50 @@ async function solveSingleTemplateForReview(
       onFail,
     };
     const solveStartedAt = performance.now();
-    const solvedNative =
-      options.engine === "csp"
-        ? await solveCspNativeAsync(currentSolveRows, entry.slots, dictForSolve, nativeOptions)
-        : await solveDlxNativeAsync(currentSolveRows, entry.slots, dictForSolve, nativeOptions);
-    callbacks.onSolverTiming?.(performance.now() - solveStartedAt);
-    if (solvedNative === undefined) {
-      throw new Error(
-        options.engine === "csp"
-          ? "Native CSP solver is not available (JS solver is disabled)"
-          : "Native DLX solver is not available (JS solver is disabled)",
-      );
+    try {
+      for (let index = 0; index < placementCount; index += 1) {
+        const placement = keywordPlacements[index];
+        const rows = placement ? buildSolveRows(entry.grid.data, placement.letters) : currentSolveRows;
+        let solvedNative: string[] | null | undefined;
+        if (tryNumberedClueDlx) {
+          tryNumberedClueDlx = false;
+          solvedNative = await solveDlxNativeAsync(rows, entry.slots, dictForSolve, {
+            ...nativeOptions,
+            ...fillSolverSearchProfile("dlx", true),
+            maxMs: Math.min(nativeOptions.maxMs ?? NUMBERED_CLUE_DLX_BUDGET_MS, NUMBERED_CLUE_DLX_BUDGET_MS),
+            restarts: 1,
+            parallelRestarts: 1,
+            onFail: undefined,
+          });
+          if (solvedNative) console.log(`Template ${entry.name}: numbered clues solved by the DLX probe`);
+        }
+        if (solvedNative == null) {
+          if (options.engine === "csp") {
+            const result = await solveCspNativeAsyncWithStatus(rows, entry.slots, dictForSolve, nativeOptions);
+            solvedNative = result?.rows;
+            budgetExhausted ||= result?.budgetExhausted === true;
+          } else {
+            solvedNative = await solveDlxNativeAsync(rows, entry.slots, dictForSolve, nativeOptions);
+          }
+        }
+        if (solvedNative === undefined) throw new Error(`Native ${options.engine.toUpperCase()} solver is not available (JS solver is disabled)`);
+        if (solvedNative) {
+          if (placement) applyKeywordPlacement(placement);
+          return solvedNative;
+        }
+      }
+      return null;
+    } finally {
+      callbacks.onSolverTiming?.(performance.now() - solveStartedAt);
     }
-    return solvedNative;
   };
 
   let solved: string[] | null | undefined;
   const applyEditionHotBan = (baseBlockedWords: Set<string>) => {
+    const hardBlockedWords = neighborReservations.size ? new Set([...baseBlockedWords, ...neighborReservations]) : baseBlockedWords;
     if (!options.editionHotBan || !context.editionHotBannedWords.size) {
       return {
-        blockedWords: baseBlockedWords,
+        blockedWords: hardBlockedWords,
         relaxedWords: new Set<string>(),
         relaxedByLen: new Map<number, number>(),
         unresolvedDeficitsByLen: new Map<number, number>(),
@@ -1558,8 +1768,8 @@ async function solveSingleTemplateForReview(
     const relaxed = relaxHotBanForLenDeficits(
       entry.lenCounts,
       context.dict,
-      baseBlockedWords,
-      context.editionHotBannedWords,
+      hardBlockedWords,
+      requiredWords.size ? new Set([...context.editionHotBannedWords].filter((word) => !requiredWords.has(word))) : context.editionHotBannedWords,
       context.editionUsageCountByWord,
     );
     metrics.editionHotBanMetrics.applied += relaxed.appliedHotWords;
@@ -1581,7 +1791,9 @@ async function solveSingleTemplateForReview(
     }
 
     const strictBlockedWords = new Set<string>(neighborBlockedWords);
-    for (const word of state.usedWordsInJob) strictBlockedWords.add(word);
+    for (const word of state.usedWordsInJob) {
+      if (!requiredWords.has(word) || (state.usedWordCountInJob.get(word) ?? 0) >= MAX_WORD_USES) strictBlockedWords.add(word);
+    }
     const neighborCappedBlockedWords = buildCappedBlockedWords(
       neighborBlockedWords,
       state.usedWordCountInJob,
@@ -1593,7 +1805,7 @@ async function solveSingleTemplateForReview(
       options.usageStats ? context.usagePriorityByWord : undefined,
       IN_JOB_REPEAT_PRIORITY_MULTIPLIER,
     );
-    const buildRebalanceBlockedVariants = (
+    const buildRawRebalanceBlockedVariants = (
       baseBlockedWords: Set<string>,
       variantOptions: { allowCostHardFirst?: boolean } = {},
     ): RebalanceBlockedVariant[] => {
@@ -1635,6 +1847,17 @@ async function solveSingleTemplateForReview(
 
       return buildRebalanceBlockedVariantCascade(baseBlockedWords, softOnlyBlockedWords, hard.blockedWords);
     };
+    const buildRebalanceBlockedVariants = (
+      base: Set<string>,
+      variantOptions?: { allowCostHardFirst?: boolean },
+    ): RebalanceBlockedVariant[] => {
+      const variants = buildRawRebalanceBlockedVariants(base, variantOptions);
+      if (!requiredWords.size) return variants;
+      return variants.map((variant) => ({
+        ...variant,
+        blockedWords: new Set([...variant.blockedWords].filter((word) => base.has(word) || !requiredWords.has(word))),
+      }));
+    };
 
     const solveWithBlockedVariants = async (
       phase: "strict" | "adaptive" | "neighbor",
@@ -1660,11 +1883,21 @@ async function solveSingleTemplateForReview(
           lcv?: boolean;
           shuffle?: boolean;
           lcvPrioritySlack?: number;
+          searchPortfolio?: boolean;
         } = {};
         if (phase === "strict" && phaseOptions.strictBudget && !appliedStrictBudget) {
           overrides.maxNodes = phaseOptions.strictBudget.maxNodes;
           overrides.maxMs = phaseOptions.strictBudget.maxMs;
           appliedStrictBudget = true;
+          if (variant.kind === "hardAggressive" && variants[index + 1]?.kind === "softOnly"
+            && context.usageRebalanceCostMode && options.engine === "csp" && allowedWordsBySlot.size > 0
+            && options.shuffle && options.lcv && options.restarts === 2 && context.effectiveParallelRestarts === 1
+            && options.maxMs === undefined && !keyword && !requiredWords.size
+          ) {
+            // Diversify the two searches on the restrictive dictionary before
+            // the ordinary weighted fallback. Both starts keep the same caps.
+            overrides.searchPortfolio = true;
+          }
         }
         if (context.usageRebalanceCostMode) {
           overrides.wordPriority = fallbackPriority;
@@ -1673,6 +1906,32 @@ async function solveSingleTemplateForReview(
           overrides.wordPriority = fallbackPriority;
           overrides.lcv = false;
           overrides.shuffle = false;
+        }
+        if (
+          phase === "neighbor" && index === variants.length - 1 && context.usageRebalanceCostMode
+          && options.engine === "csp" && options.shuffle && options.lcv && !keyword && !requiredWords.size
+          && options.restarts === 2 && context.effectiveParallelRestarts === 1
+          && options.maxNodes !== undefined && options.maxNodes >= 20_000 && options.maxMs === undefined
+        ) {
+          // Try a different value order within the final fallback's budget. Its
+          // dictionary already enforces word reservations and usage caps.
+          const witnessMaxNodes = Math.min(20_000, Math.floor(options.maxNodes / 10));
+          const started = performance.now();
+          const witness = await solveCspNativeAsync(currentSolveRows, entry.slots, dictForSolve, {
+            ...fillSolverSearchProfile("csp", true),
+            allowedWordsBySlot,
+            seed: callbacks.solverTuning?.seed,
+            shuffle: true,
+            lcv: true,
+            uniqueWords: true,
+            splitComponents: true,
+            restarts: 1,
+            parallelRestarts: 1,
+            maxNodes: witnessMaxNodes,
+            maxMs: 750,
+          }, { recordFailure: false }).finally(() => callbacks.onSolverTiming?.(performance.now() - started));
+          if (witness) return witness;
+          if (witness !== undefined) overrides.maxNodes = options.maxNodes - witnessMaxNodes;
         }
         const solvedVariant = await solveWithDictionary(dictForSolve, overrides);
         if (solvedVariant) return solvedVariant;
@@ -1707,6 +1966,7 @@ async function solveSingleTemplateForReview(
         seed: callbacks.solverTuning?.seed,
         label: `${entry.name}:probe`,
         allowedWordsBySlot,
+        requiredWords,
         maxNodes: options.maxNodes,
         maxMs: options.maxMs,
         uniqueWords: true,
@@ -1816,6 +2076,17 @@ async function solveSingleTemplateForReview(
     solved = await solveWithDictionary(dictForTemplate);
   }
 
+  const numberedSlots = solved ? findSolvedNumberedClues(entry.slots, solved, numberedWords, requiredWords) : null;
+  if (solved && !numberedSlots) return { error: numberedPlacementError };
+  if (numberedSlots?.size) {
+    constrainedLetters = new Map(constrainedLetters);
+    for (const slot of entry.slots) {
+      const numberedWord = numberedSlots.get(slot.id);
+      if (!numberedWord) continue;
+      slot.cells.forEach(([row, col], index) => constrainedLetters.set(`${row},${col}`, numberedWord.word[index]));
+    }
+  }
+
   if (context.usageRebalanceCostMode && solved) {
     const polishPriority = buildInJobUsagePriority(
       state.usedWordCountInJob,
@@ -1830,7 +2101,9 @@ async function solveSingleTemplateForReview(
       maxPasses: COST_REBALANCE_POLISH_PASSES,
       priorityByWord: polishPriority,
       usedWordCountByWord: state.usedWordCountInJob,
-      forbiddenWords: options.unique ? state.usedWordsInJob : undefined,
+      forbiddenWords: requiredWords.size || neighborReservations.size
+        ? new Set([...(options.unique ? state.usedWordsInJob : []), ...requiredWords.keys(), ...neighborReservations])
+        : options.unique ? state.usedWordsInJob : undefined,
       repeatPenalty: IN_JOB_REPEAT_PRIORITY_MULTIPLIER,
       fixedLetters: constrainedLetters,
       allowedWordsBySlot,
@@ -1848,13 +2121,12 @@ async function solveSingleTemplateForReview(
   }
 
   if (!solved) {
-    if (!lastFail && options.explainFail) {
-      lastFail = consumeLastNativeFail();
-    }
+    if (requiredWords.size) return { error: numberedPlacementError, budgetExhausted };
     return {
       error: photoAreas.size
         ? `Template ${entry.name}: no solution with imageable words in photo slots ${[...photoAreas.keys()].join(", ")} (${lastFail ? formatFail(lastFail) : "no-solution"})`
         : lastFail ? formatFail(lastFail) : "no-solution",
+      budgetExhausted,
     };
   }
 
@@ -1883,9 +2155,10 @@ async function solveSingleTemplateForReview(
   }
 
   const usedDefinitionsForTemplate = new Set(state.usedDefinitionKeys);
+  const wordsWithDefinitions = requiredWords.size ? usedWordsList.filter((word) => !requiredWords.has(word)) : usedWordsList;
   const selectedWords =
     typeof context.languageId === "number"
-      ? await selectWordsAndDefinitionsForEdition(usedWordsList, {
+      ? await selectWordsAndDefinitionsForEdition(wordsWithDefinitions, {
           langId: context.languageId,
           editionId: context.issue.editionId,
           preferUsageStats: options.usageStats,
@@ -1894,13 +2167,19 @@ async function solveSingleTemplateForReview(
           imageableWords: new Set(entry.slots.filter((slot) => photoAreas.has(slot.id)).map((slot) => slot.cells.map(([r, c]) => solved?.[r]?.[c] ?? "").join(""))),
         })
       : new Map<string, ReviewWordSelection>();
-  const fallbackDefinitions = await loadDefinitions(usedWordsList, {
-    langCode: context.dictionaryTemplate.language,
-    definitionWhere: context.definitionWhere,
-  });
-  const wordImagesByWordId = await loadWordImagesByWordIds(
-    [...selectedWords.values()].map((selection) => selection.wordId),
+  const needsFallback = wordsWithDefinitions.some(
+    (word) => !selectedWords.get(normalizeWordKey(word))?.definition,
   );
+  const [fallbackDefinitions, wordImagesByWordId] = await Promise.all([
+    // The fallback assigns definitions together, so keep all words when any are missing a match.
+    needsFallback
+      ? loadDefinitions(wordsWithDefinitions, {
+          langCode: context.dictionaryTemplate.language,
+          definitionWhere: context.definitionWhere,
+        })
+      : new Map<string, string>(),
+    loadWordImagesByWordIds([...selectedWords.values()].map((selection) => selection.wordId)),
+  ]);
   const previousTemplate = state.reviewData?.templates.find((template) => template.key === entry.key) ?? null;
 
   return {
@@ -1915,6 +2194,7 @@ async function solveSingleTemplateForReview(
       state.usedDefinitionKeys,
       keywordResult,
       previousTemplate,
+      numberedSlots ?? undefined,
     ),
     wordCounts,
   };
@@ -1996,7 +2276,7 @@ async function findWordsByMask(
     list.push({ opredId: String(row.id), text });
     defsByWord.set(row.word_id, list);
   }
-  const wordImagesByWordId = await loadWordImagesByWordIds(ids);
+  const wordImagesByWordId = await (imageableOnly ? loadReviewImagesByWordIds(ids) : loadWordImagesByWordIds(ids));
 
   return rows
     .map((row) => ({
@@ -2103,6 +2383,7 @@ function parseFillJobOptions(value: unknown, fallbackDefaults: FillJobOptions = 
 
   return {
     engine: raw.engine === "csp" || raw.engine === "dlx" ? raw.engine : defaults.engine,
+    tryDlxForNumberedClues: toBoolean(raw.tryDlxForNumberedClues, raw.engine !== "csp" && raw.engine !== "dlx"),
     shuffle: toBoolean(raw.shuffle, defaults.shuffle),
     unique: toBoolean(raw.unique, defaults.unique),
     lcv: toBoolean(raw.lcv, defaults.lcv),
@@ -2120,10 +2401,11 @@ function parseFillJobOptions(value: unknown, fallbackDefaults: FillJobOptions = 
     editionHotBan: toBoolean(raw.editionHotBan, defaults.editionHotBan),
     filterTemplateId: toOptionalTemplateId(raw.filterTemplateId, defaults.filterTemplateId ?? null),
     templateSetup: parseTemplateSetupPayload(raw.templateSetup),
+    definitionLimits: parseDefinitionLengthLimits(raw.definitionLimits) ?? defaults.definitionLimits,
   };
 }
 
-function parseDefinitionLengthLimits(value: unknown): DefinitionLengthLimits | null {
+export function parseDefinitionLengthLimits(value: unknown): DefinitionLengthLimits | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as { maxPerCell?: unknown; maxPerHalfCell?: unknown };
   const maxPerCellRaw = Number(raw.maxPerCell);
@@ -2348,6 +2630,18 @@ async function resolveFinalizeSvgTypography(
   };
 }
 
+function resolveFillJobOrder(context: FillExecutionContext, options: FillJobOptions) {
+  if (options.engine !== "csp" || !options.unique) return context.sortedEntries;
+  return orderTemplatesWithProbes(context.sortedEntries, context.dict, {
+    seedKey: entry => entry.sourceName,
+    isProtected: entry => context.templateSetupByKey.has(entry.key),
+    imageableDict: context.imageableDict,
+    wordPriority: context.usagePriorityByWord,
+    maxNodes: options.maxNodes,
+    maxMs: options.maxMs,
+  });
+}
+
 async function runFillJob(jobId: bigint, issueId: bigint, options: FillJobOptions) {
   const jobIdStr = String(jobId);
   if (jobRunners.has(jobIdStr)) return;
@@ -2398,7 +2692,7 @@ async function runFillJob(jobId: bigint, issueId: bigint, options: FillJobOption
     let failedTemplates = templatesState.filter((t) => t.status === "error").length;
     const jobStartedAt = Date.now();
     let solveTotalMs = 0;
-    const reviewTemplates: ReviewTemplate[] = [];
+    let reviewTemplates: ReviewTemplate[] = [];
     const uniqueFallbackStats = {
       probeAttempted: 0,
       probeSolved: 0,
@@ -2512,7 +2806,9 @@ async function runFillJob(jobId: bigint, issueId: bigint, options: FillJobOption
       `🎯 dictionary template: id=${context.templateId} source=${context.templateSource} issueId=${String(issue.issueId)} override=${context.overrideTemplateId ?? "none"} files=${context.sortedEntries.length}/${context.resolved.length}`,
     );
 
-    for (const entry of context.sortedEntries) {
+    const solveEntries = await resolveFillJobOrder(context, options);
+    const queue = solveEntries.map((entry) => ({ entry, retry: false }));
+    for (const { entry, retry } of queue) {
       const idx = indexByKey.get(entry.key);
       if (idx !== undefined) {
         templatesState[idx] = {
@@ -2540,6 +2836,15 @@ async function runFillJob(jobId: bigint, issueId: bigint, options: FillJobOption
       solveTotalMs += Date.now() - solveStartedAt;
 
       if ("error" in result) {
+        if (!retry && options.engine === "csp" && options.unique && result.budgetExhausted) {
+          // Retry after the other pages with the same solver limits and updated word reservations.
+          queue.push({ entry, retry: true });
+          if (idx !== undefined) {
+            templatesState[idx] = { ...templatesState[idx], status: "pending" };
+          }
+          await pushTemplateUpdate({ currentTemplate: entry.name });
+          continue;
+        }
         if (idx !== undefined) {
           templatesState[idx] = {
             ...templatesState[idx],
@@ -2584,6 +2889,36 @@ async function runFillJob(jobId: bigint, issueId: bigint, options: FillJobOption
       return;
     }
 
+    await repairFillReviewDefinitions(reviewTemplates, context, options);
+    if (options.engine === "csp" && options.unique && completedTemplates === totalTemplates) {
+      const passes = context.minimumDefinitionLength?.size
+        ? [undefined, context.minimumDefinitionLength]
+        : [undefined];
+      for (const minimumDefinitionLength of passes) {
+        if (minimumDefinitionLength) {
+          try {
+            await repairFillReviewDefinitions(reviewTemplates, context, options, undefined, true);
+          } catch (error) {
+            console.warn("fill definition length repair failed", error);
+          }
+        }
+        const started = performance.now();
+        try {
+          const repair = await repairFillReviewAnswers(reviewTemplates, context, options, minimumDefinitionLength);
+          if (repair.removedRepeats > 0 || repair.removedLengthErrors > 0) {
+            for (const template of repair.templates) {
+              if (repair.changedTemplateKeys.has(template.key)) {
+                templateWordCounts.set(template.key, collectWordCounts(template.slots.map(slot => slot.word)));
+              }
+            }
+            reviewTemplates = repair.templates;
+            console.log(`fill answer repair: removed=${repair.removedRepeats} lengthErrorsRemoved=${repair.removedLengthErrors} changedSlots=${repair.changedSlotCount} timeMs=${Math.round(performance.now() - started)}`);
+          }
+        } catch (error) {
+          console.warn("fill answer repair failed", error);
+        }
+      }
+    }
     reviewTemplates.sort((a, b) => {
       if (a.order !== b.order) return a.order - b.order;
       return a.name.localeCompare(b.name, "ru");
@@ -2668,6 +3003,17 @@ export async function startFillJob(
 ): Promise<FillJobUpdate> {
   await cleanupOldFillJobArchives(prisma, ARCHIVE_TTL_MS);
   const options = parseFillJobOptions(overrides, START_FILL_JOB_DEFAULT_OPTIONS);
+  const numberedSetups = getEnabledNumberedSetup(options.templateSetup);
+  if (numberedSetups.length) {
+    const issue = await loadIssueContext(issueId);
+    if (!issue) throw new Error("Issue not found");
+    const { dictionaryTemplate } = await resolveFillDictionary(issue, options);
+    const words = await loadNumberedDictionaryWords(dictionaryTemplate, options.templateSetup);
+    for (const { templateKey, numberedClues } of numberedSetups) {
+      const error = validateNumberedClueSetup(templateKey, numberedClues, words);
+      if (error) throw new Error(error);
+    }
+  }
   let row = await createQueuedFillJob(prisma, issueId, JSON.stringify(options));
   if (!row) {
     const existing = await loadLatestActiveJobByIssue(prisma, issueId);
@@ -2714,7 +3060,21 @@ export async function getJobArchivePath(jobId: bigint, fileName?: string | null)
 
 export async function getFillJobReview(jobId: bigint): Promise<FillReviewPayload | null> {
   const reviewData = await loadFillJobReviewData(prisma, jobId);
-  return parseReviewPayload(reviewData);
+  const review = parseReviewPayload(reviewData);
+  if (!review) return null;
+  for (const template of review.templates) {
+    const cells = buildNumberedClueCells(template.grid, template.slots.map(convertReviewSlotToSlot));
+    for (const slot of template.slots) {
+      if (cells.has(slot.slotId)) slot.numberedClueEligible = true;
+    }
+  }
+  const photoSlots = review.templates.flatMap((template) => template.slots.filter((slot) => slot.isPhotoDefinition));
+  const wordIds = photoSlots.flatMap((slot) => slot.wordId ? [BigInt(slot.wordId)] : []);
+  const imagesByWordId = await loadReviewImagesByWordIds(wordIds);
+  for (const slot of photoSlots) {
+    slot.availableImages = imagesByWordId.get(slot.wordId ?? "") ?? [];
+  }
+  return review;
 }
 
 export async function regenerateFillJobTemplate(jobId: bigint, payloadRaw: unknown): Promise<FillJobUpdate> {
@@ -2732,12 +3092,13 @@ export async function regenerateFillJobTemplate(jobId: bigint, payloadRaw: unkno
   const storedOptions = parseFillJobOptions(row.options);
   const options: FillJobOptions = {
     ...storedOptions,
+    definitionLimits: parseDefinitionLengthLimits(payload.definitionLimits) ?? storedOptions.definitionLimits,
     templateSetup:
       payload.templateSetup === undefined
         ? storedOptions.templateSetup
         : parseTemplateSetupPayload(payload.templateSetup),
   };
-  const context = await loadFillExecutionContext(row.issueId, options);
+  const context = await loadFillExecutionContext(row.issueId, options, { collectDefinitionLengths: false });
   const templatesState =
     parseTemplatesPayload(row.templates) ??
     buildInitialTemplatesState(context.resolved, context.entryByKey, context.invalidByKey);
@@ -2762,30 +3123,19 @@ export async function regenerateFillJobTemplate(jobId: bigint, payloadRaw: unkno
   };
 
   const targetEntry = context.entryByKey.get(templateKey);
-  const applied = !targetEntry
-    ? applyTemplateReviewResult(effectiveReview, templatesState, templateKey, {
-        type: "error",
-        error: context.invalidByKey.get(templateKey)?.error ?? "Template is not available for regeneration",
-      })
-    : await (async () => {
-        const result = await solveSingleTemplateForReview(
-          targetEntry,
-          context,
-          options,
-          { ...usageState, reviewData: effectiveReview },
-          solveMetrics
-        );
-        if ("error" in result) {
-          return applyTemplateReviewResult(effectiveReview, templatesState, templateKey, {
-            type: "error",
-            error: result.error,
-          });
-        }
-        return applyTemplateReviewResult(effectiveReview, templatesState, templateKey, {
-          type: "success",
-          template: result.reviewTemplate,
-        });
-      })();
+  if (!targetEntry) {
+    throw new Error(context.invalidByKey.get(templateKey)?.error ?? "Template is not available for regeneration");
+  }
+  const result = await solveSingleTemplateForReview(
+    targetEntry,
+    context,
+    options,
+    { ...usageState, reviewData: effectiveReview },
+    solveMetrics,
+  );
+  if ("error" in result) throw new Error(result.error);
+  const applied = applyRegeneratedTemplate(effectiveReview, templatesState, result.reviewTemplate);
+  await repairFillReviewDefinitions(applied.review.templates, context, options, templateKey);
 
   const completedTemplates = applied.templatesState.filter((item) => item.status === "done").length;
   const totalTemplates = applied.templatesState.length;
@@ -2806,7 +3156,7 @@ export async function getFillWordCandidates(
   jobId: bigint,
   payload: { templateKey?: string; slotId?: number; mask?: string; limit?: number }
 ): Promise<{ mask: string; slotId: number; candidates: FillMaskCandidate[] }> {
-  const review = await getFillJobReview(jobId);
+  const review = parseReviewPayload(await loadFillJobReviewData(prisma, jobId));
   if (!review) throw new Error("Review data not found");
 
   const templateKey = typeof payload.templateKey === "string" ? payload.templateKey : "";
@@ -2869,7 +3219,12 @@ export async function finalizeFillJob(jobId: bigint, payloadRaw: unknown): Promi
 
   const options = parseFillJobOptions(row.options);
   const outputRoot = getOutputDir();
-  const issueRoot = resolveIssueStorageDirectory(outputRoot, effectiveReview.issue.editionCode, effectiveReview.issue.issueLabel);
+  const issueRoot = resolveIssueStorageDirectory(
+    outputRoot,
+    effectiveReview.issue.editionCode,
+    effectiveReview.issue.issueLabel,
+    row.storageById ? row.issueId : undefined
+  );
   mkdirSync(issueRoot, { recursive: true });
   const issueDir = mkdtempSync(path.join(issueRoot, `.job-${jobId.toString()}-`));
   stagingDirectory = issueDir;
@@ -2941,6 +3296,45 @@ export async function finalizeFillJob(jobId: bigint, payloadRaw: unknown): Promi
       states.set(slot.slotId, built.state);
       errors.push(...built.errors.map((msg) => `Template ${template.name}: ${msg}`));
     }
+    const slots = template.slots.map(convertReviewSlotToSlot);
+    const numberedSlots = template.slots.filter((slot) => (slot.numberedClue ?? slot.manualNumberedClue) != null);
+    const numberedClues = new Map<string, number>();
+    if (numberedSlots.length) {
+      const cells = buildNumberedClueCells(template.grid, slots);
+      const usedNumbers = new Set<number>();
+      const generatedNumbers = new Set<number>();
+      const ids = numberedSlots.flatMap((slot) => {
+        const id = states.get(slot.slotId)?.wordId;
+        return id != null && id > 0n && id <= 9223372036854775807n ? [id] : [];
+      });
+      const words = await prisma.word_v.findMany({
+        where: { id: { in: ids }, is_deleted: false, ...(template.langId != null ? { langId: template.langId } : {}) },
+        select: { id: true, word_text: true, word_text_norm: true },
+      });
+      const activeWords = new Map(words.map((word) => [String(word.id), normalizeWordKey(word.word_text_norm?.trim() || word.word_text)]));
+      for (const slot of numberedSlots) {
+        const number = slot.numberedClue ?? slot.manualNumberedClue;
+        const cell = cells.get(slot.slotId);
+        if (!isNumberedClueNumber(number) || !cell || numberedClues.has(cell.key)) {
+          errors.push(`Template ${template.name}: invalid numbered clue in slot ${slot.slotId}`);
+          continue;
+        }
+        if (!slot.wordId || activeWords.get(slot.wordId) !== slot.word) {
+          errors.push(`Template ${template.name}: numbered clue word ${number} is unavailable in dictionary`);
+        }
+        if (usedNumbers.has(number)) {
+          errors.push(`Template ${template.name}: numbered clue ${number} is already used`);
+          continue;
+        }
+        usedNumbers.add(number);
+        if (slot.numberedClue !== undefined) generatedNumbers.add(number);
+        numberedClues.set(cell.key, number);
+      }
+      if (numberedSlots.some((slot) => slot.numberedClue !== undefined) &&
+          generatedNumbers.size !== NUMBERED_CLUE_NUMBERS.length) {
+        errors.push(`Template ${template.name}: could not place all eight numbered clues`);
+      }
+    }
     const photoSlots = template.slots.filter((slot) => slot.isPhotoDefinition);
     if (photoSlots.length) {
       const ids = photoSlots.flatMap((slot) => {
@@ -2999,8 +3393,8 @@ export async function finalizeFillJob(jobId: bigint, payloadRaw: unknown): Promi
       .filter((item): item is FinalSlotState => Boolean(item));
     const selectedImageIds = slotStatesInOrder
       .map((state) => state.imageId)
-      .filter((value): value is bigint => value !== null);
-    const storedImagesById = await loadWordImagesByIds(selectedImageIds);
+      .filter((value): value is string => value !== null);
+    const storedImagesById = await loadReviewImagesByIds(selectedImageIds);
 
     const definitions = new Map<string, string>();
     for (const state of slotStatesInOrder) {
@@ -3009,7 +3403,6 @@ export async function finalizeFillJob(jobId: bigint, payloadRaw: unknown): Promi
       }
     }
 
-    const slots = template.slots.map((slot) => convertReviewSlotToSlot(slot));
     const photoClues: Array<{ clueKey: string; href: string }> = [];
     const photoErrors: string[] = [];
     const grayscalePhotoClues = resolvedSvgTypography.photoCluesGrayscale;
@@ -3032,8 +3425,8 @@ export async function finalizeFillJob(jobId: bigint, payloadRaw: unknown): Promi
         photoErrors.push(`Template ${template.name}: image ${String(state.imageId)} not found for slot ${slot.slotId}`);
         continue;
       }
-      if (state.wordId === null || image.wordId !== String(state.wordId)) {
-        photoErrors.push(`Template ${template.name}: image ${image.id} does not belong to slot ${slot.slotId} word`);
+      if (!imageMatchesFinalSlot(image, state)) {
+        photoErrors.push(`Template ${template.name}: image ${image.id} does not belong to slot ${slot.slotId} word or definition`);
         continue;
       }
       if (!slot.photoAreaBounds) {
@@ -3080,6 +3473,7 @@ export async function finalizeFillJob(jobId: bigint, payloadRaw: unknown): Promi
       svgLayout,
       photoClues,
       keyword: template.keyword ?? null,
+      numberedClues,
     });
     const crosswordText = buildCrosswordTextFiles(template.grid, slots, solvedRows, definitions);
     const svgAnswers = buildAnswersOnlySvg(template.grid, solvedRows, svgLayout.answerCellSizeMm, {
@@ -3224,6 +3618,7 @@ export function subscribeFillJob(jobId: string, listener: (update: FillJobUpdate
 // persistence is exposed. Benchmarks reuse production balancing/neighbor/polish.
 export const fillSolverComparisonAccess = {
   loadContext: loadFillExecutionContext,
+  orderTemplates: resolveFillJobOrder,
   parseOptions: parseFillJobOptions,
   solveTemplate: solveSingleTemplateForReview,
 };

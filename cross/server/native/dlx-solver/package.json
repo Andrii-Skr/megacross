@@ -12,5 +12,5 @@
   "devDependencies": {
     "@napi-rs/cli": "^3.5.1"
   },
-  "packageManager": "pnpm@10.28.1"
+  "packageManager": "pnpm@10.34.9"
 }

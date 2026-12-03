@@ -37,6 +37,7 @@ import {
 type TranslateFn = ReturnType<typeof useTranslations>;
 
 type UseScanwordFillParams = {
+  canCreateVectors?: boolean;
   selectedEditionId: number | null;
   selectedIssueId: string | null;
   selectedTemplateId: number | null;
@@ -122,6 +123,24 @@ export function localizeFillError(error: string | null | undefined, t: Translate
 
   match = raw.match(/^Template (.+): keyword (.+) cannot be embedded into the template$/i);
   if (match) return t("scanwordsFillErrorKeywordPlacement", { template: match[1], keyword: match[2] });
+
+  match = raw.match(/^Template (.+): numbered clues require eight distinct dictionary words$/i);
+  if (match) return t("scanwordsNumberedClueIncompleteTemplate", { template: match[1] });
+
+  match = raw.match(/^Template (.+): numbered clue word (\d+) is unavailable in dictionary$/i);
+  if (match) return t("scanwordsNumberedClueUnavailableWord", { template: match[1], number: match[2] });
+
+  match = raw.match(/^Template (.+): could not place all eight numbered clues$/i);
+  if (match) return t("scanwordsNumberedCluePlacement", { template: match[1] });
+
+  match = raw.match(/^Template (.+): numbered clue word (\d+) changed$/i);
+  if (match) return t("scanwordsNumberedClueChanged", { template: match[1], number: match[2] });
+
+  match = raw.match(/^Template (.+): numbered clue (\d+) is already used$/i);
+  if (match) return t("scanwordsReviewDuplicateNumberedClue", { template: match[1], number: match[2] });
+
+  match = raw.match(/^Template (.+): invalid numbered clue in slot (\d+)$/i);
+  if (match) return t("scanwordsReviewInvalidNumberedClue", { template: match[1], slot: match[2] });
 
   match = raw.match(/^Template (.+): Slot (\d+): image is required for photo definition$/i);
   if (match) return t("scanwordsFillErrorPhotoRequired", { template: match[1], slot: match[2] });
@@ -254,6 +273,10 @@ export function buildFillOverrides(fillSettings: FillSettings, selectedTemplateI
     explainFail: true,
     noDefs: true,
     requireNative: true,
+    definitionLimits: {
+      maxPerCell: normalized.definitionMaxPerCell,
+      maxPerHalfCell: normalized.definitionMaxPerHalfCell,
+    },
     ...(filterTemplateId !== undefined ? { filterTemplateId } : {}),
   };
 }
@@ -409,6 +432,7 @@ function normalizeCellSizeMmInput(value: number, fallback: number): number {
 }
 
 export function useScanwordFill({
+  canCreateVectors = true,
   selectedEditionId,
   selectedIssueId,
   selectedTemplateId,
@@ -629,15 +653,15 @@ export function useScanwordFill({
         setSvgFontsLoading(false);
         return;
       }
-      setSvgFontsLoading(true);
+      setSvgFontsLoading(canCreateVectors);
       try {
         const [savedFill, savedSvg, savedSvgLayout, fonts] = await Promise.all([
           getScanwordFillSettingsAction({ issueId: selectedIssueId }),
-          getScanwordIssueSvgSettingsAction({ issueId: selectedIssueId }),
-          selectedEditionId
+          canCreateVectors ? getScanwordIssueSvgSettingsAction({ issueId: selectedIssueId }) : null,
+          canCreateVectors && selectedEditionId
             ? getScanwordEditionSvgLayoutSettingsAction({ editionId: selectedEditionId })
-            : Promise.resolve(null),
-          listScanwordSvgFontsAction(),
+            : null,
+          canCreateVectors ? listScanwordSvgFontsAction() : [],
         ]);
         if (!active) return;
         const normalized = normalizeFillSettings({
@@ -661,7 +685,7 @@ export function useScanwordFill({
     return () => {
       active = false;
     };
-  }, [selectedEditionId, selectedIssueId]);
+  }, [canCreateVectors, selectedEditionId, selectedIssueId]);
 
   useEffect(() => {
     if (!selectedIssueId) return;
@@ -1037,22 +1061,26 @@ export function useScanwordFill({
           definitionMaxPerCell: normalized.definitionMaxPerCell,
           definitionMaxPerHalfCell: Math.min(normalized.definitionMaxPerHalfCell, normalized.definitionMaxPerCell),
         }),
-        saveScanwordIssueSvgSettingsAction({
-          issueId: selectedIssueId,
-          clueFontBasePt: normalized.clueFontBasePt,
-          clueFontMinPt: normalized.clueFontMinPt,
-          clueGlyphWidthPct: normalized.clueGlyphWidthPct,
-          clueLineHeightPct: normalized.clueLineHeightPct,
-          photoCluesGrayscale: normalized.svgPhotoCluesGrayscale,
-          fontId: normalized.svgFontId,
-          systemFontFamily: normalized.svgSystemFontFamily,
-        }),
-        saveScanwordEditionSvgLayoutSettingsAction({
-          editionId: selectedEditionId,
-          templateCellSizeMm: normalized.templateCellSizeMm,
-          answerCellSizeMm: normalized.answerCellSizeMm,
-          type0CellSizeMm: normalized.type0CellSizeMm,
-        }),
+        canCreateVectors
+          ? saveScanwordIssueSvgSettingsAction({
+              issueId: selectedIssueId,
+              clueFontBasePt: normalized.clueFontBasePt,
+              clueFontMinPt: normalized.clueFontMinPt,
+              clueGlyphWidthPct: normalized.clueGlyphWidthPct,
+              clueLineHeightPct: normalized.clueLineHeightPct,
+              photoCluesGrayscale: normalized.svgPhotoCluesGrayscale,
+              fontId: normalized.svgFontId,
+              systemFontFamily: normalized.svgSystemFontFamily,
+            })
+          : null,
+        canCreateVectors
+          ? saveScanwordEditionSvgLayoutSettingsAction({
+              editionId: selectedEditionId,
+              templateCellSizeMm: normalized.templateCellSizeMm,
+              answerCellSizeMm: normalized.answerCellSizeMm,
+              type0CellSizeMm: normalized.type0CellSizeMm,
+            })
+          : null,
       ]);
       const applied = normalizeFillSettings({
         ...(savedFill ?? {}),
@@ -1068,7 +1096,7 @@ export function useScanwordFill({
     } finally {
       setSettingsSaving(false);
     }
-  }, [selectedEditionId, selectedIssueId, settingsDraft, t]);
+  }, [canCreateVectors, selectedEditionId, selectedIssueId, settingsDraft, t]);
 
   const openArchivesDialog = useCallback(async () => {
     if (!selectedIssueId) return;
@@ -1157,7 +1185,7 @@ export function useScanwordFill({
 
   const finalizeReview = useCallback(
     async (payload: FillFinalizePayload) => {
-      if (!fillJob?.id) return;
+      if (!canCreateVectors || !fillJob?.id) return;
       const requestContext = requestContextRef.current;
       setReviewFinalizing(true);
       setReviewError(null);
@@ -1216,6 +1244,7 @@ export function useScanwordFill({
       }
     },
     [
+      canCreateVectors,
       fillJob?.id,
       fillSettings.definitionMaxPerCell,
       fillSettings.definitionMaxPerHalfCell,
@@ -1257,6 +1286,7 @@ export function useScanwordFill({
             jobId: fillJob.id,
             templateKey,
             templateSetup,
+            definitionLimits: fillOverrides.definitionLimits,
           }),
         });
         const data = await res.json();
@@ -1278,12 +1308,11 @@ export function useScanwordFill({
           status === 403 ? t("forbidden") : (localizeFillError(apiMessage, t) ?? t("scanwordsTemplateRegenerateError"));
         setReviewError(message);
         toast.error(message);
-        throw err;
       } finally {
         if (requestContextRef.current === requestContext) setRegeneratingTemplateKey(null);
       }
     },
-    [fillJob?.id, normalizeFillJob, t, templateSetup],
+    [fillJob?.id, fillOverrides.definitionLimits, normalizeFillJob, t, templateSetup],
   );
 
   return {

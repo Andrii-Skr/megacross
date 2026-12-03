@@ -1,0 +1,43 @@
+{
+  "createdUtc": "2026-11-19T04:15:44.559508+00:00",
+  "postMeasurementChecks": {
+    "serverTypeScript": "pass",
+    "serverBiome": "pass:388files",
+    "crossnextTypeScript": "pass",
+    "crossnextBiome": "pass:350files",
+    "gitDiffCheck": "pass",
+    "repositoryNativeSourcesAndCargoMatchFrozen": {
+      "src/geometry.rs": true,
+      "src/lib.rs": true,
+      "src/matching.rs": true,
+      "src/model.rs": true,
+      "src/quality.rs": true,
+      "src/repair.rs": true,
+      "src/search.rs": true,
+      "src/tests.rs": true,
+      "src/topology.rs": true,
+      "Cargo.toml": true,
+      "Cargo.lock": true
+    },
+    "builtAddonMatchesFrozen": true
+  },
+  "preFreezeChecksOnTheSameFrozenSource": {
+    "rustReleaseTests": 21,
+    "rustClippyAllTargetsDWarnings": "pass",
+    "rustfmt": "pass",
+    "sharedMandatoryRunFixtures": 13,
+    "selectedTypeScriptUnitTests": 33,
+    "nativeSmoke": [
+      "reproducibility",
+      "small TS parity",
+      "all cutouts",
+      "manual photo",
+      "deadline",
+      "active cancellation"
+    ],
+    "wordFillingInvoked": false
+  },
+  "nativeCandidateSha256": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90",
+  "harnessSha256": "301e28f327b10aaddb888221b810c931734d742aa7840e94a58362abc55efe69",
+  "note": "Post-measurement commands were run after main and tail finished. Native and selected TS tests passed before freeze; source SHA checks establish that those sources are unchanged."
+}

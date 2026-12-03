@@ -1,7 +1,70 @@
 use crate::{geometry, matching, model::*, quality, repair, topology};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
+
+fn without_pictures(request: &Request) -> bool {
+    match &request.pictures {
+        Pictures::Auto { count } => *count == 0,
+        Pictures::Manual { items } => items.is_empty(),
+    }
+}
+
+fn prefer_easier_fill(request: &Request) -> bool {
+    request.cols == 31
+        && request.rows == 23
+        && request.cutout_preset_id == "none"
+        && without_pictures(request)
+}
+
+fn supports_open_layout_seed(request: &Request) -> bool {
+    let short_edge = request.rows.min(request.cols);
+    let long_edge = request.rows.max(request.cols);
+    let thin = (10..=14).contains(&short_edge) && long_edge * 2 >= short_edge * 5;
+    let medium = matches!((short_edge, long_edge), (14, 19) | (15, 21));
+    (thin || medium) && request.cutout_preset_id == "none" && without_pictures(request)
+}
+
+fn supports_small_edge_cutout(rows: usize, cols: usize) -> bool {
+    (14..=24).contains(&rows) && (14..=24).contains(&cols) && (250..=420).contains(&(rows * cols))
+}
+
+fn small_edge_cutout_area(
+    rows: usize,
+    cols: usize,
+    cells: impl Iterator<Item = usize>,
+) -> Option<usize> {
+    if !supports_small_edge_cutout(rows, cols) {
+        return None;
+    }
+    let mut area = 0;
+    let mut touches_edge = false;
+    for cell in cells {
+        area += 1;
+        let (r, c) = (cell / cols, cell % cols);
+        touches_edge |= r == 0 || c == 0 || r + 1 == rows || c + 1 == cols;
+    }
+    (touches_edge && area * 20 <= rows * cols).then_some(area)
+}
+
+fn supports_small_fixed_corner_seed(request: &Request) -> bool {
+    let (rows, cols) = (request.rows, request.cols);
+    if (cols, rows) != (21, 19) || !without_pictures(request) {
+        return false;
+    }
+    request.cutout_cells.as_ref().is_some_and(|cutout| {
+        cutout.len() == 12 && cutout.iter().all(|&[r, c]| r >= rows - 2 && c >= cols - 6)
+    })
+}
+
+fn fill_complexity_penalty(e: &Evaluation) -> f64 {
+    let area = e.mask.cells.len().max(1) as f64;
+    let long_words: usize = e.distribution[7..].iter().sum();
+    // Normalize by area so extra slots cannot hide a larger number of long words.
+    4.0 * (e.intersections as f64 / area - 0.57).max(0.0)
+        + 8.0 * (long_words as f64 / area - 0.05).max(0.0)
+}
+
 fn record_elapsed(d: &mut Diagnostics, name: &str, started: Option<Instant>) {
     if let Some(started) = started {
         *d.entry(name.into()).or_default() += started.elapsed().as_secs_f64() * 1000.0;
@@ -15,7 +78,8 @@ struct State {
     supply: usize,
     edge: usize,
     matching_possible: bool,
-    score: f64,
+    feasibility: usize,
+    score: OnceLock<f64>,
 }
 #[derive(Clone)]
 struct Trial {
@@ -27,6 +91,7 @@ struct Trial {
 struct Move {
     changes: Vec<usize>,
     trial: Arc<Trial>,
+    score: f64,
 }
 struct Search<'a> {
     input: &'a Input,
@@ -72,27 +137,9 @@ impl Search<'_> {
         }
         let gap = own.answers as isize - own.resources as isize;
         let supply = quality::supply(&e, self.input.dictionary_counts.as_ref(), self.weights());
-        let quality_started = self.input.profile.then(Instant::now);
-        let q = quality::with_photos(
-            &e,
-            self.pictures,
-            self.weights(),
-            &self.input.arrows,
-            &self.photos,
-        );
-        record_elapsed(self.d, "qualityMs", quality_started);
-        let feasibility = 4 * q.edge_direction_deficit
-            + gap.unsigned_abs()
-            + 5 * own.bad
-            + 3 * own.unmatched
-            + 5 * supply;
-        let strength = if self.input.request.cutout_preset_id == "opposite-edge-bites" {
-            1.0
-        } else {
-            3.0
-        };
-        let score = feasibility as f64
-            + 8.0 * q.quality_score * (5.0 / (5.0 + feasibility as f64)) * strength / 3.0;
+        let edge = quality::edges(&e, &self.photos, e.slots(&self.input.arrows)).deficit;
+        let feasibility =
+            4 * edge + gap.unsigned_abs() + 5 * own.bad + 3 * own.unmatched + 5 * supply;
         Some(Arc::new(Trial {
             e,
             state: State {
@@ -100,12 +147,48 @@ impl Search<'_> {
                 bad: own.bad,
                 target: double_target(own.answers),
                 supply,
-                edge: q.edge_direction_deficit,
+                edge,
                 matching_possible: !own.exhaustive || own.unmatched == 0,
-                score,
+                feasibility,
+                score: OnceLock::new(),
             },
             diagnostic: own,
         }))
+    }
+    fn score(&mut self, trial: &Trial) -> f64 {
+        *trial.state.score.get_or_init(|| {
+            let quality_started = self.input.profile.then(Instant::now);
+            let q = quality::with_photos(
+                &trial.e,
+                self.pictures,
+                self.weights(),
+                &self.input.arrows,
+                &self.photos,
+            );
+            record_elapsed(self.d, "qualityMs", quality_started);
+            let feasibility = trial.state.feasibility as f64;
+            let strength = if self.input.request.cutout_preset_id == "opposite-edge-bites" {
+                1.0
+            } else {
+                3.0
+            };
+            let quality_score = if prefer_easier_fill(&self.input.request) {
+                q.quality_score + fill_complexity_penalty(&trial.e)
+            } else {
+                q.quality_score
+            };
+            feasibility + 8.0 * quality_score * (5.0 / (5.0 + feasibility)) * strength / 3.0
+        })
+    }
+    fn below(&mut self, trial: &Trial, cutoff: f64) -> Option<f64> {
+        // Every quality component is nonnegative, so feasibility is an exact
+        // lower bound on the final score. Keep the trial cached: a later uphill
+        // move can use a wider cutoff and must be able to materialize its score.
+        if trial.state.feasibility as f64 >= cutoff {
+            return None;
+        }
+        let score = self.score(trial);
+        (score < cutoff).then_some(score)
     }
     fn evaluate(
         &mut self,
@@ -125,7 +208,9 @@ impl Search<'_> {
             return saved.clone();
         }
         let topology_started = self.input.profile.then(Instant::now);
-        let evaluation = topology::evaluate(m, index.runs(m, changed), &self.input.arrows);
+        let evaluation = index
+            .checked_runs(m, changed)
+            .and_then(|runs| topology::evaluate(m, runs, &self.input.arrows));
         record_elapsed(self.d, "topologyMs", topology_started);
         let result = evaluation.and_then(|e| self.inspect(e));
         if self.cache.len() >= 512 {
@@ -155,14 +240,13 @@ impl Search<'_> {
             let trial = self.evaluate(m, index, &[i]);
             m.flip(i);
             if let Some(trial) = trial {
-                if trial.state.score < score + if uphill { 8.0 } else { 0.0 }
-                    && best
-                        .as_ref()
-                        .is_none_or(|b| trial.state.score < b.trial.state.score)
-                {
+                let cutoff = score + if uphill { 8.0 } else { 0.0 };
+                let cutoff = best.as_ref().map_or(cutoff, |best| cutoff.min(best.score));
+                if let Some(trial_score) = self.below(&trial, cutoff) {
                     best = Some(Move {
                         changes: vec![i],
                         trial,
+                        score: trial_score,
                     });
                 }
             }
@@ -232,10 +316,13 @@ impl Search<'_> {
                 }
                 trials += 1;
                 if let Some(trial) = self.evaluate(m, index, &freed) {
-                    if trial.state.score
-                        < best.as_ref().map(|b| b.trial.state.score).unwrap_or(score)
-                    {
-                        best = Some(Move { changes, trial });
+                    let cutoff = best.as_ref().map(|best| best.score).unwrap_or(score);
+                    if let Some(trial_score) = self.below(&trial, cutoff) {
+                        best = Some(Move {
+                            changes,
+                            trial,
+                            score: trial_score,
+                        });
                     }
                 }
             }
@@ -270,7 +357,27 @@ fn balance(
     let initial = topology::assign(&m, &input.arrows)?;
     let mut index = topology::RunIndex::new(&m);
     let area = m.cells.len();
-    let iterations = balance_iteration_budget(area);
+    let usual_iterations = balance_iteration_budget(area);
+    let cutout_area = if input.optimal_geometry && single_supported_photo(&input.request) {
+        small_edge_cutout_area(
+            m.rows,
+            m.cols,
+            m.cells
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &cell)| (cell == CUTOUT).then_some(i)),
+        )
+    } else {
+        None
+    };
+    let repair_area = cutout_area
+        .map(|cutout_area| area - cutout_area)
+        .or_else(|| {
+            (input.optimal_geometry && supports_open_layout_seed(&input.request)).then_some(area)
+        });
+    let iterations = repair_area.map_or(usual_iterations, |repair_area| {
+        usual_iterations.max(repair_area.div_ceil(4))
+    });
     let limit = (area as f64 * 0.22).ceil().clamp(50.0, 200.0) as usize;
     let collar = geometry::photo_margin(&m, &built.pictures);
     let mut s = Search {
@@ -288,7 +395,7 @@ fn balance(
     s.visited.insert(m.key());
     let mut fallback = None;
     let mut fallback_score = f64::INFINITY;
-    let mut best_seen = current.state.score;
+    let mut best_seen = s.score(&current);
     let mut stagnant = 0;
     let mut noise: f64 = 0.0;
     let mut regional_calls = 0;
@@ -298,6 +405,7 @@ fn balance(
             return None;
         }
         bump(s.d, "balanceIterations", 1);
+        let score = s.score(&current);
         let state = &current.state;
         if state.gap == 0
             && state.bad == 0
@@ -332,15 +440,20 @@ fn balance(
                         {
                             return Some((verified, regional_count));
                         }
-                        if state.score < fallback_score {
+                        if score < fallback_score {
                             fallback = Some((verified, regional_count));
-                            fallback_score = state.score;
+                            fallback_score = score;
                         }
                     }
                 }
             }
         }
-        if iteration == iterations {
+        // Continue only for a near-feasible mask if the original allowance
+        // ran out without a verified fallback. The existing deadline governs
+        // both stages.
+        if iteration == iterations
+            || iteration == usual_iterations && (fallback.is_some() || state.feasibility > 60)
+        {
             bump(s.d, "balanceIterationLimitStops", 1);
             break;
         }
@@ -375,7 +488,6 @@ fn balance(
             }
         }
         cells.sort_by_key(|&i| !near_focus[i]);
-        let score = state.score;
         let mut best = s.singles(&mut m, &index, &cells[..sampled], score, false);
         if best.is_none() {
             best = s.singles(&mut m, &index, &cells[sampled..], score, false);
@@ -402,14 +514,12 @@ fn balance(
                     m.flip(i);
                     m.flip(j);
                     if let Some(trial) = trial {
-                        if trial.state.score < score
-                            && best
-                                .as_ref()
-                                .is_none_or(|b| trial.state.score < b.trial.state.score)
-                        {
+                        let cutoff = best.as_ref().map_or(score, |best| score.min(best.score));
+                        if let Some(trial_score) = s.below(&trial, cutoff) {
                             best = Some(Move {
                                 changes: vec![i, j],
                                 trial,
+                                score: trial_score,
                             });
                         }
                     }
@@ -430,10 +540,11 @@ fn balance(
                 let trial = s.evaluate(&m, &index, &[i]);
                 m.flip(i);
                 if let Some(trial) = trial {
-                    if trial.state.score < score + 8.0 {
+                    if let Some(trial_score) = s.below(&trial, score + 8.0) {
                         best = Some(Move {
                             changes: vec![i],
                             trial,
+                            score: trial_score,
                         });
                         break;
                     }
@@ -452,8 +563,8 @@ fn balance(
         index.commit(&m, &best.changes);
         s.visited.insert(m.key());
         current = best.trial;
-        if current.state.score < best_seen {
-            best_seen = current.state.score;
+        if best.score < best_seen {
+            best_seen = best.score;
             stagnant = 0;
             noise *= 0.9;
         } else {
@@ -468,7 +579,8 @@ fn balance(
         bump(s.d, "balanceRejected", 1);
         s.d.insert("lastGap".into(), current.state.gap as f64);
         s.d.insert("lastBad".into(), current.state.bad as f64);
-        s.d.insert("lastScore".into(), current.state.score);
+        let score = s.score(&current);
+        s.d.insert("lastScore".into(), score);
         let own = matching::diagnose(&current.e, &built.pictures, &input.arrows, control, None);
         s.d.insert("lastUnmatched".into(), own.unmatched as f64);
     }
@@ -539,6 +651,205 @@ pub fn distance(left: &str, right: &str) -> f64 {
         })
         .fold(1.0, f64::min)
 }
+
+pub fn too_similar(left: &str, right: &str, rows: usize, cols: usize) -> bool {
+    const MIN_DISTANCE: f64 = 0.12;
+    let mut other_rows = right.split('/');
+    if !(0..rows).all(|_| other_rows.next().is_some_and(|row| row.len() == cols))
+        || other_rows.next().is_some()
+    {
+        return false;
+    }
+    // Generated fingerprints are ASCII with the supplied dimensions. Preserve
+    // the old comparison for legacy strings with non-ASCII bytes.
+    if !right.is_ascii() {
+        return distance(left, right) < MIN_DISTANCE;
+    }
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    let stride = cols + 1;
+    let area = rows * cols;
+    let enough_differences = (MIN_DISTANCE * area as f64).ceil() as usize;
+    for transpose in [false, true] {
+        if transpose && rows != cols {
+            continue;
+        }
+        for flip_rows in [false, true] {
+            'orientation: for flip_cols in [false, true] {
+                let mut different = 0;
+                let mut union = 0;
+                for r in 0..rows {
+                    let rr = if flip_rows { rows - 1 - r } else { r };
+                    for c in 0..cols {
+                        let cc = if flip_cols { cols - 1 - c } else { c };
+                        let rhs = if transpose {
+                            cc * stride + rr
+                        } else {
+                            rr * stride + cc
+                        };
+                        let a = left[r * stride + c];
+                        let b = right[rhs];
+                        if a != b {
+                            different += 1;
+                            union += 1;
+                            // Even if every cell contributes to the union, this
+                            // orientation can no longer fall below the threshold.
+                            if different >= enough_differences
+                                && different as f64 / area as f64 >= MIN_DISTANCE
+                            {
+                                continue 'orientation;
+                            }
+                        } else if a == CLUE {
+                            union += 1;
+                        }
+                    }
+                }
+                if (different as f64) / (union.max(1) as f64) < MIN_DISTANCE {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+fn single_supported_photo(request: &Request) -> bool {
+    match &request.pictures {
+        Pictures::Auto { count } => *count == 1,
+        Pictures::Manual { items } => {
+            matches!(items.as_slice(), [size] if matches!((size.width, size.height), (4, 4) | (4, 5) | (5, 4)))
+        }
+    }
+}
+
+fn single_photo_seed_family(request: &Request, optimal_geometry: bool) -> Option<&'static str> {
+    if !single_supported_photo(request) {
+        return None;
+    }
+    if request.cutout_preset_id != "none" {
+        if !optimal_geometry || !supports_small_edge_cutout(request.rows, request.cols) {
+            return None;
+        }
+        // On these dimensions the legacy preset's orientation preserves
+        // its cutout area and edge contact. Classify without advancing RNG.
+        let (mask, _) = geometry::cutout(request, &mut Rng(1));
+        let cutout = mask
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &cell)| cell.then_some(i));
+        return small_edge_cutout_area(request.rows, request.cols, cutout).map(|_| "photo-ranked");
+    }
+    match (request.cols, request.rows) {
+        (16, 22) => Some("separated-pairs"),
+        (16, 16) | (12, 22) => Some("photo-ranked"),
+        _ => None,
+    }
+}
+
+fn mask_family(input: &Input, attempt: usize) -> &str {
+    const FAMILIES: [&str; 3] = ["periodic", "banded", "woven"];
+    if let Some(family) = &input.mask_family {
+        return family;
+    }
+    if input.attempt_budget >= 6 {
+        // Start the 21×19 fixed-corner layout with ranked masks. The last
+        // three attempts still cover every family in the ordinary rotation.
+        let preferred =
+            if input.optimal_geometry && supports_small_fixed_corner_seed(&input.request) {
+                Some(("ranked-stencil", 3))
+            } else if input.optimal_geometry && supports_open_layout_seed(&input.request) {
+                Some(("ranked-stencil", 2))
+            } else if prefer_easier_fill(&input.request) {
+                Some(("separated-pairs", 2))
+            } else {
+                single_photo_seed_family(&input.request, input.optimal_geometry)
+                    .map(|family| (family, 2))
+            };
+        if let Some((preferred, preferred_attempts)) = preferred {
+            return if attempt < preferred_attempts {
+                preferred
+            } else {
+                FAMILIES[(attempt - preferred_attempts) % FAMILIES.len()]
+            };
+        }
+    }
+    FAMILIES[attempt % FAMILIES.len()]
+}
+
+fn ranked_seed_penalty(built: &geometry::Built, input: &Input) -> f64 {
+    let mask = &built.mask;
+    let collar = geometry::photo_margin(mask, &built.pictures);
+    let (topology_cost, _) = repair::inspect(mask, &collar, &input.arrows);
+    let runs = topology::scan(mask);
+    let (horizontal, vertical, _) = topology::memberships(mask, &runs);
+    let crossings = horizontal
+        .iter()
+        .zip(&vertical)
+        .filter(|(h, v)| **h != NONE && **v != NONE)
+        .count() as f64;
+    let letters = mask.cells.iter().filter(|&&cell| cell == LETTER).count() as f64;
+    let photo_area: usize = built
+        .pictures
+        .iter()
+        .map(|picture| picture.width * picture.height)
+        .sum();
+    let clue_cells = mask.cells.iter().filter(|&&cell| cell == CLUE).count();
+    let resources = clue_cells - photo_area + built.pictures.len();
+    let gap = runs.len().abs_diff(resources);
+    let mut distribution = [0; ANSWER_LENGTH_BUCKETS];
+    for run in &runs {
+        distribution[run.cells.len().min(MAX_ANSWER_LENGTH)] += 1;
+    }
+    let count = runs.len().max(1) as f64;
+    let weights = input.weights.as_ref();
+    let length_cost = weights.map_or(0.0, |weights| {
+        (2..=MAX_ANSWER_LENGTH)
+            .map(|len| (distribution[len] as f64 - count * weight(Some(weights), len)).abs())
+            .sum::<f64>()
+    });
+    let crossing_cost =
+        (crossings - 0.65 * letters).max(0.0) + (0.63 * letters - crossings).max(0.0);
+    let four_target = weights.map_or(0.125, |weights| weight(Some(weights), 4));
+    topology_cost
+        + 7.0 * gap as f64
+        + length_cost
+        + crossing_cost
+        + 3.0 * distribution[2] as f64
+        + (distribution[4] as f64 - four_target * count).max(0.0)
+}
+
+// Rank cheap masks before repair. This keeps profile terms out of the
+// feasibility search and lets the remaining attempts use the normal rotation.
+fn build_seed(
+    input: &Input,
+    rng: &mut Rng,
+    family: &str,
+    diagnostics: &mut Diagnostics,
+    control: &Control,
+) -> Option<geometry::Built> {
+    let build = |rng: &mut Rng| {
+        geometry::build(&input.request, rng, input.weights.as_ref(), family, control)
+    };
+    if !matches!(family, "photo-ranked" | "ranked-stencil") {
+        return build(rng);
+    }
+    let mut best = None;
+    let mut best_cost = f64::INFINITY;
+    for _ in 0..16 {
+        if control.stopped() {
+            return None;
+        }
+        if let Some(seed) = build(rng) {
+            bump(diagnostics, "rawSeedsRanked", 1);
+            let cost = ranked_seed_penalty(&seed, input);
+            if cost < best_cost {
+                best_cost = cost;
+                best = Some(seed);
+            }
+        }
+    }
+    best
+}
+
 pub fn generate(input: &Input, control: &Control) -> Output {
     let mut rng = Rng(input.rng_position);
     let mut d = Diagnostics::new();
@@ -548,18 +859,9 @@ pub fn generate(input: &Input, control: &Control) -> Output {
         if control.stopped() {
             break;
         }
-        let family = input
-            .mask_family
-            .as_deref()
-            .unwrap_or(["periodic", "banded", "woven"][attempt % 3]);
+        let family = mask_family(input, attempt);
         bump(&mut d, &format!("familyAttempts_{family}"), 1);
-        let Some(built) = geometry::build(
-            &input.request,
-            &mut rng,
-            input.weights.as_ref(),
-            family,
-            control,
-        ) else {
+        let Some(built) = build_seed(input, &mut rng, family, &mut d, control) else {
             bump(&mut d, "maskRejected", 1);
             continue;
         };
@@ -576,7 +878,7 @@ pub fn generate(input: &Input, control: &Control) -> Output {
         if input
             .diversity_fingerprints
             .iter()
-            .any(|old| distance(&fp, old) < 0.12)
+            .any(|old| too_similar(&fp, old, e.mask.rows, e.mask.cols))
         {
             bump(&mut d, "similarityRejected", 1);
             continue;
@@ -624,5 +926,375 @@ pub fn generate(input: &Input, control: &Control) -> Output {
         rng_position: rng.0,
         diagnostics: d,
         stopped: control.stopped(),
+    }
+}
+
+#[cfg(test)]
+mod lazy_quality_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn fill_preference_is_scoped_to_ordinary_31_by_23_grids() {
+        let mut request = Request {
+            rows: 23,
+            cols: 31,
+            pictures: Pictures::Auto { count: 0 },
+            cutout_preset_id: "none".to_owned(),
+            cutout_cells: None,
+        };
+        assert!(prefer_easier_fill(&request));
+        request.pictures = Pictures::Manual { items: vec![] };
+        assert!(prefer_easier_fill(&request));
+        request.pictures = Pictures::Auto { count: 1 };
+        assert!(!prefer_easier_fill(&request));
+        request.pictures = Pictures::Manual {
+            items: vec![Size {
+                width: 4,
+                height: 4,
+            }],
+        };
+        assert!(!prefer_easier_fill(&request));
+        request.pictures = Pictures::Auto { count: 0 };
+        request.cutout_preset_id = "center-window".to_owned();
+        assert!(!prefer_easier_fill(&request));
+        request.cutout_preset_id = "none".to_owned();
+        request.rows = 24;
+        assert!(!prefer_easier_fill(&request));
+    }
+
+    #[test]
+    fn separated_pairs_reserve_two_attempts_for_ordinary_grids() {
+        let mut input: Input = serde_json::from_value(serde_json::json!({
+            "request": {
+                "rows": 23,
+                "cols": 31,
+                "pictures": {"mode": "auto", "count": 0},
+                "cutoutPresetId": "none"
+            },
+            "rngPosition": 12345,
+            "arrows": [{"code": 24, "directions": [6], "offsets": [[0,-1]], "renderDirections": [6]}]
+        }))
+        .unwrap();
+        let families = |input: &Input| {
+            (0..input.attempt_budget)
+                .map(|attempt| mask_family(input, attempt).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            families(&input),
+            [
+                "separated-pairs",
+                "separated-pairs",
+                "periodic",
+                "banded",
+                "woven",
+                "periodic"
+            ]
+        );
+        input.mask_family = Some("woven".to_owned());
+        assert_eq!(families(&input), ["woven"; 6]);
+        input.mask_family = None;
+        let legacy = ["periodic", "banded", "woven", "periodic", "banded", "woven"];
+        input.attempt_budget = 5;
+        assert_eq!(families(&input), legacy[..5]);
+
+        input.attempt_budget = 6;
+        input.request.pictures = Pictures::Auto { count: 1 };
+        assert_eq!(families(&input), legacy);
+        input.request.pictures = Pictures::Auto { count: 0 };
+        input.request.cutout_preset_id = "center-window".to_owned();
+        assert_eq!(families(&input), legacy);
+        input.request.cutout_preset_id = "none".to_owned();
+        input.request.rows = 31;
+        input.request.cols = 23;
+        assert_eq!(families(&input), legacy);
+    }
+
+    #[test]
+    fn single_photo_seed_families_keep_four_original_attempts() {
+        let mut input: Input = serde_json::from_value(serde_json::json!({
+            "request": {
+                "rows": 22,
+                "cols": 16,
+                "pictures": {"mode": "manual", "items": [{"width": 4, "height": 5}]},
+                "cutoutPresetId": "none"
+            },
+            "rngPosition": 12345,
+            "arrows": [{"code": 24, "directions": [6], "offsets": [[0,-1]], "renderDirections": [6]}]
+        }))
+        .unwrap();
+        for (cols, rows, preferred) in [
+            (16, 22, "separated-pairs"),
+            (16, 16, "photo-ranked"),
+            (12, 22, "photo-ranked"),
+        ] {
+            input.request.cols = cols;
+            input.request.rows = rows;
+            let families: Vec<_> = (0..6).map(|attempt| mask_family(&input, attempt)).collect();
+            assert_eq!(
+                families,
+                [preferred, preferred, "periodic", "banded", "woven", "periodic"]
+            );
+        }
+        input.request.pictures = Pictures::Auto { count: 1 };
+        assert_eq!(mask_family(&input, 0), "photo-ranked");
+        input.attempt_budget = 5;
+        assert_eq!(mask_family(&input, 0), "periodic");
+        input.attempt_budget = 6;
+        input.mask_family = Some("woven".to_owned());
+        assert_eq!(mask_family(&input, 0), "woven");
+        input.mask_family = None;
+        input.request.cutout_preset_id = "stepped-corner".to_owned();
+        assert_eq!(mask_family(&input, 0), "periodic");
+        input.request.cutout_preset_id = "none".to_owned();
+        input.request.pictures = Pictures::Auto { count: 2 };
+        assert_eq!(mask_family(&input, 0), "periodic");
+        input.request.pictures = Pictures::Manual {
+            items: vec![Size {
+                width: 6,
+                height: 6,
+            }],
+        };
+        assert_eq!(mask_family(&input, 0), "periodic");
+        input.request.pictures = Pictures::Auto { count: 1 };
+        input.request.cols = 11;
+        assert_eq!(mask_family(&input, 0), "periodic");
+    }
+
+    #[test]
+    fn small_edge_cutout_preference_uses_the_actual_mask() {
+        let mut request = Request {
+            rows: 22,
+            cols: 16,
+            pictures: Pictures::Auto { count: 1 },
+            cutout_preset_id: "corner".to_owned(),
+            cutout_cells: None,
+        };
+        assert_eq!(single_photo_seed_family(&request, false), None);
+        assert_eq!(
+            single_photo_seed_family(&request, true),
+            Some("photo-ranked")
+        );
+
+        request.cutout_preset_id = "center-window".to_owned();
+        assert_eq!(single_photo_seed_family(&request, true), None);
+        request.cutout_preset_id = "edge-bite".to_owned();
+        assert_eq!(single_photo_seed_family(&request, true), None);
+
+        request.cutout_preset_id = "source-test".to_owned();
+        request.cutout_cells = Some(
+            (20..22)
+                .flat_map(|r| (9..16).map(move |c| [r, c]))
+                .collect(),
+        );
+        assert_eq!(
+            single_photo_seed_family(&request, true),
+            Some("photo-ranked")
+        );
+        request.pictures = Pictures::Auto { count: 2 };
+        assert_eq!(single_photo_seed_family(&request, true), None);
+    }
+
+    #[test]
+    fn thin_seed_preference_is_optimal_only() {
+        let mut input: Input = serde_json::from_value(serde_json::json!({
+            "request": {
+                "rows": 12, "cols": 32,
+                "pictures": {"mode": "auto", "count": 0},
+                "cutoutPresetId": "none"
+            },
+            "rngPosition": 12345,
+            "arrows": [{"code": 24, "directions": [6], "offsets": [[0,-1]], "renderDirections": [6]}]
+        }))
+        .unwrap();
+        assert_eq!(mask_family(&input, 0), "periodic");
+        input.optimal_geometry = true;
+        let families: Vec<_> = (0..6).map(|attempt| mask_family(&input, attempt)).collect();
+        assert_eq!(
+            families,
+            [
+                "ranked-stencil",
+                "ranked-stencil",
+                "periodic",
+                "banded",
+                "woven",
+                "periodic"
+            ]
+        );
+    }
+
+    #[test]
+    fn medium_open_seed_preference_preserves_mode_photos_and_orientation_scope() {
+        let mut input: Input = serde_json::from_value(serde_json::json!({
+            "request": {
+                "rows": 19, "cols": 14,
+                "pictures": {"mode": "auto", "count": 0},
+                "cutoutPresetId": "none"
+            },
+            "rngPosition": 12345,
+            "arrows": [{"code": 24, "directions": [6], "offsets": [[0,-1]], "renderDirections": [6]}]
+        }))
+        .unwrap();
+        assert_eq!(mask_family(&input, 0), "periodic");
+        input.optimal_geometry = true;
+        assert_eq!(mask_family(&input, 0), "ranked-stencil");
+        input.request.rows = 14;
+        input.request.cols = 19;
+        assert_eq!(mask_family(&input, 0), "ranked-stencil");
+        input.request.pictures = Pictures::Auto { count: 1 };
+        assert_eq!(mask_family(&input, 0), "periodic");
+    }
+
+    #[test]
+    fn small_fixed_corner_seed_keeps_the_ordinary_fallbacks() {
+        let mut input: Input = serde_json::from_value(serde_json::json!({
+            "request": {
+                "rows": 19, "cols": 21,
+                "pictures": {"mode": "manual", "items": []},
+                "cutoutPresetId": "source-21x19-bottom-corner",
+                "cutoutCells": (17..19).flat_map(|r| (15..21).map(move |c| [r, c])).collect::<Vec<_>>()
+            },
+            "rngPosition": 12345,
+            "arrows": [{"code": 24, "directions": [6], "offsets": [[0,-1]], "renderDirections": [6]}]
+        }))
+        .unwrap();
+        assert_eq!(mask_family(&input, 0), "periodic");
+        input.optimal_geometry = true;
+        let families: Vec<_> = (0..6).map(|attempt| mask_family(&input, attempt)).collect();
+        assert_eq!(
+            families,
+            [
+                "ranked-stencil",
+                "ranked-stencil",
+                "ranked-stencil",
+                "periodic",
+                "banded",
+                "woven"
+            ]
+        );
+        input.attempt_budget = 5;
+        assert_eq!(mask_family(&input, 0), "periodic");
+        input.attempt_budget = 6;
+        input.request.pictures = Pictures::Auto { count: 2 };
+        assert_eq!(mask_family(&input, 0), "periodic");
+        input.request.pictures = Pictures::Auto { count: 0 };
+        input.request.cutout_cells = Some(
+            (16..18)
+                .flat_map(|r| (15..21).map(move |c| [r, c]))
+                .collect(),
+        );
+        assert_eq!(mask_family(&input, 0), "periodic");
+    }
+
+    #[test]
+    fn fill_preference_penalizes_each_kind_of_excess_independently() {
+        let mut e = Evaluation {
+            mask: Mask {
+                rows: 23,
+                cols: 31,
+                cells: vec![LETTER; 23 * 31],
+            },
+            runs: Vec::new(),
+            codes: Vec::new(),
+            intersections: 406,
+            distribution: [0; ANSWER_LENGTH_BUCKETS],
+            valid: true,
+            rendered_slots: OnceLock::new(),
+        };
+        e.distribution[7] = 35;
+        e.distribution[6] = 100;
+        assert_eq!(fill_complexity_penalty(&e), 0.0);
+
+        e.intersections = 407;
+        assert!(fill_complexity_penalty(&e) > 0.0);
+
+        e.intersections = 406;
+        e.distribution[MAX_ANSWER_LENGTH] = 1;
+        assert!(fill_complexity_penalty(&e) > 0.0);
+    }
+
+    #[test]
+    fn bound_rejection_keeps_cached_trials_for_wider_strict_cutoffs() {
+        let fixtures: serde_json::Value =
+            serde_json::from_str(include_str!("../../../scripts/fixtures/template-runs.json"))
+                .unwrap();
+        let input: Input = serde_json::from_value(serde_json::json!({
+            "request": {
+                "rows": 23, "cols": 31,
+                "pictures": {"mode": "auto", "count": 0},
+                "cutoutPresetId": "none"
+            },
+            "rngPosition": 12345,
+            "arrows": fixtures["arrows"].clone(),
+            "profile": true
+        }))
+        .unwrap();
+        let control = Control::new(Arc::new(AtomicBool::new(false)), None);
+        let mut checked = 0;
+        for case in fixtures["cases"].as_array().unwrap() {
+            if case["valid"] != true {
+                continue;
+            }
+            let rows: Vec<String> = serde_json::from_value(case["mask"].clone()).unwrap();
+            let mask = Mask {
+                rows: rows.len(),
+                cols: rows[0].chars().count(),
+                cells: rows
+                    .iter()
+                    .flat_map(|row| {
+                        row.chars().map(|cell| match cell {
+                            '#' => CLUE,
+                            '%' => CUTOUT,
+                            _ => LETTER,
+                        })
+                    })
+                    .collect(),
+            };
+            let e = topology::assign(&mask, &input.arrows).unwrap();
+            let mut diagnostics = Diagnostics::new();
+            let mut search = Search {
+                input: &input,
+                pictures: &[],
+                photos: vec![false; mask.cells.len()],
+                control: &control,
+                d: &mut diagnostics,
+                visited: HashSet::new(),
+                cache: HashMap::new(),
+                order: VecDeque::new(),
+                matching_cache: Default::default(),
+            };
+            let trial = search.inspect(e).unwrap();
+            let feasibility = trial.state.feasibility as f64;
+            let before = search.d.clone();
+            assert!(trial.state.score.get().is_none());
+            assert!(search.below(&trial, feasibility).is_none());
+            assert!(trial.state.score.get().is_none());
+            assert_eq!(*search.d, before);
+            assert!(!search.d.contains_key("qualityMs"));
+            search.cache.insert(mask.key(), Some(trial.clone()));
+            let index = topology::RunIndex::new(&mask);
+            let cached = search.evaluate(&mask, &index, &[]).unwrap();
+            assert!(Arc::ptr_eq(&cached, &trial));
+            assert!(cached.state.score.get().is_none());
+            let quality = quality::with_photos(&trial.e, &[], None, &input.arrows, &search.photos);
+            assert_eq!(trial.state.edge, quality.edge_direction_deficit);
+            let expected = feasibility
+                + 8.0
+                    * (quality.quality_score + fill_complexity_penalty(&trial.e))
+                    * (5.0 / (5.0 + feasibility))
+                    * 3.0
+                    / 3.0;
+            assert_eq!(search.below(&cached, expected + 1.0), Some(expected));
+            assert_eq!(cached.state.score.get().copied(), Some(expected));
+            assert!(expected >= feasibility);
+            assert!(search.d.contains_key("qualityMs"));
+            let computed = search.d.clone();
+            assert!(search.below(&cached, expected).is_none());
+            assert_eq!(search.below(&cached, expected + 1.0), Some(expected));
+            assert_eq!(*search.d, computed, "cached quality must not be recomputed");
+            checked += 1;
+        }
+        assert!(checked >= 2);
     }
 }

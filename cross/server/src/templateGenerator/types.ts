@@ -1,16 +1,11 @@
 import type { Grid } from "../types";
+import type { CutoutPresetId } from "@megacross/cross-format/template-cutouts";
 
-export const CUTOUT_PRESETS = [
-  "none",
-  "corner",
-  "opposite-corners",
-  "edge-bite",
-  "opposite-edge-bites",
-  "stepped-corner",
-  "center-window",
-] as const;
+export { CUTOUT_PRESETS, type CutoutPresetId } from "@megacross/cross-format/template-cutouts";
+export const GENERATOR_MODES = ["optimal", "standard"] as const;
+export const DEFAULT_GENERATOR_MODE = "optimal";
+export type GeneratorMode = (typeof GENERATOR_MODES)[number];
 
-export type CutoutPresetId = (typeof CUTOUT_PRESETS)[number];
 export type PictureSize = { width: number; height: number };
 export type PictureRequest =
   | { mode: "auto"; count: number }
@@ -20,6 +15,7 @@ export type TemplateGenerationRequest = {
   rows: number;
   cols: number;
   resultCount: number;
+  generatorMode?: GeneratorMode;
   dictionaryFilterId?: number | null;
   pictures: PictureRequest;
   cutoutPresetId: CutoutPresetId;

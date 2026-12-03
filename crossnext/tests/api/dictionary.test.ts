@@ -75,11 +75,12 @@ describe("/api/dictionary (GET)", () => {
     expect(prisma.word_v.findMany.mock.calls[0][0].take).toBe(Math.min(take, 50) + 1);
   });
 
-  it("returns paged items with string ids", async () => {
+  it("returns paged items with string ids and ordered roots", async () => {
     prisma.word_v.findMany.mockResolvedValueOnce([
       {
         id: BigInt(1),
-        word_text: "test",
+        word_text: "лесостепь",
+        roots: ["лес", "степь"],
         isImageable: true,
         opred_v: [
           {
@@ -100,6 +101,7 @@ describe("/api/dictionary (GET)", () => {
       items: Array<{
         id: string;
         word_text: string;
+        roots: string[];
         isImageable: boolean;
         opred_v: Array<{ id: string; text_opr: string }>;
       }>;
@@ -111,6 +113,7 @@ describe("/api/dictionary (GET)", () => {
     expect(status).toBe(200);
     expect(prisma.word_v.findMany.mock.calls[0][0].where).toMatchObject({ isImageable: true });
     expect(json.items[0].id).toBe("1");
+    expect(json.items[0].roots).toEqual(["лес", "степь"]);
     expect(json.items[0].isImageable).toBe(true);
     expect(json.items[0].opred_v[0].id).toBe("11");
     expect(json.total).toBe(1);

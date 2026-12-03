@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, OnceLock,
@@ -10,6 +10,9 @@ pub const LETTER: u8 = b'*';
 pub const CLUE: u8 = b'#';
 pub const CUTOUT: u8 = b'%';
 pub const NONE: usize = usize::MAX;
+pub const MAX_ANSWER_LENGTH: usize = 18;
+pub const MAX_FORECAST_ANSWER_LENGTH: usize = 11;
+pub const ANSWER_LENGTH_BUCKETS: usize = MAX_ANSWER_LENGTH + 1;
 pub type Diagnostics = BTreeMap<String, f64>;
 pub fn bump(d: &mut Diagnostics, key: &str, count: usize) {
     *d.entry(key.into()).or_default() += count as f64;
@@ -40,6 +43,7 @@ pub struct Request {
     pub cols: usize,
     pub pictures: Pictures,
     pub cutout_preset_id: String,
+    pub cutout_cells: Option<Vec<[usize; 2]>>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,6 +126,8 @@ pub struct Input {
     pub adaptive_search: bool,
     #[serde(default)]
     pub profile: bool,
+    #[serde(default)]
+    pub optimal_geometry: bool,
     #[serde(default = "default_true")]
     pub regional_repair: bool,
     pub mask_family: Option<String>,
@@ -143,18 +149,37 @@ impl Input {
         if !(5..=40).contains(&r.rows) || !(5..=40).contains(&r.cols) {
             return Err("grid dimensions must be from 5 to 40".into());
         }
-        if ![
-            "none",
-            "corner",
-            "opposite-corners",
-            "edge-bite",
-            "opposite-edge-bites",
-            "stepped-corner",
-            "center-window",
-        ]
-        .contains(&r.cutout_preset_id.as_str())
-        {
-            return Err("unknown cutout preset".into());
+        if r.cutout_preset_id.starts_with("source-") {
+            let cells = r
+                .cutout_cells
+                .as_deref()
+                .ok_or("missing source cutout mask")?;
+            if cells.is_empty()
+                || cells.len() >= r.rows * r.cols
+                || cells
+                    .iter()
+                    .any(|&[row, col]| row >= r.rows || col >= r.cols)
+                || cells.iter().collect::<HashSet<_>>().len() != cells.len()
+            {
+                return Err("invalid source cutout mask".into());
+            }
+        } else {
+            if ![
+                "none",
+                "corner",
+                "opposite-corners",
+                "edge-bite",
+                "opposite-edge-bites",
+                "stepped-corner",
+                "center-window",
+            ]
+            .contains(&r.cutout_preset_id.as_str())
+            {
+                return Err("unknown cutout preset".into());
+            }
+            if r.cutout_cells.is_some() {
+                return Err("unexpected source cutout mask".into());
+            }
         }
         let sizes = match &r.pictures {
             Pictures::Auto { count } => {
@@ -167,9 +192,10 @@ impl Input {
         };
         if let Some(items) = sizes {
             if items.len() > 20
-                || items
-                    .iter()
-                    .any(|s| s.width < 4 || s.height < 4 || s.width > 40 || s.height > 40)
+                || items.iter().any(|s| {
+                    (s.width, s.height) != (3, 3)
+                        && (!(4..=40).contains(&s.width) || !(4..=40).contains(&s.height))
+                })
             {
                 return Err("invalid picture dimensions".into());
             }
@@ -261,7 +287,7 @@ pub struct Evaluation {
     pub runs: Vec<Run>,
     pub codes: Vec<u16>,
     pub intersections: usize,
-    pub distribution: [usize; 12],
+    pub distribution: [usize; ANSWER_LENGTH_BUCKETS],
     pub valid: bool,
     pub rendered_slots: OnceLock<Vec<Run>>,
 }

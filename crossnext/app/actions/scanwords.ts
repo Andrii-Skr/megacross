@@ -2,6 +2,7 @@
 
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { buildNumberedClueCells } from "@megacross/cross-clues";
 import {
   isValidStorageName,
   resolveIssueStorageDirectory,
@@ -27,7 +28,10 @@ import {
 import { actionError } from "@/lib/action-error";
 import { Permissions, requirePermissionAsync } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
+import { isScanwordist } from "@/lib/roles";
+import { canAccessScanwordIssue, canAccessScanwordWorkspace } from "@/lib/scanwordAccess";
 import { buildPhotoAreaBoundsBySlotId } from "@/lib/scanwordPhotoClues";
+import { getNumericUserId } from "@/lib/user";
 import { lengthStats, scanSlots, scanSlotsDetailed, validate, validateSlotCoverage } from "@/utils/cross/grid";
 import { parseFshBytes } from "@/utils/cross/parseFsh";
 import type { GridCell } from "@/utils/cross/types";
@@ -362,10 +366,21 @@ const editionSvgLayoutSettingsSchema = z.object({
   type0CellSizeMm: positiveMillimetersSchema,
 });
 
-async function ensureScanwordsAccess() {
+async function ensureScanwordsAccess(issueId?: bigint) {
   const session = await getServerSession(authOptions);
-  await requirePermissionAsync(session?.user ?? null, Permissions.AdminAccess);
+  if (!session?.user) throw actionError("UNAUTHORIZED", 401);
+  const allowed =
+    issueId === undefined
+      ? await canAccessScanwordWorkspace(session.user.role)
+      : await canAccessScanwordIssue(session.user, issueId);
+  if (!allowed) throw actionError("FORBIDDEN", 403);
   return session;
+}
+
+async function ensureScanwordsAdmin() {
+  const session = await getServerSession(authOptions);
+  if (isScanwordist(session?.user.role)) throw actionError("FORBIDDEN", 403);
+  await requirePermissionAsync(session?.user ?? null, Permissions.AdminAccess);
 }
 
 function isScanwordFillSettingsCompoundKeyValidationError(error: unknown) {
@@ -409,12 +424,18 @@ async function resolveIssueSamplesDir(issueId: bigint): Promise<string | null> {
   const issue = await prisma.issue.findUnique({
     where: { id: issueId },
     select: {
+      storageById: true,
       edition: { select: { code: true } },
       issueNumber: { select: { label: true } },
     },
   });
   if (!issue) return null;
-  return resolveIssueStorageDirectory(samplesBaseDir(), issue.edition.code, issue.issueNumber.label);
+  return resolveIssueStorageDirectory(
+    samplesBaseDir(),
+    issue.edition.code,
+    issue.issueNumber.label,
+    issue.storageById ? issueId : undefined,
+  );
 }
 
 function buildPreviewCells(slots: TemplateSetupPreviewSlot[]): TemplateSetupPreviewCell[] {
@@ -889,7 +910,7 @@ async function generateUniqueEditionCode(base: string) {
 }
 
 export async function createEditionAction(input: z.infer<typeof editionSchema>) {
-  await ensureScanwordsAccess();
+  await ensureScanwordsAdmin();
   const data = editionSchema.parse(input);
   const name = normalizeName(data.name);
   const existing = await getExistingEditionByName(name);
@@ -940,8 +961,19 @@ export async function createEditionAction(input: z.infer<typeof editionSchema>) 
 }
 
 export async function createIssueAction(input: z.infer<typeof issueSchema>) {
-  await ensureScanwordsAccess();
+  const { user } = await ensureScanwordsAccess();
+  const createdBy = getNumericUserId(user);
+  if (createdBy == null) throw actionError("UNAUTHORIZED", 401);
+  const ownerOnly = isScanwordist(user.role);
   const data = issueSchema.parse(input);
+
+  if (ownerOnly) {
+    const edition = await prisma.edition.findFirst({
+      where: { id: data.editionId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!edition) throw actionError("NOT_FOUND", 404);
+  }
 
   const issueNumber = await prisma.issueNumber.upsert({
     where: { label: data.label },
@@ -955,17 +987,18 @@ export async function createIssueAction(input: z.infer<typeof issueSchema>) {
     select: { id: true },
   });
 
-  const existingIssue = await prisma.issue.findUnique({
-    where: {
-      editionId_issueNumberId: {
-        editionId: data.editionId,
-        issueNumberId: issueNumber.id,
+  const findExistingIssue = () =>
+    prisma.issue.findUnique({
+      where: {
+        editionId_issueNumberId: {
+          editionId: data.editionId,
+          issueNumberId: issueNumber.id,
+        },
       },
-    },
-    select: { id: true, deletedAt: true, hidden: true },
-  });
-
-  if (existingIssue) {
+      select: { id: true, createdBy: true, deletedAt: true, hidden: true },
+    });
+  const selectExistingIssue = async (existingIssue: NonNullable<Awaited<ReturnType<typeof findExistingIssue>>>) => {
+    if (ownerOnly && existingIssue.createdBy !== createdBy) throw actionError("DUPLICATE_ISSUE", 409);
     if (existingIssue.deletedAt || existingIssue.hidden) {
       await prisma.issue.update({
         where: { id: existingIssue.id },
@@ -976,13 +1009,17 @@ export async function createIssueAction(input: z.infer<typeof issueSchema>) {
       revalidatePath(`/${locale}/scanwords`);
     }
     return { id: String(existingIssue.id) };
-  }
+  };
+  const existingIssue = await findExistingIssue();
+  if (existingIssue) return selectExistingIssue(existingIssue);
 
   try {
     const created = await prisma.issue.create({
       data: {
         editionId: data.editionId,
         issueNumberId: issueNumber.id,
+        createdBy,
+        storageById: true,
       },
       select: { id: true },
     });
@@ -991,27 +1028,8 @@ export async function createIssueAction(input: z.infer<typeof issueSchema>) {
     return { id: String(created.id) };
   } catch (e: unknown) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-      const retry = await prisma.issue.findUnique({
-        where: {
-          editionId_issueNumberId: {
-            editionId: data.editionId,
-            issueNumberId: issueNumber.id,
-          },
-        },
-        select: { id: true, deletedAt: true, hidden: true },
-      });
-      if (retry) {
-        if (retry.deletedAt || retry.hidden) {
-          await prisma.issue.update({
-            where: { id: retry.id },
-            data: { deletedAt: null, hidden: false },
-            select: { id: true },
-          });
-        }
-        const locale = await getLocale();
-        revalidatePath(`/${locale}/scanwords`);
-        return { id: String(retry.id) };
-      }
+      const retry = await findExistingIssue();
+      if (retry) return selectExistingIssue(retry);
       throw actionError("DUPLICATE_ISSUE", 409);
     }
     throw e;
@@ -1019,9 +1037,9 @@ export async function createIssueAction(input: z.infer<typeof issueSchema>) {
 }
 
 export async function updateIssueTemplateAction(input: z.infer<typeof issueTemplateSchema>) {
-  await ensureScanwordsAccess();
   const data = issueTemplateSchema.parse(input);
   const issueId = BigInt(data.issueId);
+  await ensureScanwordsAccess(issueId);
 
   await prisma.issue.update({
     where: { id: issueId },
@@ -1034,7 +1052,7 @@ export async function updateIssueTemplateAction(input: z.infer<typeof issueTempl
 }
 
 export async function updateEditionHiddenAction(input: z.infer<typeof editionVisibilitySchema>) {
-  await ensureScanwordsAccess();
+  await ensureScanwordsAdmin();
   const data = editionVisibilitySchema.parse(input);
   await prisma.edition.update({
     where: { id: data.id },
@@ -1046,9 +1064,9 @@ export async function updateEditionHiddenAction(input: z.infer<typeof editionVis
 }
 
 export async function updateIssueHiddenAction(input: z.infer<typeof issueVisibilitySchema>) {
-  await ensureScanwordsAccess();
   const data = issueVisibilitySchema.parse(input);
   const issueId = BigInt(data.id);
+  await ensureScanwordsAccess(issueId);
   await prisma.issue.update({
     where: { id: issueId },
     data: { hidden: data.hidden },
@@ -1059,7 +1077,7 @@ export async function updateIssueHiddenAction(input: z.infer<typeof issueVisibil
 }
 
 export async function deleteEditionAction(input: z.infer<typeof editionDeleteSchema>) {
-  await ensureScanwordsAccess();
+  await ensureScanwordsAdmin();
   const data = editionDeleteSchema.parse(input);
   await prisma.edition.update({
     where: { id: data.id },
@@ -1071,9 +1089,9 @@ export async function deleteEditionAction(input: z.infer<typeof editionDeleteSch
 }
 
 export async function deleteIssueAction(input: z.infer<typeof issueDeleteSchema>) {
-  await ensureScanwordsAccess();
   const data = issueDeleteSchema.parse(input);
   const issueId = BigInt(data.id);
+  await ensureScanwordsAccess(issueId);
   await prisma.issue.update({
     where: { id: issueId },
     data: { deletedAt: new Date(), hidden: true },
@@ -1084,9 +1102,9 @@ export async function deleteIssueAction(input: z.infer<typeof issueDeleteSchema>
 }
 
 export async function saveScanwordUploadSnapshotAction(input: z.infer<typeof uploadSnapshotSchema>) {
-  await ensureScanwordsAccess();
   const data = uploadSnapshotSchema.parse(input);
   const issueId = BigInt(data.issueId);
+  await ensureScanwordsAccess(issueId);
   const templateSetup = normalizeTemplateSetupPayload(data.templateSetup);
 
   try {
@@ -1144,9 +1162,9 @@ export async function saveScanwordUploadSnapshotAction(input: z.infer<typeof upl
 }
 
 export async function getScanwordUploadSnapshotAction(input: z.infer<typeof uploadSnapshotLoadSchema>) {
-  await ensureScanwordsAccess();
   const data = uploadSnapshotLoadSchema.parse(input);
   const issueId = BigInt(data.issueId);
+  await ensureScanwordsAccess(issueId);
 
   let snapshot:
     | {
@@ -1277,9 +1295,9 @@ export async function getScanwordUploadSnapshotAction(input: z.infer<typeof uplo
 }
 
 export async function saveScanwordTemplateSetupAction(input: z.infer<typeof templateSetupSaveSchema>) {
-  await ensureScanwordsAccess();
   const data = templateSetupSaveSchema.parse(input);
   const issueId = BigInt(data.issueId);
+  await ensureScanwordsAccess(issueId);
   const templateSetup = normalizeTemplateSetupPayload(data.templateSetup);
   try {
     await prisma.scanwordUploadSnapshot.upsert({
@@ -1313,7 +1331,6 @@ export async function saveScanwordTemplateSetupAction(input: z.infer<typeof temp
 export async function getScanwordTemplateSetupPreviewAction(
   input: z.infer<typeof uploadSnapshotLoadSchema>,
 ): Promise<TemplateSetupPreviewPayload | null> {
-  await ensureScanwordsAccess();
   const data = uploadSnapshotLoadSchema.parse(input);
   const issueId = BigInt(data.issueId);
   const snapshot = await getScanwordUploadSnapshotAction({ issueId: data.issueId });
@@ -1332,6 +1349,7 @@ export async function getScanwordTemplateSetupPreviewAction(
     const grid = parseFshBytes(buffer);
     validate(grid);
     const slotScan = scanSlotsDetailed(grid);
+    const numberedClueCells = buildNumberedClueCells(grid, slotScan.slots);
     const photoAreaBoundsBySlotId = buildPhotoAreaBoundsBySlotId(grid, slotScan.slots, grid.data, new Map());
     const slots: TemplateSetupPreviewSlot[] = slotScan.slots.map((slot) => ({
       slotId: slot.id,
@@ -1356,6 +1374,9 @@ export async function getScanwordTemplateSetupPreviewAction(
       startPositions: slotScan.starts,
       cells: buildPreviewCells(slots),
       arrows,
+      numberedClueLengths: [
+        ...new Set(slots.filter((slot) => numberedClueCells.has(slot.slotId)).map((slot) => slot.len)),
+      ],
       setup: setupByKey.get(key) ?? null,
     });
   }
@@ -1374,9 +1395,9 @@ export async function getScanwordTemplateSetupPreviewAction(
 }
 
 export async function getScanwordFillArchivesAction(input: z.infer<typeof fillArchivesLoadSchema>) {
-  await ensureScanwordsAccess();
   const data = fillArchivesLoadSchema.parse(input);
   const issueId = BigInt(data.issueId);
+  await ensureScanwordsAccess(issueId);
   try {
     const rows = await prisma.scanwordFillJob.findMany({
       where: {
@@ -1532,7 +1553,7 @@ export async function getScanwordFillArchivesAction(input: z.infer<typeof fillAr
 }
 
 export async function listScanwordSvgFontsAction() {
-  await ensureScanwordsAccess();
+  await ensureScanwordsAdmin();
   try {
     const rows = await prisma.$queryRaw<
       Array<{
@@ -1584,7 +1605,7 @@ export async function listScanwordSvgFontsAction() {
 }
 
 export async function getScanwordIssueSvgSettingsAction(input: z.infer<typeof issueSvgSettingsLoadSchema>) {
-  await ensureScanwordsAccess();
+  await ensureScanwordsAdmin();
   const data = issueSvgSettingsLoadSchema.parse(input);
   const issueId = BigInt(data.issueId);
   try {
@@ -1631,7 +1652,7 @@ export async function getScanwordIssueSvgSettingsAction(input: z.infer<typeof is
 }
 
 export async function saveScanwordIssueSvgSettingsAction(input: z.infer<typeof issueSvgSettingsSchema>) {
-  await ensureScanwordsAccess();
+  await ensureScanwordsAdmin();
   const data = issueSvgSettingsSchema.parse(input);
   const issueId = BigInt(data.issueId);
   const fontId = data.fontId ? BigInt(data.fontId) : null;
@@ -1722,7 +1743,7 @@ export async function saveScanwordIssueSvgSettingsAction(input: z.infer<typeof i
 export async function getScanwordEditionSvgLayoutSettingsAction(
   input: z.infer<typeof editionSvgLayoutSettingsLoadSchema>,
 ) {
-  await ensureScanwordsAccess();
+  await ensureScanwordsAdmin();
   const { editionId } = editionSvgLayoutSettingsLoadSchema.parse(input);
   try {
     const rows = await prisma.$queryRaw<
@@ -1749,7 +1770,7 @@ export async function getScanwordEditionSvgLayoutSettingsAction(
 export async function saveScanwordEditionSvgLayoutSettingsAction(
   input: z.infer<typeof editionSvgLayoutSettingsSchema>,
 ) {
-  await ensureScanwordsAccess();
+  await ensureScanwordsAdmin();
   const data = editionSvgLayoutSettingsSchema.parse(input);
   const templateCellSizeMm = roundMillimeters(data.templateCellSizeMm);
   const answerCellSizeMm = roundMillimeters(data.answerCellSizeMm);
@@ -1782,14 +1803,11 @@ export async function saveScanwordEditionSvgLayoutSettingsAction(
 }
 
 export async function getScanwordFillSettingsAction(input: z.infer<typeof fillSettingsLoadSchema>) {
-  const session = await ensureScanwordsAccess();
-  const userIdRaw = (session?.user as { id?: string | null } | null)?.id ?? null;
-  const userId = userIdRaw ? Number(userIdRaw) : NaN;
-  if (!Number.isFinite(userId)) {
-    throw actionError("UNAUTHORIZED", 401);
-  }
   const data = fillSettingsLoadSchema.parse(input);
   const issueId = BigInt(data.issueId);
+  const { user } = await ensureScanwordsAccess(issueId);
+  const userId = getNumericUserId(user);
+  if (userId == null) throw actionError("UNAUTHORIZED", 401);
   try {
     const settings = await prisma.scanwordFillSettings.findUnique({
       where: { userId_issueId: { userId, issueId } },
@@ -1831,14 +1849,11 @@ export async function getScanwordFillSettingsAction(input: z.infer<typeof fillSe
 }
 
 export async function saveScanwordFillSettingsAction(input: z.infer<typeof fillSettingsSchema>) {
-  const session = await ensureScanwordsAccess();
-  const userIdRaw = (session?.user as { id?: string | null } | null)?.id ?? null;
-  const userId = userIdRaw ? Number(userIdRaw) : NaN;
-  if (!Number.isFinite(userId)) {
-    throw actionError("UNAUTHORIZED", 401);
-  }
   const data = fillSettingsSchema.parse(input);
   const issueId = BigInt(data.issueId);
+  const { user } = await ensureScanwordsAccess(issueId);
+  const userId = getNumericUserId(user);
+  if (userId == null) throw actionError("UNAUTHORIZED", 401);
   try {
     const settings = await prisma.scanwordFillSettings.upsert({
       where: { userId_issueId: { userId, issueId } },

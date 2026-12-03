@@ -7,6 +7,8 @@ import { makeCtx, makePrismaKnownError, makeReq, readJson } from "./_utils";
 describe("/api/tags", () => {
   beforeEach(() => {
     resetMocks();
+    prisma.$transaction.mockImplementation((run) => run(prisma));
+    prisma.tag.findMany.mockResolvedValue([]);
   });
 
   it("GET returns filtered tags", async () => {
@@ -62,6 +64,18 @@ describe("/api/tags", () => {
     }>(res);
     expect(status).toBe(400);
     expect(json.message).toBe("Validation error");
+  });
+
+  it("POST reuses a tag with the same normalized name", async () => {
+    prisma.tag.findMany.mockResolvedValueOnce([{ id: 7, name: "Домашние   животные" }]);
+    const response = await POST(
+      makeReq("POST", "http://localhost/api/tags", { name: "домашние животные" }),
+      makeCtx({}),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ id: 7, name: "Домашние   животные" });
+    expect(prisma.$queryRaw).toHaveBeenCalledOnce();
+    expect(prisma.tag.create).not.toHaveBeenCalled();
   });
 
   it("POST returns 409 on Prisma P2002 (duplicate)", async () => {

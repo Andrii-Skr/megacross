@@ -37,17 +37,18 @@ vi.mock("../../../cross/server/src/services/fillJobRepository", async (original)
   patchFillJob: state.patch,
 }));
 vi.mock("../../../cross/server/src/services/fillWordImageService", () => ({
-  loadWordImagesByIds: async () => new Map(),
+  loadReviewImagesByIds: async () => new Map(),
   loadWordImagesByWordIds: async () => new Map(),
   buildWordImageAbsolutePath: (value: string) => value,
 }));
 vi.mock("../../../cross/server/scripts/crossword-svg", () => ({
-  buildCrosswordSvg: () => ({ svg: "<svg/>", svgRaw: "<svg/>", usedWords: "КОТ" }),
+  buildCrosswordSvg: vi.fn(() => ({ svg: "<svg/>", svgRaw: "<svg/>", usedWords: "КОТ" })),
 }));
 vi.mock("../../../cross/server/scripts/answer-only-svg", () => ({ buildAnswersOnlySvg: () => "<svg/>" }));
 vi.mock("../../../cross/server/src/utils/epsExport", () => ({ exportSvgFilesToEps: vi.fn(async () => undefined) }));
 vi.mock("../../../cross/server/src/utils/crosswordTextExport", () => ({ buildCrosswordTextFiles: () => null }));
 
+import { buildCrosswordSvg } from "../../../cross/server/scripts/crossword-svg";
 import { finalizeFillJob } from "../../../cross/server/src/services/fillJobService";
 import { exportSvgFilesToEps } from "../../../cross/server/src/utils/epsExport";
 
@@ -172,6 +173,65 @@ describe("fill finalization", () => {
     expect(errors).toEqual(["Template 1: image 999 not found for slot 1"]);
   });
 
+  it("exports a manual number without requiring all eight or counting the hidden definition", async () => {
+    const numberedTemplate = template(false, 0);
+    numberedTemplate.grid = {
+      rows: 3,
+      cols: 6,
+      data: ["######", "##→**#", "######"],
+      marker: "000",
+      codes: [
+        [0, 0, 0, 0, 0, 0],
+        [0, 0x02, 0x18, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0],
+      ],
+      templateType: "scanword",
+    };
+    Object.assign(numberedTemplate.slots[0], {
+      wordId: "10",
+      r: 1,
+      c: 2,
+      cells: [
+        [1, 2],
+        [1, 3],
+        [1, 4],
+      ],
+      clueCell: { key: "1,1", row: 1, col: 1 },
+    });
+    numberedTemplate.clueGroups = [{ key: "1,1", row: 1, col: 1, slotIds: [1], areaCellCount: 1 }];
+    (state.row?.reviewData as { templates: ReviewTemplate[] }).templates = [numberedTemplate];
+    const result = await finalizeFillJob(1n, {
+      templates: [{ key: "tpl-0", slots: [{ slotId: 1, manualNumberedClue: 4 }] }],
+    });
+    expect(result).toMatchObject({ status: "done", completedTemplates: 1 });
+    expect(buildCrosswordSvg).toHaveBeenCalledWith(
+      numberedTemplate.grid,
+      expect.any(Array),
+      ["######", "##КОТ#", "######"],
+      new Map([["КОТ", ""]]),
+      expect.objectContaining({ numberedClues: new Map([["1,1", 4]]) }),
+    );
+    expect(exportSvgFilesToEps).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.stringMatching(/\/1\/crossword\.svg$/)]),
+      null,
+    );
+    expect(state.wordStat).toHaveBeenCalledTimes(1);
+    expect(state.opredStat).not.toHaveBeenCalled();
+  });
+
+  it("rejects a manual number on a slot without an eligible definition cell", async () => {
+    const review = state.row?.reviewData as { templates: ReviewTemplate[] };
+    review.templates[0] = template(false, 0);
+    const result = await finalizeFillJob(1n, {
+      templates: [{ key: "tpl-0", slots: [{ slotId: 1, manualNumberedClue: 4 }] }],
+    });
+    expect(result).toMatchObject({ status: "done", completedTemplates: 1 });
+    const failures = JSON.parse(
+      execFileSync("unzip", ["-p", String(state.row?.outputPath), "failures.json"], { encoding: "utf8" }),
+    );
+    expect(failures).toEqual(["Template 1: invalid numbered clue in slot 1"]);
+  });
+
   it("keeps a committed archive finalized if the notification read fails", async () => {
     state.load.mockImplementation(async () => {
       if (state.row?.status === "done") throw new Error("notification read failed");
@@ -197,5 +257,12 @@ describe("fill finalization", () => {
     expect(entries).not.toContain("1/crossword.svg");
     expect(entries).toContain("2/crossword.svg");
     expect((await readdir(issueRoot)).filter((name) => name.startsWith(".job-"))).toEqual([]);
+  });
+
+  it("exports new issues into the owning issue's ID-based directory", async () => {
+    state.claim.mockResolvedValueOnce({ ...state.row, storageById: true });
+    const result = await finalizeFillJob(1n, {});
+    expect(result.status).toBe("done");
+    expect(path.dirname(String(state.row?.outputPath))).toEqual(path.join(directory, "~issues", "2"));
   });
 });

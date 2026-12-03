@@ -1,11 +1,14 @@
+import { isNumberedClueNumber } from "@megacross/cross-clues";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { Permissions } from "@/lib/authz";
 import { crossApiHeaders } from "@/lib/crossApiAuth";
+import { isScanwordist } from "@/lib/roles";
+import { canAccessScanwordJob, parseScanwordId } from "@/lib/scanwordAccess";
 import { apiRoute } from "@/utils/appRoute";
 
 const slotSchema = z.object({
   slotId: z.number().int().nonnegative(),
+  manualNumberedClue: z.custom<number>(isNumberedClueNumber).nullable().optional(),
   // Allow empty values here so finalize can proceed with partial/invalid rows.
   // Upstream fill service will validate and mark template-level errors.
   word: z.string().max(64),
@@ -151,13 +154,18 @@ function upstreamErrorCodeByStatus(status: number): string {
 }
 
 export const POST = apiRoute<Body>(
-  async (_req, body) => {
+  async (_req, body, _params, user) => {
+    if (isScanwordist(user?.role)) return errorResponse(403, "Forbidden", "FORBIDDEN");
+    const jobId = parseScanwordId(body.jobId);
+    if (jobId === null) return errorResponse(400, "Invalid jobId", "INVALID_JOB_ID");
+    if (!(await canAccessScanwordJob(user, jobId))) return errorResponse(403, "Forbidden", "FORBIDDEN");
+
     const upstreamTargets = crossApiBases();
     let upstream: Response | null = null;
     let lastNetworkError: unknown = null;
 
     for (const upstreamBase of upstreamTargets) {
-      const upstreamUrl = `${upstreamBase}/api/fill/${encodeURIComponent(body.jobId)}/finalize`;
+      const upstreamUrl = `${upstreamBase}/api/fill/${jobId}/finalize`;
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 120_000);
       try {
@@ -203,6 +211,5 @@ export const POST = apiRoute<Body>(
   {
     schema,
     requireAuth: true,
-    permissions: [Permissions.DictionaryWrite],
   },
 );

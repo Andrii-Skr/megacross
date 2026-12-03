@@ -6,8 +6,10 @@ import {
   buildPersistedRows,
   buildSlotFixedLetters,
   buildSlotIntersectionMask,
+  getReviewSlotImageGroups,
   mapPersistedRowsByTemplate,
   normalizePersistedRows,
+  resolveReviewSlotImageId,
   wordMatchesFixedLetters,
 } from "@/components/scanwords/workspace/reviewDraftState";
 
@@ -368,5 +370,60 @@ describe("photo area image selection", () => {
     );
     const result = buildFinalizePayload(payload, states, { maxPerCell: 30, maxPerHalfCell: 15 });
     expect(result.templates[0]?.slots[0]?.imageId).toBeNull();
+  });
+});
+
+describe("photo hints for a dictionary definition", () => {
+  it("prioritizes compatible images belonging to the selected definition and preserves manual choices", () => {
+    const payload = makeReviewPayload();
+    const template = payload.templates[0];
+    const slot = template.slots[0];
+    const image = slot.availableImages?.[0];
+    if (!image) throw new Error("Missing word image fixture");
+    slot.isPhotoDefinition = true;
+    slot.photoAreaBounds = { minRow: 0, minCol: 0, maxRow: 3, maxCol: 3 };
+    const word = { ...image, width: 500, height: 500, aspectRatio: 1 };
+    const recent = { ...word, id: "definition:8", opredId: "200" };
+    const old = { ...word, id: "definition:7", opredId: "200" };
+    const otherDefinition = { ...word, id: "definition:9", opredId: "201" };
+    const incompatible = { ...recent, id: "definition:10", width: 400, aspectRatio: 0.8 };
+    slot.availableImages = [word, otherDefinition, incompatible, recent, old];
+    const row = buildEditableTemplateStates([template])[0].slots[0];
+    expect(getReviewSlotImageGroups(row, slot.photoAreaBounds)).toEqual({
+      definitionImages: [recent, old],
+      wordImages: [word],
+    });
+    expect(resolveReviewSlotImageId({ ...row, selectedImageId: null }, slot.photoAreaBounds)).toBe(recent.id);
+    expect(resolveReviewSlotImageId({ ...row, selectedImageId: word.id }, slot.photoAreaBounds)).toBe(word.id);
+    expect(resolveReviewSlotImageId({ ...row, selectedImageId: recent.id, opredId: "201" }, slot.photoAreaBounds)).toBe(
+      otherDefinition.id,
+    );
+    expect(resolveReviewSlotImageId({ ...row, selectedImageId: recent.id, opredId: null }, slot.photoAreaBounds)).toBe(
+      word.id,
+    );
+
+    const drafts = mapPersistedRowsByTemplate([
+      {
+        templateKey: template.key,
+        slotId: slot.slotId,
+        word: slot.word,
+        baseWord: slot.word,
+        wordId: slot.wordId,
+        definition: slot.definition,
+        opredId: slot.opredId,
+        imageId: old.id,
+        bookmarked: false,
+      },
+    ]);
+    const restored = buildEditableTemplateStates([template], drafts)[0];
+    const final = buildFinalizePayload(
+      { ...payload, templates: [template] },
+      { [template.key]: restored.slots },
+      {
+        maxPerCell: 30,
+        maxPerHalfCell: 15,
+      },
+    );
+    expect(final.templates[0].slots[0].imageId).toBe(old.id);
   });
 });

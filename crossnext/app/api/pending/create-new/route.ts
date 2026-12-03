@@ -3,6 +3,7 @@ import type { Session } from "next-auth";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { withPendingSequenceRetry } from "@/lib/pendingSequences";
+import { isScanwordist } from "@/lib/roles";
 import { getNumericUserId } from "@/lib/user";
 import { normalizeWordText } from "@/lib/word-normalize";
 import { apiRoute } from "@/utils/appRoute";
@@ -53,6 +54,7 @@ const postHandler = async (
   _params: Record<string, never>,
   user: Session["user"] | null,
 ) => {
+  if (isScanwordist(user?.role)) return error(403, "Forbidden", "FORBIDDEN");
   const createdById = getNumericUserId(user as { id?: string | number | null } | null);
   const normalized = normalizeWordText(body.word ?? "");
   if (!normalized) return error(400, "Empty word", "EMPTY_WORD");

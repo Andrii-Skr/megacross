@@ -1,0 +1,18 @@
+{
+  "source": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator",
+  "matchingSha256": "5fb6bf904b8a5ad02b675c81b295fdb61831754a39d5ed74dce129c1990fc919",
+  "productionEdits": false,
+  "currentProductionMatchingSha256": "5fb6bf904b8a5ad02b675c81b295fdb61831754a39d5ed74dce129c1990fc919",
+  "productionSourceUnchangedDuringReview": true,
+  "findings": [],
+  "combinedUnitAndDifferentialTestsPassed": 23,
+  "directReferenceMatchingComparisons": 160000,
+  "largeComponentComparisons": 2400,
+  "unusualArrowProblemComparisons": 2000,
+  "sequentialDiagnosticComparisons": 2000,
+  "independentlyRecountedSavedGeometries": 12,
+  "referenceMaterializedCodesExact": true,
+  "resourceOwnershipAllExactlyOnce": true,
+  "performanceMeasurementsRun": false,
+  "cpuFree": true
+}

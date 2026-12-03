@@ -1,7 +1,10 @@
+import type { GeneratorMode } from "@/lib/templateGeneratorSchema";
+
 export type GenerationRequest = {
   rows: number;
   cols: number;
   resultCount: number;
+  generatorMode?: GeneratorMode;
   dictionaryFilterId?: number | null;
   pictures: { mode: "auto"; count: number } | { mode: "manual"; items: Array<{ width: number; height: number }> };
   cutoutPresetId: string;

@@ -54,6 +54,22 @@ describe("/api/dictionary/word/[id]/images", () => {
     ]);
   });
 
+  it("allows a scanwordist to list active word images without uploading or deleting them", async () => {
+    setAuthed({ id: "17", role: "SCANWORDIST" });
+    const url = "http://localhost/api/dictionary/word/10/images";
+    const context = makeCtx({ id: "10" });
+
+    expect((await GET(new Request(url), context)).status).toBe(200);
+    expect(prisma.scanwordWordImage.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { wordId: 10n, word: { is_deleted: false } } }),
+    );
+    expect((await POST(new Request(url, { method: "POST" }), context)).status).toBe(403);
+    expect(
+      (await DELETE(new Request(`${url}/5`, { method: "DELETE" }), makeCtx({ id: "10", imageId: "5" }))).status,
+    ).toBe(403);
+    expect(prisma.scanwordWordImage.delete).not.toHaveBeenCalled();
+  });
+
   it("returns empty image list when migration is not applied yet", async () => {
     prisma.scanwordWordImage.findMany.mockRejectedValue(makePrismaKnownError("P2021"));
 

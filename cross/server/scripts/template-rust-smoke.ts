@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { LEGACY_CUTOUT_PRESETS, getSourceCutout, sourceCutoutCells } from "@megacross/cross-format/template-cutouts";
 import { generateStructuralCandidate, SeededRandom } from "../src/templateGenerator/generator";
-import { cancelGeneration, createGenerationControl, generateNativeCandidate, releaseGenerationControl, TEMPLATE_NATIVE_ARROWS } from "../src/templateGenerator/nativeGenerator";
-import { CUTOUT_PRESETS } from "../src/templateGenerator/types";
+import { cancelGeneration, createGenerationControl, generateNativeCandidate, refineOptimalTemplates, releaseGenerationControl, TEMPLATE_NATIVE_ARROWS } from "../src/templateGenerator/nativeGenerator";
 import { calculateLengthWeights, DEFAULT_DICTIONARY_COUNTS } from "../src/templateGenerator/weights";
 
 const request = { rows: 15, cols: 11, resultCount: 1, pictures: { mode: "auto" as const, count: 0 }, cutoutPresetId: "none" as const, seed: "profile-15-11" };
@@ -28,11 +28,32 @@ try {
   }
   const presets = new Set<string>();
   for (let i = 0; i < 20; i += 1) {
-    const fixture = { ...request, cutoutPresetId: CUTOUT_PRESETS[i % CUTOUT_PRESETS.length], seed: `rust-control-${i}` };
+    const fixture = { ...request, cutoutPresetId: LEGACY_CUTOUT_PRESETS[i % LEGACY_CUTOUT_PRESETS.length], seed: `rust-control-${i}` };
     const result = generateNativeCandidate({ ...input, request: fixture, rngPosition: new SeededRandom(fixture.seed).position, attemptBudget: 40 }, first);
     if (result.candidate) presets.add(fixture.cutoutPresetId);
   }
-  assert.equal(presets.size, CUTOUT_PRESETS.length, "all cutouts must pass independent native-result validation");
+  assert.equal(presets.size, LEGACY_CUTOUT_PRESETS.length, "legacy cutouts must pass independent native-result validation");
+  const diagonal = getSourceCutout("source-33x33-diagonal");
+  assert.ok(diagonal);
+  const diagonalInput = {
+    ...input,
+    request: { ...request, rows: diagonal.rowCount, cols: diagonal.colCount, cutoutPresetId: diagonal.id },
+    rngPosition: new SeededRandom("cutout-source-0").position,
+    dictionaryCounts: undefined,
+    weights: undefined,
+    attemptBudget: 240,
+    adaptiveSearch: true,
+  };
+  const generated = generateNativeCandidate(diagonalInput, first).candidate;
+  assert.ok(generated, "native search must generate the original diagonal outline");
+  const variants = refineOptimalTemplates(generated, diagonalInput, first, 1800);
+  const cutoutCells = new Set(sourceCutoutCells(diagonal).map((cell) => cell.join(",")));
+  for (const candidate of [generated, ...variants]) {
+    const actual = new Set(candidate.grid.data.flatMap((row, r) =>
+      Array.from(row.matchAll(/%/gu), ({ index }) => `${r},${index}`),
+    ));
+    assert.deepEqual(actual, cutoutCells, "generation and refinement must retain the exact source outline");
+  }
   const manual = { ...request, rows: 19, cols: 14, pictures: { mode: "manual" as const, items: [{ width: 5, height: 4 }] }, cutoutPresetId: "corner" as const, seed: "quality-picture" };
   // This fixture checks photo geometry; dictionary supply is exercised separately.
   const manualResult = generateNativeCandidate({ ...input, request: manual, rngPosition: new SeededRandom(manual.seed).position, dictionaryCounts: undefined, weights: undefined, attemptBudget: 40 }, first);

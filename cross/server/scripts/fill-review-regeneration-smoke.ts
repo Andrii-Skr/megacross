@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { DIRS, type Grid } from "../src/types";
-import { buildInitialTemplatesState } from "../src/services/fillJobService";
+import { buildInitialTemplatesState, fillSolverComparisonAccess } from "../src/services/fillJobService";
+import { scanSlotsDetailed } from "../src/utils/grid";
+import { isNativeCspAvailable } from "../src/utils/nativeDlx";
+import { buildUsageRebalanceMetrics } from "../src/utils/usageRebalance";
 import {
   buildFillReviewPayload,
   applyReviewTemplateOverrides,
-  applyTemplateReviewResult,
+  applyRegeneratedTemplate,
   collectReviewUsageState,
 } from "../src/services/fillJobReviewStateService";
 import { buildReviewTemplate, type ReviewTemplate } from "../src/services/fillJobReviewService";
@@ -268,10 +271,7 @@ function runRegenerationMergeSmoke() {
     { key: "tpl-2", name: "2", status: "done" as const, error: null, order: 1, sourceName: "2.fsh" },
   ];
 
-  const success = applyTemplateReviewResult(review, templatesState, "tpl-1", {
-    type: "success",
-    template: makeReviewTemplate("tpl-1", "1", "СОН", "Сон", 0),
-  });
+  const success = applyRegeneratedTemplate(review, templatesState, makeReviewTemplate("tpl-1", "1", "СОН", "Сон", 0));
   assert.equal(success.review.templates.length, 2);
   assert.equal(success.review.templates[0]?.slots[0]?.word, "СОН");
   assert.equal(success.review.templates[1]?.slots[0]?.word, "ЛЕС");
@@ -279,20 +279,6 @@ function runRegenerationMergeSmoke() {
     success.templatesState.map((item) => ({ key: item.key, status: item.status, error: item.error ?? null })),
     [
       { key: "tpl-1", status: "done", error: null },
-      { key: "tpl-2", status: "done", error: null },
-    ],
-  );
-
-  const failure = applyTemplateReviewResult(review, templatesState, "tpl-1", {
-    type: "error",
-    error: "no-solution",
-  });
-  assert.equal(failure.review.templates.length, 1);
-  assert.equal(failure.review.templates[0]?.key, "tpl-2");
-  assert.deepEqual(
-    failure.templatesState.map((item) => ({ key: item.key, status: item.status, error: item.error ?? null })),
-    [
-      { key: "tpl-1", status: "error", error: "no-solution" },
       { key: "tpl-2", status: "done", error: null },
     ],
   );
@@ -317,10 +303,84 @@ function runFinalizeInvariantSmoke() {
   assert.equal(neighbor.slots[0]?.word, "КОТ");
 }
 
+async function runDeferredRetryEligibilitySmoke(): Promise<void> {
+  const { parseOptions, solveTemplate } = fillSolverComparisonAccess;
+  type SolveArgs = Parameters<typeof solveTemplate>;
+
+  const squareGrid: Grid = {
+    rows: 2, cols: 2, data: ["**", "**"], marker: "022",
+    formatVersion: 1, templateTypeCode: "0", templateType: "crossword", codes: [[1, 1], [1, 1]],
+  };
+  const strictWords = new Set(["АБ", "АВ", "АГ", "АД"]);
+  const alphabet = [..."АБВГД"];
+  const squareWords = alphabet.flatMap(first => alphabet.map(second => first + second));
+  const numberedWords = ["DOG", "CAT", "BAT", "RAT", "OWL", "FOX", "PIG", "YAK"].map((word, index) => ({
+    number: index + 1, word, wordId: String(index + 1),
+  }));
+  const numberedDictionary = [...numberedWords.map(({ word }) => word), "HEN"];
+  const numberedGrid: Grid = {
+    rows: 11, cols: 6, marker: "000", templateType: "scanword", templateTypeCode: "2",
+    data: ["######", ...numberedDictionary.map(() => "##→**#"), "######"],
+    codes: [[0, 0, 0, 0, 0, 0], ...numberedDictionary.map(() => [0, 0x02, 0x18, 0, 0, 0]), [0, 0, 0, 0, 0, 0]],
+  };
+  const cases = [
+    {
+      key: "retry-square", grid: squareGrid, words: squareWords, reserved: squareWords.filter(word => !strictWords.has(word)),
+      stats: { slots: 4, letters: 8, uniqueCells: 4, intersections: 4, density: 1, maxDegree: 2, avgDegree: 2, degreeSqSum: 16 },
+    },
+    {
+      key: "retry-numbered", grid: numberedGrid, words: numberedDictionary, reserved: ["HEN"], numbered: true,
+      stats: { slots: 9, letters: 27, uniqueCells: 27, intersections: 0, density: 0, maxDegree: 0, avgDegree: 0, degreeSqSum: 0 },
+    },
+  ];
+  for (const { key, grid, words, reserved, numbered, stats } of cases) {
+    const { slots, starts, startNumberBySlotId } = scanSlotsDetailed(grid);
+    const wordLength = words[0].length;
+    const entry: SolveArgs[0] = {
+      key, name: key, sourceName: `${key}.fsh`, path: `${key}.fsh`, order: 0, grid, slots,
+      startNumberBySlotId, startPositions: starts, lenCounts: new Map([[wordLength, slots.length]]), stats,
+    };
+    const context: Partial<SolveArgs[1]> = {
+      dict: new Map([[wordLength, words]]), imageableDict: new Map(),
+      templateSetupByKey: numbered ? new Map([[key, {
+        templateKey: key, keyword: null, fixedSlots: [], numberedClues: { enabled: true, words: numberedWords },
+      }]]) : new Map(),
+      numberedDictionaryWords: new Map(numberedWords.map(({ wordId, word }) => [wordId, word])),
+      templateNeighbors: new Map(), effectiveParallelRestarts: 1, usagePriorityByWord: new Map(),
+      usageCountByWord: new Map(), wordLengthByWord: new Map(words.map(word => [word, word.length])),
+      usageRebalanceCostMode: false, editionHotBannedWords: new Set(), editionUsageCountByWord: new Map(),
+    };
+    for (const explainFail of [true, false]) {
+      const options = parseOptions({
+        engine: "csp", explainFail, unique: true, shuffle: false, lcv: true, maxNodes: 1, maxMs: 2500,
+        restarts: 1, parallelRestarts: 1, usageRebalance: false, usageStats: false, editionHotBan: false,
+      });
+      const state: SolveArgs[3] = {
+        solvedWordsByTemplate: new Map(), usedWordsInJob: new Set(reserved),
+        usedWordCountInJob: new Map(reserved.map(word => [word, 1])), usedDefinitionKeys: new Set(),
+      };
+      const metrics: SolveArgs[4] = {
+        usageRebalanceMetrics: buildUsageRebalanceMetrics(),
+        usageCostMetrics: { templatesPolished: 0, replacements: 0, totalDeltaCost: 0, examinedCandidates: 0 },
+        editionHotBanMetrics: { loaded: 0, applied: 0, relaxed: 0, relaxedByLen: new Map(), unresolvedByLen: new Map() },
+      };
+      // The strict dictionary has no solution. The capped relaxed search must remain eligible for a retry.
+      const result = await solveTemplate(entry, context as SolveArgs[1], options, state, metrics, { onProgress: () => undefined });
+      assert.ok("error" in result, `${key}: expected the one-node limit to be reached`);
+      assert.equal(result.budgetExhausted, true, `${key}: retry eligibility must be independent of diagnostics`);
+      if (numbered) assert.equal(result.error, `Template ${key}: could not place all eight numbered clues`);
+    }
+  }
+}
+
 runBuildReviewPayloadSmoke();
 runTemplateStateSmoke();
 runOverlayAndUsageSmoke();
 runRegenerationMergeSmoke();
 runFinalizeInvariantSmoke();
+
+if (isNativeCspAvailable()) {
+  await runDeferredRetryEligibilitySmoke();
+}
 
 console.log("fill review regeneration smoke checks passed");

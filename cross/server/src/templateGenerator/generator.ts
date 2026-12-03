@@ -4,13 +4,18 @@ import {
   CLUE_MAP,
   CLUE_POSITION_OFFSETS,
   DIRS,
+  isSupportedTemplatePictureSize,
   lengthStats,
   markerFor,
+  parseFshBytes,
   scanSlotsDetailed,
 } from "@megacross/cross-format";
+import { buildPhotoAreaBoundsBySlotId } from "@megacross/cross-clues";
+import { getSourceCutout, sourceCutoutCells } from "@megacross/cross-format/template-cutouts";
 import type { Cell, Grid, Slot } from "../types";
 import { geometryFingerprint, isDiverseGeometry } from "./diversity";
 import { evaluateTemplateQuality, targetDoubleArrowCount } from "./quality";
+import { MAX_ANSWER_LENGTH, MIN_ANSWER_LENGTH } from "./lengths";
 import { templateSupplyDeficit } from "./weights";
 import { boundaryDirectionMetrics, boundaryPattern } from "./boundary";
 export { geometryFingerprint } from "./diversity";
@@ -22,6 +27,8 @@ import { balanceIterationBudget, MaskRunIndex, selectConnectedRuns, type Changed
 import { searchRegionalRepair, type MaskChange } from "./regionalRepair";
 import {
   CUTOUT_PRESETS,
+  DEFAULT_GENERATOR_MODE,
+  GENERATOR_MODES,
   type GeneratedTemplate,
   type PictureBounds,
   type PictureSize,
@@ -73,6 +80,7 @@ export function normalizeGenerationRequest(input: TemplateGenerationRequest): Te
   const rows = Number(input.rows);
   const cols = Number(input.cols);
   const resultCount = Number(input.resultCount);
+  const generatorMode = input.generatorMode === undefined ? DEFAULT_GENERATOR_MODE : input.generatorMode;
   if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 5 || rows > 40 || cols < 5 || cols > 40) {
     throw new Error("rows and cols must be integers from 5 to 40");
   }
@@ -80,19 +88,24 @@ export function normalizeGenerationRequest(input: TemplateGenerationRequest): Te
     throw new Error("resultCount must be an integer from 1 to 150");
   }
   if (!CUTOUT_PRESETS.includes(input.cutoutPresetId)) throw new Error("unknown cutout preset");
+  const sourceCutout = getSourceCutout(input.cutoutPresetId);
+  if (sourceCutout && (sourceCutout.rowCount !== rows || sourceCutout.colCount !== cols)) {
+    throw new Error(`cutout mask requires a ${sourceCutout.colCount}×${sourceCutout.rowCount} grid (width × height)`);
+  }
+  if (!GENERATOR_MODES.includes(generatorMode)) throw new Error("unknown generator mode");
   if (input.seed != null && !["string", "number"].includes(typeof input.seed)) throw new Error("seed must be a string or number");
   if (input.seed != null && String(input.seed).length > 128) throw new Error("seed must be at most 128 characters");
   if (input.pictures.mode === "auto") {
     const count = Number(input.pictures.count);
     if (!Number.isInteger(count) || count < 0 || count > 20) throw new Error("automatic picture count must be an integer from 0 to 20");
-    return { ...input, rows, cols, resultCount, pictures: { mode: "auto", count } };
+    return { ...input, rows, cols, resultCount, generatorMode, pictures: { mode: "auto", count } };
   }
   if (input.pictures.items.length > 20) throw new Error("at most 20 pictures are supported");
   const items = input.pictures.items.map(({ width, height }) => ({ width: Number(width), height: Number(height) }));
-  if (items.some(({ width, height }) => !Number.isInteger(width) || !Number.isInteger(height) || width < 4 || height < 4)) {
-    throw new Error("manual picture dimensions must be integers of at least 4×4");
+  if (items.some(({ width, height }) => !isSupportedTemplatePictureSize(width, height))) {
+    throw new Error("manual picture dimensions must be 3×3 or integers of at least 4×4");
   }
-  return { ...input, rows, cols, resultCount, pictures: { mode: "manual", items } };
+  return { ...input, rows, cols, resultCount, generatorMode, pictures: { mode: "manual", items } };
 }
 
 function cutoutBase(rows: number, cols: number): number {
@@ -111,6 +124,10 @@ function rotatePoint(row: number, col: number, rows: number, cols: number, orien
 
 export function buildCutout(request: TemplateGenerationRequest, rng: Pick<SeededRandom, "int">): { cells: Set<string>; orientation: string } {
   const { rows, cols, cutoutPresetId } = request;
+  const source = getSourceCutout(cutoutPresetId);
+  if (source) {
+    return { cells: new Set(sourceCutoutCells(source).map(([r, c]) => `${r},${c}`)), orientation: "fixed" };
+  }
   const base = cutoutBase(rows, cols);
   const orientationIndex = rng.int(4);
   let orientation = cutoutPresetId === "center-window"
@@ -298,7 +315,9 @@ export function verifyTemplateInvariants(grid: Grid): TemplateInvariantReport {
     if (!slotKeys.has(key)) errors.push(`letter run at ${run.r},${run.c} direction ${direction} length ${run.cells.length} has no complete word`);
   }
 
-  if (slots.some((slot) => slot.len < 2 || slot.len > 11)) errors.push("all word lengths must be from 2 to 11");
+  if (slots.some((slot) => slot.len < MIN_ANSWER_LENGTH || slot.len > MAX_ANSWER_LENGTH)) {
+    errors.push(`all word lengths must be from ${MIN_ANSWER_LENGTH} to ${MAX_ANSWER_LENGTH}`);
+  }
   if (slots.filter((slot) => slot.len === 2).length > 1) errors.push("at most one two-letter word is allowed");
   const membership = new Map<string, number[]>();
   for (const slot of slots) for (const [row, col] of slot.cells) {
@@ -341,7 +360,7 @@ export function verifyTemplateInvariants(grid: Grid): TemplateInvariantReport {
   };
 }
 
-export function recognizePictureBounds(grid: Pick<Grid, "rows" | "cols" | "data">): PictureBounds[] {
+export function recognizePictureBounds(grid: Pick<Grid, "rows" | "cols" | "data">, expected: readonly PictureBounds[] = []): PictureBounds[] {
   const seen = new Set<string>();
   const result: PictureBounds[] = [];
   for (let row = 0; row < grid.rows; row += 1) for (let col = 0; col < grid.cols; col += 1) {
@@ -369,14 +388,25 @@ export function recognizePictureBounds(grid: Pick<Grid, "rows" | "cols" | "data"
     const maxCol = Math.max(...cols);
     const width = maxCol - minCol + 1;
     const height = maxRow - minRow + 1;
-    if (width >= 4 && height >= 4 && cells.length === width * height) {
+    if (cells.length !== width * height) continue;
+    const expectedSmallPhoto = width === 3 && height === 3 && expected.some(p =>
+      p.width === width && p.height === height && p.row === minRow && p.col === minCol);
+    if (expectedSmallPhoto || (width >= 4 && height >= 4)) {
       result.push({ row: minRow, col: minCol, width, height });
     }
   }
   return result.sort((a, b) => a.row - b.row || a.col - b.col || a.width - b.width || a.height - b.height);
 }
 
-function samePictureBounds(actual: readonly PictureBounds[], expected: readonly PictureBounds[]): boolean {
+export function picturesMatchFillSlots(fsh: Uint8Array, expected: readonly PictureBounds[]): boolean {
+  const grid = parseFshBytes(fsh);
+  const photos = buildPhotoAreaBoundsBySlotId(grid, slotsForSolver(grid), grid.data, new Map());
+  return samePictureBounds([...photos.values()].map(({ minRow, minCol, maxRow, maxCol }) => ({
+    row: minRow, col: minCol, width: maxCol - minCol + 1, height: maxRow - minRow + 1,
+  })), expected);
+}
+
+export function samePictureBounds(actual: readonly PictureBounds[], expected: readonly PictureBounds[]): boolean {
   const normalize = (items: readonly PictureBounds[]) => [...items]
     .sort((a, b) => a.row - b.row || a.col - b.col || a.width - b.width || a.height - b.height)
     .map(({ row, col, width, height }) => `${row},${col},${width},${height}`);
@@ -399,10 +429,13 @@ function pictureIsReferencedByArrow(grid: Grid, picture: PictureBounds): boolean
 
 function weightedLength(rng: SeededRandom, weights?: Readonly<Record<number, number>>): number {
   if (!weights) return 3 + rng.int(5);
-  const total = Array.from({ length: 9 }, (_, index) => Math.max(0, weights[index + 3] ?? 0)).reduce((sum, value) => sum + value, 0);
+  let total = 0;
+  for (let length = MIN_ANSWER_LENGTH + 1; length <= MAX_ANSWER_LENGTH; length += 1) {
+    total += Math.max(0, weights[length] ?? 0);
+  }
   if (!(total > 0)) return 3 + rng.int(5);
   let cursor = rng.next() * total;
-  for (let length = 3; length <= 11; length += 1) {
+  for (let length = MIN_ANSWER_LENGTH + 1; length <= MAX_ANSWER_LENGTH; length += 1) {
     cursor -= Math.max(0, weights[length] ?? 0);
     if (cursor <= 0) return length;
   }
@@ -617,7 +650,7 @@ function balanceClues(maskInput: Cell[][], pictures: readonly PictureBounds[], r
     if (diagnostics) diagnostics.balanceIterations = (diagnostics.balanceIterations ?? 0) + 1;
     if (state.gap === 0 && state.bad === 0 && state.supplyDeficit === 0 && state.edgeDirectionDeficit === 0 && state.matchingPossible) {
       const matched = assignUniqueClues(grid, pictures, 2048);
-      if (matched && !verifyClueOwnership(matched, pictures).length && samePictureBounds(recognizePictureBounds(matched), pictures)) {
+      if (matched && !verifyClueOwnership(matched, pictures).length && samePictureBounds(recognizePictureBounds(matched, pictures), pictures)) {
         const doubleStarts = clueAssignmentDiagnostics(matched, pictures).doubleStarts;
         const minimumDoubleStarts = state.targetDoubleStarts === 0 ? 0 : Math.max(1, state.targetDoubleStarts - 1);
         const report = verifyTemplateInvariants(matched);
@@ -777,8 +810,8 @@ export function repairStructuralMask(mask: Cell[][], pictures: readonly PictureB
     }
     const excessShort = Math.max(0, runs.filter((run) => run.cells.length === 2).length - 1);
     let invalidLengths = 0;
-    for (const run of runs) if (run.cells.length > 11 || (excessShort && run.cells.length === 2)) {
-      if (run.cells.length > 11) invalidLengths += 1;
+    for (const run of runs) if (run.cells.length > MAX_ANSWER_LENGTH || (excessShort && run.cells.length === 2)) {
+      if (run.cells.length > MAX_ANSWER_LENGTH) invalidLengths += 1;
       run.cells.forEach(([r, c]) => add(r, c));
     }
     let weak = 0;
@@ -840,7 +873,7 @@ export function generateStructuralCandidate(
     if (!balanced) continue;
     const { grid, regionalRepairCount } = balanced;
     if (verifyClueOwnership(grid, built.pictures).length) continue;
-    if (!samePictureBounds(recognizePictureBounds(grid), built.pictures)) continue;
+    if (!samePictureBounds(recognizePictureBounds(grid, built.pictures), built.pictures)) continue;
     if (built.pictures.some((picture) => !pictureIsReferencedByArrow(grid, picture))) continue;
     const report = verifyTemplateInvariants(grid);
     if (!report.valid) continue;
@@ -856,9 +889,11 @@ export function generateStructuralCandidate(
     }
     const quality = evaluateTemplateQuality(grid, built.pictures, report, lengthWeights);
     if (quality.edgeDirectionDeficit) continue;
+    const fsh = buildFsh(grid);
+    if (built.pictures.some(p => p.width === 3 && p.height === 3) && !picturesMatchFillSlots(fsh, built.pictures)) continue;
     const candidate: GeneratedTemplate = {
       grid,
-      fsh: buildFsh(grid),
+      fsh,
       fingerprint,
       metrics: {
         slotCount: report.slotCount,

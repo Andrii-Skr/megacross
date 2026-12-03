@@ -1,0 +1,36 @@
+{
+  "filesMatchFrozen": {
+    "src/search.rs": {
+      "currentSha256": "b7674cad22388fc9ea76225fbd0417b015d71d2b42fc658fa72a9ab42c1ba10a",
+      "frozenSha256": "b7674cad22388fc9ea76225fbd0417b015d71d2b42fc658fa72a9ab42c1ba10a",
+      "matchesFrozen": true
+    },
+    "src/quality.rs": {
+      "currentSha256": "2762de0ce8d58805c53860fce0e2765c254dea814de68a3ae4e9480d78024138",
+      "frozenSha256": "2762de0ce8d58805c53860fce0e2765c254dea814de68a3ae4e9480d78024138",
+      "matchesFrozen": true
+    },
+    "src/model.rs": {
+      "currentSha256": "813abcf2d68ea7b459d8eb71dcecd219cb2651b1e4cd1b6ca212dcc25a75918c",
+      "frozenSha256": "813abcf2d68ea7b459d8eb71dcecd219cb2651b1e4cd1b6ca212dcc25a75918c",
+      "matchesFrozen": true
+    }
+  },
+  "finding": "No negative-quality or NaN counterexample found for validated generator inputs; lazy feasibility pruning remains exact in the frozen final source.",
+  "nonnegativeProof": "F is a sum of nonnegative integer deficits. Q is a sum of absolute deviations, max(0,...) terms, nonnegative counts/ratios, hypot and boundary penalties. All denominators are max(...,1), max(...,0.01), positive constants or positive (5+F). Hence score=F+8Q*(5/(5+F))*strength/3>=F.",
+  "rowBitsetProof": "Validated width<=40 fits u64. Target clue bits are a subset of target active bits; shifted target bits are intersected with source clue bits, preventing row wrapping. matches<=pairs; pairs division runs only for pairs>=4. Isolation counts source clue bits without neighbors and cannot be negative.",
+  "numericEdgeCase": "Weights reject negative/NaN/infinite individual values. Artificially huge finite weights can overflow the pre-existing quality sum or8*Q to positive infinity; the positive feasibility factor never becomes zero for usize F, so this does not introduce infinity*zero/NaN or invalidate the bound. Normal captured dictionary weights remain finite.",
+  "cacheAndCutoffProof": "Bound rejection preserves Some(Arc<Trial>) with an uninitialized OnceLock. Later wider/uphill cutoffs can compute the same score. Score reads owned immutable trial.e and fixed search pictures/weights, so rollback of the mutable trial mask cannot change deferred quality. Initial/current/best/fallback scores are forced where used; all four move paths use strict< with the same cutoffs/ties.",
+  "edgeAndObservabilityProof": "Cheap edge deficit uses the identical edges(e,photos,e.slots) as full quality. Matching/evaluation/visited/cache semantics precede bound rejection and are unchanged. Quality has no RNG/ownership/matching-cache mutation; only actual qualityMs computation is omitted.",
+  "sourceReferences": {
+    "searchInspect": 52,
+    "searchScore": 95,
+    "searchBelow": 115,
+    "searchEvaluate": 125,
+    "qualityWithPhotos": 160,
+    "qualityNonnegativeSum": 312,
+    "modelWeightValidation": 193
+  },
+  "newTestsOrBenchmarksRunDuringThisReview": false,
+  "sourceOrHarnessModified": false
+}

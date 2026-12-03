@@ -3,9 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TemplateGeneratorClient } from "@/components/template-generator/TemplateGeneratorClient";
 import type { GenerationJob, GenerationResult } from "@/components/template-generator/types";
 
-vi.mock("next-intl", () => ({
-  useTranslations: () => (key: string, values?: { id?: string }) => (values?.id ? `${key} ${values.id}` : key),
-}));
+vi.mock("next-intl", () => {
+  const translate = (key: string, values?: { id?: string }) => (values?.id ? `${key} ${values.id}` : key);
+  return { useTranslations: () => translate };
+});
 vi.mock("next/dynamic", () => ({
   default:
     () =>
@@ -61,6 +62,35 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("validates and submits a manual 3×3 photo", async () => {
+  const fetchMock = vi.fn().mockImplementation((url: string, options?: RequestInit) => {
+    if (url === "/api/template-generator/preflight") {
+      return Promise.resolve(json({ dictionaryCounts: {}, targetDistribution: {} }));
+    }
+    return Promise.resolve(json(options?.method === "POST" ? job("2", "running", 0) : null));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<TemplateGeneratorClient filters={[]} issues={[]} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "manual" }));
+  const pictures = screen.getByRole("textbox", { name: "pictures" });
+  const start = screen.getByRole("button", { name: "start" });
+  fireEvent.change(pictures, { target: { value: "3×4" } });
+  expect(await screen.findByText("manualPictureSizeError")).toBeInTheDocument();
+  expect(start).toBeDisabled();
+
+  fireEvent.change(pictures, { target: { value: "3×3" } });
+  await waitFor(() => expect(start).toBeEnabled());
+  fireEvent.click(start);
+  await screen.findByText("job 2");
+  const posted = fetchMock.mock.calls.find(
+    ([url, init]) => url === "/api/template-generator/jobs" && init?.method === "POST",
+  );
+  expect(JSON.parse(String(posted?.[1].body))).toMatchObject({
+    pictures: { mode: "manual", items: [{ width: 3, height: 3 }] },
+  });
+});
+
 it("restores manual picture parameters and repeats with a new server seed", async () => {
   const restored = job("1", "completed", 0);
   restored.parameters = {
@@ -83,7 +113,80 @@ it("restores manual picture parameters and repeats with a new server seed", asyn
   const posted = fetchMock.mock.calls.find(
     ([url, init]) => url === "/api/template-generator/jobs" && init?.method === "POST",
   );
-  expect(JSON.parse(String(posted?.[1].body))).toMatchObject({ ...restored.parameters, seed: null });
+  expect(JSON.parse(String(posted?.[1].body))).toMatchObject({
+    ...restored.parameters,
+    generatorMode: "optimal",
+    seed: null,
+  });
+});
+
+it("selects Optimal by default and submits an explicit Standard selection", async () => {
+  const posts = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string, options?: RequestInit) => {
+      if (url === "/api/template-generator/preflight") {
+        return Promise.resolve(json({ dictionaryCounts: {}, targetDistribution: {} }));
+      }
+      if (options?.method !== "POST") return Promise.resolve(json(null));
+      posts(JSON.parse(String(options.body)));
+      return Promise.resolve(json(job("2", "running", 0)));
+    }),
+  );
+  render(<TemplateGeneratorClient filters={[]} issues={[]} />);
+  const mode = screen.getByRole("combobox", { name: "generatorMode" });
+  expect(mode).toHaveValue("optimal");
+  fireEvent.change(mode, { target: { value: "standard" } });
+  const start = screen.getByRole("button", { name: "start" });
+  await waitFor(() => expect(start).toBeEnabled());
+  fireEvent.click(start);
+  await waitFor(() => expect(posts).toHaveBeenCalledWith(expect.objectContaining({ generatorMode: "standard" })));
+});
+
+it("shows source masks at their original grid size and clears an incompatible selection", async () => {
+  const requests = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string, options?: RequestInit) => {
+      if (url !== "/api/template-generator/preflight") return Promise.resolve(json(null));
+      requests(JSON.parse(String(options?.body)));
+      return Promise.resolve(json({ dictionaryCounts: {}, targetDistribution: {} }));
+    }),
+  );
+  render(<TemplateGeneratorClient filters={[]} issues={[]} />);
+  expect(screen.queryByRole("button", { name: "preset.stepped-corner" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "preset.source-33x33-diagonal" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "33×33" }));
+  expect(screen.getByLabelText("rows")).toHaveValue(33);
+  expect(screen.getByLabelText("cols")).toHaveValue(33);
+  const diagonal = screen.getByRole("button", { name: "preset.source-33x33-diagonal" });
+  fireEvent.click(diagonal);
+  expect(diagonal).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() =>
+    expect(requests).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        rows: 33,
+        cols: 33,
+        cutoutPresetId: "source-33x33-diagonal",
+      }),
+    ),
+  );
+
+  fireEvent.change(screen.getByLabelText("cols"), { target: { value: "23" } });
+  expect(screen.queryByRole("button", { name: "preset.source-33x33-diagonal" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "preset.none" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "23×31" }));
+  expect(screen.getByRole("button", { name: "preset.source-23x31-stepped-corner" })).toBeInTheDocument();
+  await waitFor(() =>
+    expect(requests).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        rows: 31,
+        cols: 23,
+        cutoutPresetId: "none",
+      }),
+    ),
+  );
 });
 
 it("does not enable generation when an outdated geometry check arrives last", async () => {

@@ -4,13 +4,14 @@ import { PendingStatus, type Prisma, Role } from "@prisma/client";
 import { hash } from "bcrypt";
 import { z } from "zod";
 import { prisma } from "../lib/db";
+import { lockTagCatalog, normalizeTagName } from "../lib/tagCatalog";
 import { normalizeWordTextForLang } from "../lib/word-normalize";
 
 // ADMIN_* требуем только во время сидирования
 const seedEnvSchema = z.object({
-  ADMIN_LOGIN: z.string().min(1).default("admin"),
+  ADMIN_LOGIN: z.string().trim().min(1).default("admin"),
   ADMIN_PASSWORD: z.string().min(8),
-  ADMIN_EMAIL: z.string().email().optional(),
+  ADMIN_EMAIL: z.string().trim().email().optional(),
 });
 
 // Try to populate ADMIN_PASSWORD from secret files if not provided via env
@@ -42,35 +43,26 @@ const seedEnv = seedEnvSchema.parse({
   ADMIN_EMAIL: process.env.ADMIN_EMAIL,
 });
 
-async function ensureRole(code: Role) {
-  const row = await prisma.roleDb.upsert({
-    where: { code },
-    update: {},
-    create: { code },
-  });
-  return row.id;
-}
-
 async function seedAdmin() {
   const emailFromEnv = seedEnv.ADMIN_EMAIL;
 
-  const existingByEmail = emailFromEnv ? await prisma.user.findUnique({ where: { email: emailFromEnv } }) : null;
-
-  const existingByLogin = await prisma.user.findFirst({
-    where: { name: seedEnv.ADMIN_LOGIN },
-  });
-  if (existingByEmail || existingByLogin) {
+  const existing = await prisma.$queryRaw<{ id: number }[]>`
+    SELECT id
+    FROM auth_users
+    WHERE lower(name) = lower(${seedEnv.ADMIN_LOGIN}) OR lower(email) = lower(${emailFromEnv ?? null})
+    LIMIT 1
+  `;
+  if (existing.length) {
     console.log("Admin user exists");
-    return existingByEmail || (existingByLogin as NonNullable<typeof existingByLogin>);
+    return;
   }
 
   const passwordHash = await hash(seedEnv.ADMIN_PASSWORD, 12);
-  const adminRoleId = await ensureRole(Role.ADMIN);
   const data: Parameters<typeof prisma.user.create>[0]["data"] = {
     name: seedEnv.ADMIN_LOGIN,
     passwordHash,
     role: {
-      connect: { id: adminRoleId },
+      connect: { code: Role.ADMIN },
     },
   };
   if (emailFromEnv) data.email = emailFromEnv;
@@ -80,60 +72,6 @@ async function seedAdmin() {
     email: emailFromEnv,
   });
   return user;
-}
-
-async function seedPermissions() {
-  // Ensure permissions exist and descriptions are up to date
-  const defs = [
-    { code: "admin:access", description: "Allow access to admin UI" },
-    { code: "pending:review", description: "Review and moderate pending items" },
-    { code: "dictionary:write", description: "Create, update, delete words and definitions" },
-    { code: "tags:admin", description: "Access tag management in admin UI" },
-    { code: "tags:write", description: "Create, update, delete tags" },
-  ] as const;
-
-  const codeToId = new Map<string, number>();
-  for (const d of defs) {
-    const row = await prisma.permission.upsert({
-      where: { code: d.code },
-      update: { description: d.description },
-      create: { code: d.code, description: d.description },
-      select: { id: true },
-    });
-    codeToId.set(d.code, row.id);
-  }
-
-  // Assign permissions to roles
-  const assign = async (role: Role, codes: string[]) => {
-    const roleId = await ensureRole(role);
-    const permissionIds = codes.map((code) => codeToId.get(code)).filter((id): id is number => typeof id === "number");
-    if (!permissionIds.length) return;
-    await prisma.rolePermission.createMany({
-      data: permissionIds.map((permissionId) => ({ roleId, permissionId })),
-      skipDuplicates: true,
-    });
-  };
-
-  await assign(Role.ADMIN, ["admin:access", "pending:review", "dictionary:write", "tags:admin", "tags:write"]);
-  await assign("CHIEF_EDITOR_PLUS" as Role, [
-    "admin:access",
-    "pending:review",
-    "dictionary:write",
-    "tags:admin",
-    "tags:write",
-  ]);
-  await assign("CHIEF_EDITOR" as Role, [
-    "admin:access",
-    "pending:review",
-    "dictionary:write",
-    "tags:admin",
-    "tags:write",
-  ]);
-  await assign("EDITOR" as Role, ["dictionary:write", "tags:write"]);
-  await assign(Role.MANAGER, ["pending:review"]);
-  await assign(Role.USER, []);
-
-  console.log("Seeded permissions and role mappings");
 }
 
 async function upsertLanguage(code: string, name: string, wordReplaceMap?: Prisma.InputJsonValue) {
@@ -206,12 +144,14 @@ async function seedDictionary() {
 
 async function seedTags() {
   const names = ["общие", "пример", "важное", "grammar", "usage"];
-  for (const name of names) {
-    const exists = await prisma.tag.findFirst({ where: { name } });
-    if (!exists) {
-      await prisma.tag.create({ data: { name } });
-    }
-  }
+  await prisma.$transaction(async (tx) => {
+    await lockTagCatalog(tx);
+    const existing = new Set(
+      (await tx.tag.findMany({ select: { name: true } })).map(({ name }) => normalizeTagName(name)),
+    );
+    const missing = names.filter((name) => !existing.has(normalizeTagName(name)));
+    if (missing.length) await tx.tag.createMany({ data: missing.map((name) => ({ name })) });
+  });
   console.log("Seeded tags:", names);
 }
 
@@ -301,7 +241,6 @@ async function seedPending(ruId: number, enId: number, existingWordId: bigint) {
 
 async function main() {
   await seedAdmin();
-  await seedPermissions();
   const { ru, en, wordRuId } = await seedDictionary();
   await seedTags();
   await seedPending(ru.id, en.id, wordRuId);

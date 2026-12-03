@@ -1,4 +1,4 @@
-import { getPhotoAreaSize, isPhotoImageRatioAllowed } from "@megacross/cross-clues";
+import { getPhotoAreaSize, isNumberedClueNumber, isPhotoImageRatioAllowed } from "@megacross/cross-clues";
 import type {
   FillDefinitionLimits,
   FillFinalizePayload,
@@ -14,6 +14,7 @@ import type {
 export type PersistedReviewRow = {
   templateKey: string;
   slotId: number;
+  manualNumberedClue?: number | null;
   word: string;
   baseWord?: string;
   definition: string;
@@ -25,6 +26,7 @@ export type PersistedReviewRow = {
 
 export type EditableReviewSlotState = {
   slotId: number;
+  manualNumberedClue?: number | null;
   word: string;
   definition: string;
   wordId: string | null;
@@ -116,6 +118,31 @@ export function resolveSelectedImageId(
   return safeImages.length === 1 ? (safeImages[0]?.id ?? null) : null;
 }
 
+export function getReviewSlotImageGroups(
+  slot: Pick<EditableReviewSlotState, "wordId" | "opredId" | "availableImages">,
+  bounds?: FillPhotoAreaBounds | null,
+) {
+  const definitionImages: WordImageOption[] = [];
+  const wordImages: WordImageOption[] = [];
+  for (const image of filterSlotImages(slot.availableImages, bounds)) {
+    if (image.wordId !== slot.wordId) continue;
+    if (image.opredId == null) wordImages.push(image);
+    else if (image.opredId === slot.opredId) definitionImages.push(image);
+  }
+  return { definitionImages, wordImages };
+}
+
+export function resolveReviewSlotImageId(
+  slot: Pick<EditableReviewSlotState, "wordId" | "opredId" | "availableImages" | "selectedImageId">,
+  bounds?: FillPhotoAreaBounds | null,
+): string | null {
+  const { definitionImages, wordImages } = getReviewSlotImageGroups(slot, bounds);
+  if (slot.selectedImageId && [...definitionImages, ...wordImages].some((image) => image.id === slot.selectedImageId)) {
+    return slot.selectedImageId;
+  }
+  return definitionImages[0]?.id ?? resolveSelectedImageId(wordImages);
+}
+
 export function buildSlotFixedLetters(
   slot: FillReviewSlot,
   rowsBySlotId: Map<number, Pick<EditableReviewSlotState, "word">>,
@@ -153,6 +180,7 @@ export function wordMatchesFixedLetters(word: string, fixedLetters: FixedSlotLet
 export function buildInitialTemplateState(template: FillReviewTemplate): EditableReviewSlotState[] {
   return template.slots.map((slot) => ({
     slotId: slot.slotId,
+    ...(slot.manualNumberedClue !== undefined && { manualNumberedClue: slot.manualNumberedClue }),
     word: normalizeWordInput(slot.word),
     definition: slot.definition,
     wordId: slot.wordId ?? null,
@@ -190,6 +218,7 @@ export function normalizePersistedSlot(value: unknown): PersistedReviewRow | nul
   const row = value as {
     templateKey?: unknown;
     slotId?: unknown;
+    manualNumberedClue?: unknown;
     word?: unknown;
     baseWord?: unknown;
     definition?: unknown;
@@ -210,6 +239,9 @@ export function normalizePersistedSlot(value: unknown): PersistedReviewRow | nul
   return {
     templateKey: row.templateKey,
     slotId,
+    ...(row.manualNumberedClue === null || isNumberedClueNumber(row.manualNumberedClue)
+      ? { manualNumberedClue: row.manualNumberedClue }
+      : {}),
     word,
     ...(typeof row.baseWord === "string" ? { baseWord: normalizeWordInput(row.baseWord) } : {}),
     definition,
@@ -249,11 +281,14 @@ export function mergeTemplateStateWithDraft(
 ): EditableReviewSlotState[] {
   if (!draftRowsBySlotId?.size) return initialRows;
   const staleSlotIds = new Set<number>();
+  const numberedSlotIds = new Set(
+    template?.slots.filter((slot) => slot.numberedClue !== undefined).map((slot) => slot.slotId),
+  );
   const initialBySlotId = new Map(initialRows.map((row) => [row.slotId, row]));
   const candidateRows = new Map(initialRows.map((row) => [row.slotId, { word: row.word }]));
   for (const row of initialRows) {
     const draft = draftRowsBySlotId.get(row.slotId);
-    if (!draft) continue;
+    if (!draft || numberedSlotIds.has(row.slotId)) continue;
     if (draft.baseWord != null && normalizeWordInput(draft.baseWord) !== row.word) {
       staleSlotIds.add(row.slotId);
     } else {
@@ -269,7 +304,8 @@ export function mergeTemplateStateWithDraft(
       const rejected: number[] = [];
       for (const slot of template.slots) {
         const draft = draftRowsBySlotId.get(slot.slotId);
-        if (!draft || draft.baseWord != null || staleSlotIds.has(slot.slotId)) continue;
+        if (!draft || draft.baseWord != null || staleSlotIds.has(slot.slotId) || numberedSlotIds.has(slot.slotId))
+          continue;
         const initialWord = initialBySlotId.get(slot.slotId)?.word;
         const word = candidateRows.get(slot.slotId)?.word ?? "";
         if (word === initialWord) continue;
@@ -287,6 +323,7 @@ export function mergeTemplateStateWithDraft(
   return initialRows.map((initialRow) => {
     const draft = draftRowsBySlotId.get(initialRow.slotId);
     if (!draft) return initialRow;
+    if (numberedSlotIds.has(initialRow.slotId)) return { ...initialRow, bookmarked: draft.bookmarked };
     if (staleSlotIds.has(initialRow.slotId)) {
       onStaleDraft?.(initialRow.slotId);
       return { ...initialRow, bookmarked: draft.bookmarked };
@@ -311,6 +348,7 @@ export function mergeTemplateStateWithDraft(
 
     return {
       ...initialRow,
+      ...(draft.manualNumberedClue !== undefined && { manualNumberedClue: draft.manualNumberedClue }),
       word: nextWord || initialRow.word,
       definition: nextDefinition,
       wordId: draft.wordId ?? null,
@@ -360,6 +398,7 @@ export function buildPersistedRows(
       const initialImageId = initialRow.selectedImageId ?? null;
       const bookmarked = currentRow.bookmarked === true;
       const unchanged =
+        (currentRow.manualNumberedClue ?? null) === (initialRow.manualNumberedClue ?? null) &&
         currentWord === initialWord &&
         currentWordId === initialWordId &&
         currentDefinition === initialDefinition &&
@@ -370,6 +409,7 @@ export function buildPersistedRows(
       rows.push({
         templateKey: template.key,
         slotId: currentRow.slotId,
+        ...(currentRow.manualNumberedClue !== undefined && { manualNumberedClue: currentRow.manualNumberedClue }),
         word: currentWord,
         baseWord: initialWord,
         definition: currentDefinition,
@@ -393,6 +433,7 @@ export function buildFinalizePayload(
       key: template.key,
       slots: (slotsByTemplate[template.key] ?? []).map((slot) => ({
         slotId: slot.slotId,
+        ...(slot.manualNumberedClue !== undefined && { manualNumberedClue: slot.manualNumberedClue }),
         word: normalizeWordInput(slot.word),
         definition: (slot.definition ?? "").trim(),
         wordId: slot.wordId ?? null,
@@ -400,8 +441,8 @@ export function buildFinalizePayload(
         imageId: (() => {
           const bounds = template.slots.find((item) => item.slotId === slot.slotId)?.photoAreaBounds;
           return bounds
-            ? resolveSelectedImageId(slot.availableImages, slot.selectedImageId, bounds)
-            : (slot.selectedImageId ?? resolveSelectedImageId(slot.availableImages));
+            ? resolveReviewSlotImageId(slot, bounds)
+            : (slot.selectedImageId ?? resolveReviewSlotImageId(slot));
         })(),
       })),
     })),

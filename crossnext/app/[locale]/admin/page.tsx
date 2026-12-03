@@ -15,8 +15,8 @@ import {
   removeDefinitionFromTagAction,
   restoreDefAction as restoreDef,
   restoreWordAction as restoreWord,
+  setUserDeletionAction as setUserDeletion,
   softDeleteDefAction as softDeleteDef,
-  toggleUserDeletionAction as toggleUserDeletion,
   updateUserAction as updateUser,
 } from "@/app/actions/admin";
 import { AdminLangFilter } from "@/components/admin/AdminLangFilter";
@@ -28,6 +28,7 @@ import { DictionaryTemplatesAdminClient } from "@/components/admin/DictionaryTem
 import { ExpiredDefinitionsClient } from "@/components/admin/ExpiredDefinitionsClient";
 import { TagsAdminClient } from "@/components/admin/TagsAdminClient";
 import { UsersAdminClient } from "@/components/admin/UsersAdminClient";
+import type { TwoFactorMode } from "@/components/auth/twoFactorClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { baseRoles, resolveAllowedRoles } from "@/lib/admin/roles";
 import { getAdminStats } from "@/lib/admin/stats";
@@ -35,6 +36,8 @@ import { getRolePermissions, type PermissionCode, Permissions } from "@/lib/auth
 import { prisma } from "@/lib/prisma";
 import { canManageUsers } from "@/lib/roles";
 import { getSearchParamValue, type SearchParamsInput } from "@/lib/search-params";
+import { getAdminSecurityMetadata } from "@/lib/two-factor";
+import { getNumericUserId } from "@/lib/user";
 
 export const dynamic = "force-dynamic";
 const EXPIRED_BATCH_SIZE = 50;
@@ -238,8 +241,11 @@ export default async function AdminPanelPage({
     createdAtIso: string;
     isDeleted: boolean;
     createdByLabel: string | null;
+    security: { enabled: boolean; enabledAtIso: string | null; resetRequired: boolean; lastResetAtIso: string | null };
   }[] = [];
   let roleOptions: Role[] = [];
+  let twoFactorMode: TwoFactorMode = "OPTIONAL";
+  let hasActorTwoFactor = false;
 
   if (activeTab === "users") {
     // Ensure CHIEF_EDITOR_PLUS exists as a role row so it can be assigned from ADMIN
@@ -271,13 +277,21 @@ export default async function AdminPanelPage({
       }),
     ]);
     const roles = Array.from(new Set(rawUsers.map((u) => u.role?.code).filter((r): r is Role => Boolean(r)))) as Role[];
-    const rolePermEntries = await Promise.all(
-      roles.map(async (role) => {
-        const perms = await getRolePermissions(role);
-        return [role, Array.from(perms)] as const;
-      }),
-    );
+    const actorId = getNumericUserId(session?.user);
+    const [rolePermEntries, security] = await Promise.all([
+      Promise.all(
+        roles.map(async (role) => {
+          const perms = await getRolePermissions(role);
+          return [role, Array.from(perms)] as const;
+        }),
+      ),
+      getAdminSecurityMetadata(
+        Array.from(new Set([...rawUsers.map((user) => user.id), ...(actorId ? [actorId] : [])])),
+      ),
+    ]);
     const rolePermMap = new Map<Role, PermissionCode[]>(rolePermEntries);
+    twoFactorMode = security.mode;
+    hasActorTwoFactor = actorId !== null && !!security.users[actorId]?.enabled;
 
     const creatorIds = Array.from(
       new Set(rawUsers.map((u) => u.created_by).filter((id): id is number => typeof id === "number")),
@@ -297,6 +311,7 @@ export default async function AdminPanelPage({
       const roleCode = u.role?.code ?? null;
       const creator = typeof u.created_by === "number" ? (creatorMap.get(u.created_by) ?? null) : null;
       const createdByLabel = creator != null ? creator.name || creator.email || `#${creator.id}` : null;
+      const metadata = security.users[u.id];
       return {
         id: String(u.id),
         login: u.name ?? "",
@@ -306,10 +321,16 @@ export default async function AdminPanelPage({
         createdAtIso: u.createdAt.toISOString(),
         isDeleted: u.is_deleted,
         createdByLabel,
+        security: {
+          enabled: metadata?.enabled ?? false,
+          enabledAtIso: metadata?.enabledAt?.toISOString() ?? null,
+          resetRequired: metadata?.resetRequired ?? false,
+          lastResetAtIso: metadata?.lastResetAt?.toISOString() ?? null,
+        },
       };
     });
     const allRoleCodes = roleRows.map((r) => r.code as Role);
-    const priority: Role[] = ["CHIEF_EDITOR_PLUS", "CHIEF_EDITOR", "EDITOR", "USER", "MANAGER"];
+    const priority: Role[] = ["CHIEF_EDITOR_PLUS", "CHIEF_EDITOR", "EDITOR", "SCANWORDIST", "USER", "MANAGER"];
     const order = new Map<Role, number>(priority.map((r, idx) => [r, idx]));
     const sortByPriority = (a: Role, b: Role) =>
       (order.get(a) ?? Number.MAX_SAFE_INTEGER) - (order.get(b) ?? Number.MAX_SAFE_INTEGER);
@@ -476,9 +497,12 @@ export default async function AdminPanelPage({
                   <UsersAdminClient
                     users={users}
                     createUserAction={createUser}
-                    toggleUserDeletionAction={toggleUserDeletion}
+                    setUserDeletionAction={setUserDeletion}
                     updateUserAction={updateUser}
                     roles={roleOptions}
+                    twoFactorMode={twoFactorMode}
+                    canChangePolicy={sessionRoleStr === "ADMIN"}
+                    hasActorTwoFactor={hasActorTwoFactor}
                   />
                 </CardContent>
               </Card>

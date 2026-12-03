@@ -10,17 +10,18 @@ import {
 import { type MaskRun, MaskRunIndex, selectConnectedRuns } from "../../../cross/server/src/templateGenerator/topology";
 import type { Cell } from "../../../cross/server/src/types";
 
-function referenceRuns(mask: Cell[][], minLength: number): MaskRun[] {
+function referenceRuns(mask: Cell[][]): MaskRun[] {
   return [
-    ...maximalRuns(mask, "right", minLength).map((run) => ({ ...run, direction: "right" as const })),
-    ...maximalRuns(mask, "down", minLength).map((run) => ({ ...run, direction: "down" as const })),
+    ...maximalRuns(mask, "right", 2).map((run) => ({ ...run, direction: "right" as const })),
+    ...maximalRuns(mask, "down", 2).map((run) => ({ ...run, direction: "down" as const })),
   ];
 }
 
-// Independent string-map implementation of the former topology evaluation.
+// Independent string-map check: every maximal run is mandatory, including
+// two-cell runs. Invalid runs cannot be discarded to obtain a valid component.
 function referenceSelection(mask: Cell[][], input: MaskRun[]) {
-  let short = 0;
-  const runs = input.filter((run) => run.cells.length !== 2 || short++ === 0);
+  const runs = input;
+  if (runs.some((run) => run.cells.length > 18) || runs.filter((run) => run.cells.length === 2).length > 1) return null;
   const membership = new Map<string, number[]>();
   runs.forEach((run, id) => {
     for (const [r, c] of run.cells) {
@@ -30,6 +31,7 @@ function referenceSelection(mask: Cell[][], input: MaskRun[]) {
   });
   const counts = runs.map(() => 0);
   for (const ids of membership.values()) if (ids.length > 1) for (const id of ids) counts[id] += 1;
+  if (!runs.length || counts.some((count) => count < 2)) return null;
   const eligible = new Set(counts.flatMap((count, id) => (count >= 2 ? [id] : [])));
   const graph = new Map([...eligible].map((id) => [id, new Set<number>()]));
   for (const ids of membership.values())
@@ -53,7 +55,7 @@ function referenceSelection(mask: Cell[][], input: MaskRun[]) {
     components.push(component);
   }
   const selected = new Set(components.sort((a, b) => b.length - a.length)[0] ?? []);
-  if (!selected.size) return null;
+  if (selected.size !== runs.length) return null;
   for (let r = 0; r < mask.length; r += 1)
     for (let c = 0; c < mask[0].length; c += 1) {
       if (mask[r][c] !== "#" && mask[r][c] !== "%" && !membership.get(`${r},${c}`)?.some((id) => selected.has(id)))
@@ -80,37 +82,60 @@ function referenceSelection(mask: Cell[][], input: MaskRun[]) {
 describe("incremental template topology", () => {
   it("matches the full scanner through trial, rollback and committed paired flips", () => {
     const rng = new SeededRandom("incremental-topology");
-    for (const minLength of [2, 3])
-      for (const [rows, cols] of [
-        [5, 7],
-        [23, 31],
-        [40, 40],
-      ]) {
-        const mask = Array.from({ length: rows }, () =>
-          Array.from({ length: cols }, (): Cell => rng.pick(["#", "*", "*", "*", "%"])),
-        );
-        const index = new MaskRunIndex(mask, minLength);
-        for (let step = 0; step < 80; step += 1) {
-          expect(index.runs()).toEqual(referenceRuns(mask, minLength));
-          const changed = [
-            [rng.int(rows), rng.int(cols)],
-            [rng.int(rows), rng.int(cols)],
-          ] as const;
-          const saved = changed.map(([r, c]) => mask[r][c]);
-          changed.forEach(([r, c]) => {
-            mask[r][c] = mask[r][c] === "#" ? "*" : "#";
+    for (const [rows, cols] of [
+      [5, 7],
+      [23, 31],
+      [40, 40],
+    ]) {
+      const mask = Array.from({ length: rows }, () =>
+        Array.from({ length: cols }, (): Cell => rng.pick(["#", "*", "*", "*", "%"])),
+      );
+      const index = new MaskRunIndex(mask);
+      for (let step = 0; step < 80; step += 1) {
+        expect(index.runs()).toEqual(referenceRuns(mask));
+        const changed = [
+          [rng.int(rows), rng.int(cols)],
+          [rng.int(rows), rng.int(cols)],
+        ] as const;
+        const saved = changed.map(([r, c]) => mask[r][c]);
+        changed.forEach(([r, c]) => {
+          mask[r][c] = mask[r][c] === "#" ? "*" : "#";
+        });
+        expect(index.runs(changed)).toEqual(referenceRuns(mask));
+        if (step % 2) index.commit(changed);
+        else
+          changed.forEach(([r, c], id) => {
+            mask[r][c] = saved[id];
           });
-          expect(index.runs(changed)).toEqual(referenceRuns(mask, minLength));
-          if (step % 2) index.commit(changed);
-          else
-            changed.forEach(([r, c], id) => {
-              mask[r][c] = saved[id];
-            });
-        }
       }
+    }
   });
 
-  it("agrees with the old component, coverage and crossing rules on seeded masks", () => {
+  it("retains short runs so they cannot be hidden by selection", () => {
+    const mask = [["*", "*", "#", "*", "*"]] satisfies Cell[][];
+    const runs = new MaskRunIndex(mask).runs();
+    expect(runs).toEqual(referenceRuns(mask));
+    expect(runs.map((run) => run.cells.length)).toEqual([2, 2]);
+    expect(selectConnectedRuns(mask, runs)).toBeNull();
+    expect(referenceSelection(mask, runs)).toBeNull();
+  });
+
+  it.each([
+    [18, true],
+    [19, false],
+  ])("handles the length-%i boundary", (length, valid) => {
+    const mask = Array.from({ length: 4 }, (_, row) =>
+      Array.from({ length: length + 1 }, (_, col): Cell => (row === 0 || col === 0 ? "#" : "*")),
+    );
+    const runs = new MaskRunIndex(mask).runs();
+    expect(runs).toEqual(referenceRuns(mask));
+    expect(runs.some((run) => run.cells.length === length)).toBe(true);
+    const selected = selectConnectedRuns(mask, runs);
+    expect(selected).toEqual(referenceSelection(mask, runs));
+    expect(selected?.valid ?? false).toBe(valid);
+  });
+
+  it("agrees with mandatory-run, coverage and crossing rules on seeded masks", () => {
     const rng = new SeededRandom("topology-parity");
     let valid = 0;
     for (let seed = 0; seed < 600; seed += 1) {
@@ -123,10 +148,10 @@ describe("incremental template topology", () => {
           return rng.next() < 0.2 ? "#" : "*";
         }),
       );
-      const runs = referenceRuns(mask, seed % 2 ? 2 : 3);
+      const runs = referenceRuns(mask);
       const selected = selectConnectedRuns(mask, runs);
       expect(selected).toEqual(referenceSelection(mask, runs));
-      const grid = assignArrows(mask, seed % 2 ? 2 : 3);
+      const grid = assignArrows(mask);
       if (grid) {
         if (!selected) throw new Error("an arrow grid must have a selected component");
         const report = verifyTemplateInvariants(grid);

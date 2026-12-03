@@ -7,10 +7,10 @@ vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
 vi.mock("@/components/dictionary/AddDefinitionModal", () => ({ AddDefinitionModal: () => null }));
 vi.mock("@/components/dictionary/DefTagsModal", () => ({ DefTagsModal: () => null }));
 
-function renderRow(isImageable: boolean, hasImage: boolean) {
+function renderRow(isImageable: boolean, hasImage: boolean, roots: string[] = []) {
   return render(
     <WordRow
-      word={{ id: "1", word_text: "cat", isImageable, hasImage, opred_v: [] }}
+      word={{ id: "1", word_text: "cat", roots, isImageable, hasImage, opred_v: [] }}
       onEditWordStart={vi.fn()}
       onEditDefStart={vi.fn()}
       onRequestDeleteWord={vi.fn()}
@@ -23,6 +23,19 @@ function renderRow(isImageable: boolean, hasImage: boolean) {
     />,
   );
 }
+
+describe("word roots", () => {
+  it("displays all verified roots in order", () => {
+    renderRow(false, false, ["лес", "степь"]);
+    expect(screen.getByText("wordRoot")).toBeInTheDocument();
+    expect(screen.getByText("лес, степь")).toBeVisible();
+  });
+
+  it("labels the empty value as unverified", () => {
+    renderRow(false, false);
+    expect(screen.getByText("wordRootUnknown")).toBeInTheDocument();
+  });
+});
 
 describe("word image status", () => {
   it.each([false, true])("hides both indicators for non-imageable words (hasImage=%s)", (hasImage) => {

@@ -8,6 +8,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/auth";
 import { hasPermissionAsync, Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
+import { isScanwordist } from "@/lib/roles";
 
 function error(status: number, message: string, errorCode: string) {
   return NextResponse.json({ success: false, message, errorCode }, { status });
@@ -132,7 +133,7 @@ export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
     const role = (session?.user as { role?: string | null } | null)?.role ?? null;
-    const allowed = await hasPermissionAsync(role, Permissions.AdminAccess);
+    const allowed = !isScanwordist(role) && (await hasPermissionAsync(role, Permissions.AdminAccess));
     if (!session || !allowed) {
       return error(session ? 403 : 401, "Unauthorized", "UPLOAD_UNAUTHORIZED");
     }

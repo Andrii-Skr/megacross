@@ -1,0 +1,1 @@
+INSERT INTO "roles" ("code") VALUES ('SCANWORDIST') ON CONFLICT ("code") DO NOTHING;

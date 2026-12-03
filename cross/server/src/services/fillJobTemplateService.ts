@@ -56,6 +56,7 @@ export type TemplateError = {
 export type IssuePathContext = {
   editionCode: string;
   issueLabel: string;
+  storageIssueId?: bigint;
 };
 
 function normalizeWordKey(word: string): string {
@@ -76,9 +77,10 @@ export function getSamplesDir(): string {
   );
 }
 
-export function getSamplesDirForIssue(issue: IssuePathContext): string {
+export function getSamplesDirForIssue(issue: IssuePathContext, { allowLegacyFallback = false } = {}): string {
   const base = getSamplesDir();
-  return resolveIssueStorageDirectory(base, issue.editionCode, issue.issueLabel);
+  const directory = resolveIssueStorageDirectory(base, issue.editionCode, issue.issueLabel, issue.storageIssueId);
+  return allowLegacyFallback && issue.storageIssueId === undefined && !existsSync(directory) ? base : directory;
 }
 
 export function getOutputDir(): string {

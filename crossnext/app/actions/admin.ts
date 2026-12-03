@@ -3,14 +3,20 @@
 import { Prisma, type Role } from "@prisma/client";
 import { hash } from "bcrypt";
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { getServerSession } from "next-auth";
 import { getLocale } from "next-intl/server";
+import { z } from "zod";
 import { authOptions } from "@/auth";
 import { actionError } from "@/lib/action-error";
 import { baseRoles, resolveAllowedRoles } from "@/lib/admin/roles";
 import { Permissions, requirePermissionAsync } from "@/lib/authz";
+import { restoreDictionaryWord, setDictionaryDefinitionDeleted } from "@/lib/dictionaryDeletion";
 import { prisma } from "@/lib/prisma";
 import { canManageUsers } from "@/lib/roles";
+import { findOrCreateCatalogTag, lockTagCatalog } from "@/lib/tagCatalog";
+import { lockSecurityUser, revokeUserSecurity } from "@/lib/two-factor";
+import { securityContext } from "@/lib/two-factor/http";
 import { getNumericUserId } from "@/lib/user";
 
 const strongPasswordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
@@ -88,21 +94,23 @@ export async function createUserAction(formData: FormData) {
   revalidatePath(`/${locale}/admin`);
 }
 
-export async function toggleUserDeletionAction(formData: FormData) {
+export async function setUserDeletionAction(formData: FormData) {
   const session = await ensureAdminAccess();
   const roleRaw = (session?.user as { role?: Role | string | null } | undefined)?.role ?? null;
   const roleStr = typeof roleRaw === "string" ? roleRaw : roleRaw != null ? String(roleRaw) : null;
   if (!canManageUsers(roleStr)) {
     throw actionError("FORBIDDEN", 403);
   }
-  const id = formData.get("id");
-  if (!id) return;
-  const userId = Number(id);
-  if (!Number.isFinite(userId)) return;
+  const userId = Number(formData.get("id"));
+  const actorId = getNumericUserId(session?.user);
+  if (!Number.isSafeInteger(userId) || userId <= 0 || !actorId) return;
+  const deletionState = z.enum(["true", "false"]).safeParse(formData.get("isDeleted"));
+  if (!deletionState.success) throw actionError("INVALID_PAYLOAD", 400);
+  const isDeleted = deletionState.data === "true";
 
   const current = await prisma.user.findUnique({
     where: { id: userId },
-    select: { is_deleted: true, role: { select: { code: true } } },
+    select: { role: { select: { code: true } } },
   });
   if (!current) return;
 
@@ -121,12 +129,15 @@ export async function toggleUserDeletionAction(formData: FormData) {
     throw actionError("FORBIDDEN", 403);
   }
 
-  const nextDeleted = !current.is_deleted;
+  const context = securityContext(await headers());
   await prisma.$transaction(async (tx) => {
+    const state = await lockManagedAccount(tx, actorId, userId, roleStr, allowedRoles);
+    if (!state || state.is_deleted === isDeleted) return;
     await tx.user.update({
       where: { id: userId },
-      data: { is_deleted: nextDeleted },
+      data: { is_deleted: isDeleted },
     });
+    await revokeUserSecurity(tx, userId, actorId, context);
   });
   const locale = await getLocale();
   revalidatePath(`/${locale}/admin`);
@@ -141,10 +152,9 @@ export async function updateUserAction(formData: FormData) {
     throw actionError("FORBIDDEN", 403);
   }
 
-  const id = formData.get("id");
-  if (!id) return;
-  const userId = Number(id);
-  if (!Number.isFinite(userId)) return;
+  const userId = Number(formData.get("id"));
+  const actorId = getNumericUserId(session?.user);
+  if (!Number.isSafeInteger(userId) || userId <= 0 || !actorId) return;
 
   const passwordRaw = String(formData.get("password") ?? "");
   const roleRawInput = String(formData.get("role") ?? "").trim();
@@ -171,36 +181,52 @@ export async function updateUserAction(formData: FormData) {
     throw actionError("FORBIDDEN", 403);
   }
 
-  const data: Parameters<typeof prisma.user.update>[0]["data"] = {};
   const password = passwordRaw.trim();
-  if (password) {
-    if (!isPasswordStrong(password)) {
-      throw actionError("INVALID_PAYLOAD", 400);
-    }
-    data.passwordHash = await hash(password, 12);
-  }
+  if (password && !isPasswordStrong(password)) throw actionError("INVALID_PAYLOAD", 400);
 
   const desiredRole = roleRawInput ? (roleRawInput as Role) : null;
-  if (desiredRole && desiredRole !== currentRole) {
-    if (!allowedSet.has(desiredRole)) {
-      throw actionError("FORBIDDEN", 403);
+  if (desiredRole && !allowedSet.has(desiredRole)) throw actionError("FORBIDDEN", 403);
+  if (!password && (!desiredRole || desiredRole === currentRole)) return;
+  const passwordHash = password ? await hash(password, 12) : undefined;
+  const context = securityContext(await headers());
+  await prisma.$transaction(async (tx) => {
+    const state = await lockManagedAccount(tx, actorId, userId, sessionRole, allowedRoles);
+    if (!state) return;
+    const data: Prisma.UserUpdateInput = {};
+    if (passwordHash) data.passwordHash = passwordHash;
+    if (desiredRole && desiredRole !== state.role.code) {
+      const role = await tx.roleDb.upsert({
+        where: { code: desiredRole },
+        update: {},
+        create: { code: desiredRole },
+      });
+      data.role = { connect: { id: role.id } };
     }
-    const roleRow = await prisma.roleDb.upsert({
-      where: { code: desiredRole },
-      update: {},
-      create: { code: desiredRole },
-    });
-    data.role = { connect: { id: roleRow.id } };
-  }
-
-  if (Object.keys(data).length === 0) return;
-
-  await prisma.user.update({
-    where: { id: userId },
-    data,
+    if (Object.keys(data).length === 0) return;
+    await tx.user.update({ where: { id: userId }, data });
+    await revokeUserSecurity(tx, userId, actorId, context);
   });
   const locale = await getLocale();
   revalidatePath(`/${locale}/admin`);
+}
+
+async function lockManagedAccount(
+  tx: Prisma.TransactionClient,
+  actorId: number,
+  targetId: number,
+  role: string | null,
+  allowedRoles: Role[],
+) {
+  const select = { is_deleted: true, role: { select: { code: true } } } as const;
+  await lockSecurityUser(tx, Math.min(actorId, targetId));
+  if (actorId !== targetId) await lockSecurityUser(tx, Math.max(actorId, targetId));
+  const actor = await tx.user.findUnique({ where: { id: actorId }, select });
+  if (!actor || actor.is_deleted || actor.role.code !== role || !canManageUsers(actor.role.code)) {
+    throw actionError("FORBIDDEN", 403);
+  }
+  const target = await tx.user.findUnique({ where: { id: targetId }, select });
+  if (target && !allowedRoles.includes(target.role.code)) throw actionError("FORBIDDEN", 403);
+  return target;
 }
 
 export async function restoreWordAction(formData: FormData) {
@@ -209,22 +235,7 @@ export async function restoreWordAction(formData: FormData) {
   const id = formData.get("id");
   if (!id) return;
   const wordId = BigInt(String(id));
-  await prisma.$transaction(async (tx) => {
-    await tx.word_v.update({
-      where: { id: wordId },
-      data: {
-        is_deleted: false,
-        ...(updateById != null ? { updateBy: updateById } : {}),
-      },
-    });
-    await tx.opred_v.updateMany({
-      where: { word_id: wordId },
-      data: {
-        is_deleted: false,
-        ...(updateById != null ? { updateBy: updateById } : {}),
-      },
-    });
-  });
+  await restoreDictionaryWord(wordId, updateById);
   const locale = await getLocale();
   revalidatePath(`/${locale}/admin`);
 }
@@ -235,13 +246,7 @@ export async function restoreDefAction(formData: FormData) {
   const id = formData.get("id");
   if (!id) return;
   const defId = BigInt(String(id));
-  await prisma.opred_v.update({
-    where: { id: defId },
-    data: {
-      is_deleted: false,
-      ...(updateById != null ? { updateBy: updateById } : {}),
-    },
-  });
+  await setDictionaryDefinitionDeleted(defId, false, updateById);
   const locale = await getLocale();
   revalidatePath(`/${locale}/admin`);
 }
@@ -331,13 +336,7 @@ export async function softDeleteDefAction(formData: FormData) {
   const id = formData.get("id");
   if (!id) return;
   const defId = BigInt(String(id));
-  await prisma.opred_v.update({
-    where: { id: defId },
-    data: {
-      is_deleted: true,
-      ...(updateById != null ? { updateBy: updateById } : {}),
-    },
-  });
+  await setDictionaryDefinitionDeleted(defId, true, updateById);
   const locale = await getLocale();
   revalidatePath(`/${locale}/admin`);
 }
@@ -386,42 +385,34 @@ export async function mergeTagAction(formData: FormData) {
   const sourceId = Number(sourceIdRaw);
   if (!Number.isFinite(sourceId)) return;
 
-  const source = await prisma.tag.findUnique({ where: { id: sourceId }, select: { id: true } });
-  if (!source) return;
-
-  const existing = await prisma.tag.findFirst({
-    where: { name: { equals: targetNameRaw, mode: "insensitive" } },
-    select: { id: true },
-  });
-  let targetId: number | null = existing?.id ?? null;
-  if (!targetId) {
-    try {
-      targetId = (await prisma.tag.create({ data: { name: targetNameRaw } })).id;
-    } catch (e: unknown) {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-        const fallback = await prisma.tag.findFirst({
-          where: { name: { equals: targetNameRaw, mode: "insensitive" } },
-          select: { id: true },
-        });
-        targetId = fallback?.id ?? null;
-      } else {
-        throw e;
-      }
-    }
-  }
-  if (!targetId || targetId === sourceId) return;
-
   await prisma.$transaction(async (tx) => {
-    const links = await tx.opredTag.findMany({ where: { tagId: sourceId }, select: { opredId: true } });
+    await lockTagCatalog(tx);
+    const source = await tx.tag.findUnique({ where: { id: sourceId }, select: { id: true } });
+    if (!source) return;
+    const { id: targetId } = await findOrCreateCatalogTag(tx, targetNameRaw);
+    if (targetId === sourceId) return;
+
+    const links = await tx.opredTag.findMany({
+      where: { tagId: sourceId },
+      select: { opredId: true, isGenerated: true },
+    });
     if (links.length > 0) {
-      const opredIds = links.map((l) => l.opredId);
       await tx.opredTag.createMany({
-        data: opredIds.map((opredId) => ({
+        data: links.map(({ opredId, isGenerated }) => ({
           opredId,
           tagId: targetId,
+          isGenerated,
           ...(addedById != null ? { addedBy: addedById } : {}),
         })),
         skipDuplicates: true,
+      });
+      await tx.opredTag.updateMany({
+        where: {
+          tagId: targetId,
+          isGenerated: true,
+          opred: { tags: { some: { tagId: sourceId, isGenerated: false } } },
+        },
+        data: { isGenerated: false },
       });
     }
     await tx.opredTag.deleteMany({ where: { tagId: sourceId } });
@@ -487,39 +478,18 @@ export async function addTagToTagsDefinitionsAction(formData: FormData) {
     .filter((n) => Number.isFinite(n));
   if (ids.length === 0 || !targetNameRaw) return;
 
-  const existingTags = await prisma.tag.findMany({ where: { id: { in: ids } }, select: { id: true } });
-  if (existingTags.length === 0) return;
-
-  const existingTarget = await prisma.tag.findFirst({
-    where: { name: { equals: targetNameRaw, mode: "insensitive" } },
-    select: { id: true },
-  });
-  let targetId: number | null = existingTarget?.id ?? null;
-  if (!targetId) {
-    try {
-      targetId = (await prisma.tag.create({ data: { name: targetNameRaw } })).id;
-    } catch (e: unknown) {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-        const fallback = await prisma.tag.findFirst({
-          where: { name: { equals: targetNameRaw, mode: "insensitive" } },
-          select: { id: true },
-        });
-        targetId = fallback?.id ?? null;
-      } else {
-        throw e;
-      }
-    }
-  }
-  if (!targetId) return;
-
   await prisma.$transaction(async (tx) => {
+    await lockTagCatalog(tx);
+    const existingTags = await tx.tag.findMany({ where: { id: { in: ids } }, select: { id: true } });
+    if (existingTags.length === 0) return;
+    const { id: targetId } = await findOrCreateCatalogTag(tx, targetNameRaw);
     const links = await tx.opredTag.findMany({ where: { tagId: { in: ids } }, select: { opredId: true } });
     if (links.length > 0) {
       const opredIds = Array.from(new Set(links.map((l) => l.opredId)));
       await tx.opredTag.createMany({
         data: opredIds.map((opredId) => ({
           opredId,
-          tagId: targetId as number,
+          tagId: targetId,
           ...(addedById != null ? { addedBy: addedById } : {}),
         })),
         skipDuplicates: true,

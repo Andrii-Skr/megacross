@@ -1,6 +1,11 @@
 export type Cell = "*" | "#" | "%" | "↓" | "→" | "↘";
 export type GridCell = Cell | ".";
 
+export function isSupportedTemplatePictureSize(width: number, height: number): boolean {
+  return Number.isInteger(width) && Number.isInteger(height)
+    && ((width === 3 && height === 3) || (width >= 4 && height >= 4));
+}
+
 export type KnownTemplateTypeCode = "S" | "2" | "0" | "<" | "3" | "9" | "F";
 export type TemplateTypeCode = KnownTemplateTypeCode | (string & {});
 export type TemplateType =

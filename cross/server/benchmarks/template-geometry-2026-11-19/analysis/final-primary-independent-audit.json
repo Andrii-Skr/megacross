@@ -1,0 +1,370 @@
+{
+  "scope": "All eight completed frozen primary cohorts016-079; independent raw JSONL audit",
+  "passed": true,
+  "deviations": [],
+  "engineSha256": {
+    "baseline": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+    "candidate": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+  },
+  "currentArtifactSha256": {
+    "/tmp/megacross-grid-20261118/baseline/template_generator-fresh.node": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+    "/tmp/megacross-grid-20261118/root-final-v1/template_generator.node": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+  },
+  "commonFlags": {
+    "kind": "configuration",
+    "repeats": 2,
+    "attempts": 40,
+    "count": 4,
+    "maxCalls": 8,
+    "maxMs": 120000,
+    "engines": [
+      {
+        "label": "baseline",
+        "path": "/tmp/megacross-grid-20261118/baseline/template_generator-fresh.node",
+        "sha256": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084"
+      },
+      {
+        "label": "candidate",
+        "path": "/tmp/megacross-grid-20261118/root-final-v1/template_generator.node",
+        "sha256": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+      }
+    ],
+    "dictionaryCounts": {
+      "2": 96,
+      "3": 721,
+      "4": 1979,
+      "5": 3393,
+      "6": 3817,
+      "7": 3497,
+      "8": 2758,
+      "9": 2041,
+      "10": 1323,
+      "11": 996
+    },
+    "profile": false,
+    "ignoredDiagnostics": [],
+    "system": {
+      "platform": "darwin",
+      "arch": "arm64",
+      "node": "v24.11.1",
+      "cpu": "Apple M4 Pro"
+    },
+    "trajectoryChangesAllowed": false
+  },
+  "distinctSeeds": 64,
+  "pairedPackages": 128,
+  "sampleOrderCounts": {
+    "baseline/candidate": 64,
+    "candidate/baseline": 64
+  },
+  "rawTotals": {
+    "baseline": {
+      "packages": 128,
+      "requested": 512,
+      "accepted": 512,
+      "completePackages": 128,
+      "calls": 512,
+      "stopped": 0,
+      "totalMs": 5264810.377164001
+    },
+    "candidate": {
+      "packages": 128,
+      "requested": 512,
+      "accepted": 512,
+      "completePackages": 128,
+      "calls": 512,
+      "stopped": 0,
+      "totalMs": 2202667.495753
+    }
+  },
+  "qualityTotals": {
+    "baseline": {
+      "count": 512,
+      "sum": 250.65047781072428,
+      "mean": 0.48955171447407086,
+      "min": 0.26856914070387145,
+      "max": 0.7103465064137143
+    },
+    "candidate": {
+      "count": 512,
+      "sum": 250.65047781072428,
+      "mean": 0.48955171447407086,
+      "min": 0.26856914070387145,
+      "max": 0.7103465064137143
+    }
+  },
+  "allFullSignaturesAndLogicalRepeatsEqual": true,
+  "aggregateNonMsDiagnosticsEqual": true,
+  "aggregateNonMsDiagnostics": {
+    "baseline": {
+      "balanceIterationLimitStops": 960,
+      "balanceIterations": 231964,
+      "balanceRejected": 960,
+      "cacheHits": 55370,
+      "evaluations": 95571430,
+      "familyAttempts_banded": 460,
+      "familyAttempts_periodic": 700,
+      "familyAttempts_woven": 312,
+      "lastBad": 14,
+      "lastGap": -182,
+      "lastScore": 2122.2538368340925,
+      "lastUnmatched": 368,
+      "matchingBudgetExhaustions": 2440768,
+      "matchingCacheHits": 334333502,
+      "matchingSearchNodes": 276427662,
+      "regionalRepairCalls": 2544,
+      "regionalRepairMoves": 544,
+      "regionalRepairTrials": 976896
+    },
+    "candidate": {
+      "balanceIterationLimitStops": 960,
+      "balanceIterations": 231964,
+      "balanceRejected": 960,
+      "cacheHits": 55370,
+      "evaluations": 95571430,
+      "familyAttempts_banded": 460,
+      "familyAttempts_periodic": 700,
+      "familyAttempts_woven": 312,
+      "lastBad": 14,
+      "lastGap": -182,
+      "lastScore": 2122.2538368340925,
+      "lastUnmatched": 368,
+      "matchingBudgetExhaustions": 2440768,
+      "matchingCacheHits": 334333502,
+      "matchingSearchNodes": 276427662,
+      "regionalRepairCalls": 2544,
+      "regionalRepairMoves": 544,
+      "regionalRepairTrials": 976896
+    }
+  },
+  "cohorts": [
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-016-023.jsonl",
+      "rawSha256": "d86b59721785c54e570daf3ad95eb0992ce2bff55c64782989439ed1250b656e",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 653835.4356659999
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 274042.351753
+        }
+      },
+      "descriptiveAggregateRatio": 2.3858919305119497,
+      "nonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-024-031.jsonl",
+      "rawSha256": "ab55e8da6fd33a279fb14b7d72ee346a14621f51c28a3e058c637a8be18a71a4",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 653083.509957
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 275673.280455
+        }
+      },
+      "descriptiveAggregateRatio": 2.369049002061726,
+      "nonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-032-039.jsonl",
+      "rawSha256": "5fc6f1cfded115bf705a561e53f5bf252346ab57f4922e94a37e8d318de9ed8b",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 617219.9905429999
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 254970.07066799997
+        }
+      },
+      "descriptiveAggregateRatio": 2.4207546749543423,
+      "nonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-040-047.jsonl",
+      "rawSha256": "fa78ad7163ece9bc10ef2b9dc2495516f4895cf93c5f1f6d7f219fda036a99d7",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 444270.576748
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 188004.097376
+        }
+      },
+      "descriptiveAggregateRatio": 2.3630898631931316,
+      "nonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-048-055.jsonl",
+      "rawSha256": "31e5e88dd1a534b03cd1797bbeb7873000f5d2fcf542ee6799402f3253f6796d",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 807952.650666
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 341797.165168
+        }
+      },
+      "descriptiveAggregateRatio": 2.3638366054583146,
+      "nonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-056-063.jsonl",
+      "rawSha256": "883fd6478e16b1a8dc65e73c0baa86db025b7b5b7b1bbc6daf06f1e78e44d353",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 526789.5325
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 218984.68925099995
+        }
+      },
+      "descriptiveAggregateRatio": 2.405599835777535,
+      "nonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-064-071.jsonl",
+      "rawSha256": "772c1098fcc12ab821f5360aefd038c087f45a8d368335eac75171ccfe2260e7",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 636709.5375839999
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 267981.65799900005
+        }
+      },
+      "descriptiveAggregateRatio": 2.3759444670141407,
+      "nonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-072-079.jsonl",
+      "rawSha256": "505ea1af829486a8bbc634b2aee5444bdf74f0112cd04ebe9a734d0c637ecb71",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 924949.1435
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 381214.183083
+        }
+      },
+      "descriptiveAggregateRatio": 2.4263240575669114,
+      "nonMsDiagnosticsEqual": true
+    }
+  ],
+  "descriptiveAggregateRatio": 2.3901975161095215,
+  "descriptiveMedianPairedRatio": 2.3958412163460916,
+  "statistics": "Descriptive ratios only; no bootstrap or inferential statistics",
+  "operations": "Read JSONL and artifact bytes, short arithmetic, write this audit JSON only; no code/harness edits, generation, builds, tests, distance computation or bootstrap"
+}

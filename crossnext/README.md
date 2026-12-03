@@ -28,11 +28,14 @@ Migrations & Seeding
 - Apply migrations: pnpm prisma:migrate
 - Generate Prisma Client: pnpm prisma:generate
 - Seed admin: pnpm ts-node prisma/seed.ts
+- Migrations initialize permissions for new roles. Existing grants are preserved, including roles with zero grants. Grant `stats:admin` explicitly on an existing installation when that role needs access to statistics.
+- Before deploying the role and login migration, resolve any saved logins or email addresses that differ only in case within their respective fields. The migration enforces case-insensitive uniqueness.
 
 Testing
 
 - Unit: pnpm test
 - E2E: start the app then pnpm test:e2e
+- After updating Next.js, start `pnpm dev` on `localhost:3000` and run `pnpm test:e2e next-dev-cache.spec.ts` to check service worker retirement and fresh chunk delivery.
 - Standalone artifacts: after `pnpm build`, run `MEGACROSS_CHECK_STANDALONE=1 pnpm exec vitest run tests/integration/standalone-output.test.ts` to check that preview arrows and Sharp are present and project source/tests are excluded.
 - PostgreSQL regressions: set `MEGACROSS_REVIEW_TEST_DATABASE_URL` to a disposable PostgreSQL database with the current Prisma schema, then run `pnpm exec vitest run tests/integration/dictionary-moderation-postgres.test.ts`. Without that variable the integration suite is skipped. Fixtures use a unique language and are cleaned up after the run.
 
@@ -52,3 +55,4 @@ Docs
 - User guide (RU): docs/user-guide.md
 - AI providers: docs/ai-providers.md
 - Legacy sync: docs/legacy-sync.md
+- Two-factor authentication and admin recovery: [docs/two-factor.md](docs/two-factor.md).

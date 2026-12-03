@@ -1,0 +1,971 @@
+{
+  "status": "complete",
+  "startedUtc": "2026-11-18T22:40:50Z",
+  "deadlineUtc": "2026-11-19T04:40:50Z",
+  "measurementDeadlineUtc": "2026-11-19T04:20:50+00:00",
+  "baselineCommit": "2c0000d6",
+  "request": {
+    "rows": 23,
+    "cols": 31,
+    "photos": 0,
+    "cutout": "none",
+    "minimumPackageSize": 4
+  },
+  "scope": "Geometry construction and independent validation; no word filling, database or job API.",
+  "finalFrozenArtifacts": {
+    "baselineSha256": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+    "candidateSha256": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90",
+    "sourceHashes": {
+      "src/geometry.rs": "3c2b8848221fa58de87b74530aada7e57a970a5004cdfc01eec6faaec7e8ec14",
+      "src/lib.rs": "c7f469c728956f843db39abbc2779c67e68b01ba4577c6378231025c484d7a01",
+      "src/matching.rs": "5fb6bf904b8a5ad02b675c81b295fdb61831754a39d5ed74dce129c1990fc919",
+      "src/model.rs": "813abcf2d68ea7b459d8eb71dcecd219cb2651b1e4cd1b6ca212dcc25a75918c",
+      "src/quality.rs": "2762de0ce8d58805c53860fce0e2765c254dea814de68a3ae4e9480d78024138",
+      "src/repair.rs": "11118084a64bc8c54eb5680f781308cd0825ba3120dd4600d81c475e4156a8ec",
+      "src/search.rs": "b7674cad22388fc9ea76225fbd0417b015d71d2b42fc658fa72a9ab42c1ba10a",
+      "src/tests.rs": "cd8a1481ab16547f31ea776e34f73cc7e05ef37ffa5e653d5911743bc798fcfa",
+      "src/topology.rs": "ef9051010a46346d1fe33a9492040286dcfb440e940352baa71ef0537dbd2f18"
+    },
+    "harnessSha256": "301e28f327b10aaddb888221b810c931734d742aa7840e94a58362abc55efe69"
+  },
+  "finalCampaign": {
+    "status": "measurement_complete",
+    "primarySeeds": [
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79
+    ],
+    "templatesPerPackage": 4,
+    "repeatsPerSeed": 2,
+    "attemptsPerCall": 40,
+    "maxCalls": 8,
+    "maxMsPerCall": 120000,
+    "profile": false,
+    "manifest": "template-geometry-2026-11-19/final-manifest.json",
+    "runState": "template-geometry-2026-11-19/final-run-state.json",
+    "progressSnapshotUtc": "2026-11-19T04:19:47.116949+00:00",
+    "executedPrimaryBatches": 8,
+    "plannedPrimaryBatches": 8,
+    "completedBatchSummaries": [
+      {
+        "name": "final-primary-016-023",
+        "kind": "primary",
+        "seedStart": 16,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T01:08:28.319Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 653835.4356659999,
+              "stopped": 0,
+              "meanQuality": 0.4729982543401986
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 274042.351753,
+              "stopped": 0,
+              "meanQuality": 0.4729982543401986
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.3858919305119497,
+          "medianPairedSpeedup": 2.3985277075645666,
+          "totalSearchTimeRatio": 2.3858919305119497
+        }
+      },
+      {
+        "name": "final-primary-024-031",
+        "kind": "primary",
+        "seedStart": 24,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T01:23:59.437Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 653083.509957,
+              "stopped": 0,
+              "meanQuality": 0.5061364010063889
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 275673.280455,
+              "stopped": 0,
+              "meanQuality": 0.5061364010063889
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.369049002061726,
+          "medianPairedSpeedup": 2.371283134054702,
+          "totalSearchTimeRatio": 2.369049002061726
+        }
+      },
+      {
+        "name": "final-primary-032-039",
+        "kind": "primary",
+        "seedStart": 32,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T01:38:34.085Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 617219.9905429999,
+              "stopped": 0,
+              "meanQuality": 0.4773319583043735
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 254970.07066799997,
+              "stopped": 0,
+              "meanQuality": 0.4773319583043735
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.4207546749543423,
+          "medianPairedSpeedup": 2.431342325985992,
+          "totalSearchTimeRatio": 2.4207546749543423
+        }
+      },
+      {
+        "name": "final-primary-040-047",
+        "kind": "primary",
+        "seedStart": 40,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T01:49:08.563Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 444270.576748,
+              "stopped": 0,
+              "meanQuality": 0.4952564889127769
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 188004.097376,
+              "stopped": 0,
+              "meanQuality": 0.4952564889127769
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.3630898631931316,
+          "medianPairedSpeedup": 2.3518830622354567,
+          "totalSearchTimeRatio": 2.3630898631931316
+        }
+      },
+      {
+        "name": "final-primary-048-055",
+        "kind": "primary",
+        "seedStart": 48,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T02:08:20.657Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 807952.650666,
+              "stopped": 0,
+              "meanQuality": 0.4813064923459585
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 341797.165168,
+              "stopped": 0,
+              "meanQuality": 0.4813064923459585
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.3638366054583146,
+          "medianPairedSpeedup": 2.3175077442359564,
+          "totalSearchTimeRatio": 2.3638366054583146
+        }
+      },
+      {
+        "name": "final-primary-056-063",
+        "kind": "primary",
+        "seedStart": 56,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T02:20:48.708Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 526789.5325,
+              "stopped": 0,
+              "meanQuality": 0.4893080078506698
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 218984.68925099995,
+              "stopped": 0,
+              "meanQuality": 0.4893080078506698
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.405599835777535,
+          "medianPairedSpeedup": 2.3989354588520437,
+          "totalSearchTimeRatio": 2.405599835777535
+        }
+      },
+      {
+        "name": "final-primary-064-071",
+        "kind": "primary",
+        "seedStart": 64,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T02:35:55.772Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 636709.5375839999,
+              "stopped": 0,
+              "meanQuality": 0.5012468458460133
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 267981.65799900005,
+              "stopped": 0,
+              "meanQuality": 0.5012468458460133
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.3759444670141407,
+          "medianPairedSpeedup": 2.3964047931921373,
+          "totalSearchTimeRatio": 2.3759444670141407
+        }
+      },
+      {
+        "name": "final-primary-072-079",
+        "kind": "primary",
+        "seedStart": 72,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T02:57:44.298Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 924949.1435,
+              "stopped": 0,
+              "meanQuality": 0.49282926718618775
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 381214.183083,
+              "stopped": 0,
+              "meanQuality": 0.49282926718618775
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.4263240575669114,
+          "medianPairedSpeedup": 2.441774324416526,
+          "totalSearchTimeRatio": 2.4263240575669114
+        }
+      },
+      {
+        "name": "final-secondary-080-087",
+        "kind": "secondary",
+        "seedStart": 80,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T03:10:57.479Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 557440.6771219999,
+              "stopped": 0,
+              "meanQuality": 0.47018725987843585
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 233471.23604400002,
+              "stopped": 0,
+              "meanQuality": 0.47018725987843585
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.3876203620087253,
+          "medianPairedSpeedup": 2.3965828870766153,
+          "totalSearchTimeRatio": 2.3876203620087253
+        }
+      },
+      {
+        "name": "final-secondary-088-095",
+        "kind": "secondary",
+        "seedStart": 88,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T03:20:16.254Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 393067.40454499994,
+              "stopped": 0,
+              "meanQuality": 0.4753763133164532
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 163450.12012399998,
+              "stopped": 0,
+              "meanQuality": 0.4753763133164532
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.4048156357841943,
+          "medianPairedSpeedup": 2.4154037275540414,
+          "totalSearchTimeRatio": 2.4048156357841943
+        }
+      },
+      {
+        "name": "final-secondary-096-103",
+        "kind": "secondary",
+        "seedStart": 96,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T03:34:21.167Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 593979.622166,
+              "stopped": 0,
+              "meanQuality": 0.48355289319856337
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 248633.889833,
+              "stopped": 0,
+              "meanQuality": 0.48355289319856337
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.388972889274903,
+          "medianPairedSpeedup": 2.4321513246223816,
+          "totalSearchTimeRatio": 2.388972889274903
+        }
+      },
+      {
+        "name": "final-secondary-104-111",
+        "kind": "secondary",
+        "seedStart": 104,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T03:47:17.518Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 544153.537335,
+              "stopped": 0,
+              "meanQuality": 0.5020002677969355
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 229889.67987399994,
+              "stopped": 0,
+              "meanQuality": 0.5020002677969355
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.3670202926605697,
+          "medianPairedSpeedup": 2.3541140697390643,
+          "totalSearchTimeRatio": 2.3670202926605697
+        }
+      },
+      {
+        "name": "final-secondary-112-119",
+        "kind": "secondary",
+        "seedStart": 112,
+        "seedCount": 8,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T04:00:14.791Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 545257.803959,
+              "stopped": 0,
+              "meanQuality": 0.48952683518310197
+            },
+            {
+              "label": "candidate",
+              "samples": 16,
+              "accepted": 64,
+              "requested": 64,
+              "completePackages": 16,
+              "totalMs": 229698.486331,
+              "stopped": 0,
+              "meanQuality": 0.48952683518310197
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 16,
+          "completePairSpeedup": 2.373797984777631,
+          "medianPairedSpeedup": 2.3722527690775017,
+          "totalSearchTimeRatio": 2.373797984777631
+        }
+      },
+      {
+        "name": "final-secondary-120-123",
+        "kind": "secondary",
+        "seedStart": 120,
+        "seedCount": 4,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T04:10:01.526Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 8,
+              "accepted": 32,
+              "requested": 32,
+              "completePackages": 8,
+              "totalMs": 357161.820125,
+              "stopped": 0,
+              "meanQuality": 0.5145041101294668
+            },
+            {
+              "label": "candidate",
+              "samples": 8,
+              "accepted": 32,
+              "requested": 32,
+              "completePackages": 8,
+              "totalMs": 153533.226582,
+              "stopped": 0,
+              "meanQuality": 0.5145041101294668
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 8,
+          "completePairSpeedup": 2.3262835548775804,
+          "medianPairedSpeedup": 2.3053097017911877,
+          "totalSearchTimeRatio": 2.3262835548775804
+        }
+      },
+      {
+        "name": "final-secondary-124-125",
+        "kind": "secondary",
+        "seedStart": 124,
+        "seedCount": 2,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T04:12:10.650Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 4,
+              "accepted": 16,
+              "requested": 16,
+              "completePackages": 4,
+              "totalMs": 90195.153709,
+              "stopped": 0,
+              "meanQuality": 0.46928173031712106
+            },
+            {
+              "label": "candidate",
+              "samples": 4,
+              "accepted": 16,
+              "requested": 16,
+              "completePackages": 4,
+              "totalMs": 38293.779501,
+              "stopped": 0,
+              "meanQuality": 0.46928173031712106
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 4,
+          "completePairSpeedup": 2.355347392822499,
+          "medianPairedSpeedup": 2.352248793604673,
+          "totalSearchTimeRatio": 2.355347392822499
+        }
+      },
+      {
+        "name": "final-secondary-126-127",
+        "kind": "secondary",
+        "seedStart": 126,
+        "seedCount": 2,
+        "status": "complete",
+        "summary": {
+          "kind": "summary",
+          "finishedUtc": "2026-11-19T04:14:39.200Z",
+          "engines": [
+            {
+              "label": "baseline",
+              "samples": 4,
+              "accepted": 16,
+              "requested": 16,
+              "completePackages": 4,
+              "totalMs": 104456.642333,
+              "stopped": 0,
+              "meanQuality": 0.4959149147276385
+            },
+            {
+              "label": "candidate",
+              "samples": 4,
+              "accepted": 16,
+              "requested": 16,
+              "completePackages": 4,
+              "totalMs": 43489.697166,
+              "stopped": 0,
+              "meanQuality": 0.4959149147276385
+            }
+          ],
+          "allPackagesComplete": true,
+          "completePairs": 4,
+          "completePairSpeedup": 2.4018709979581927,
+          "medianPairedSpeedup": 2.389228105064963,
+          "totalSearchTimeRatio": 2.4018709979581927
+        }
+      }
+    ],
+    "executedSecondaryBatches": 8,
+    "tailPlan": "template-geometry-2026-11-19/metadata/final-tail-plan.json"
+  },
+  "preFreezeComparisons": {
+    "combinedR2": {
+      "seeds": 3,
+      "templatesEach": 4,
+      "baselineMs": 140477.756,
+      "candidateMs": 105151.865,
+      "speedup": 1.335951,
+      "exactParity": true
+    },
+    "wovenOnly": {
+      "seeds": 8,
+      "templatesEach": 4,
+      "baselineMs": 280287.564,
+      "candidateMs": 287692.558,
+      "speedup": 0.974261,
+      "integrated": false
+    },
+    "geometryR3": {
+      "seeds": 3,
+      "templatesEach": 4,
+      "baselineMs": 115172.449,
+      "candidateMs": 102317.333,
+      "speedup": 1.12564,
+      "exactParity": true
+    },
+    "matchingR3": {
+      "seeds": 3,
+      "templatesEach": 4,
+      "baselineMs": 119697.831,
+      "candidateMs": 119055.865,
+      "speedup": 1.005392,
+      "integrated": false
+    },
+    "lazyStandalone": {
+      "seeds": 3,
+      "templatesEach": 4,
+      "baselineMs": 138012.61,
+      "candidateMs": 131180.62,
+      "speedup": 1.052081,
+      "integrated": false
+    },
+    "matchingR4": {
+      "speedup": 1.025402,
+      "baselineMs": 114173.618,
+      "candidateMs": 111345.18,
+      "packages": 3,
+      "size": 4,
+      "exact": true
+    },
+    "matchingR5_16": {
+      "speedup": 1.004291,
+      "baselineMs": 115003.235,
+      "candidateMs": 114511.829,
+      "packages": 3,
+      "size": 4,
+      "ignoredCounter": "matchingCacheHits",
+      "decision": "not convincing"
+    },
+    "matchingR5_32": {
+      "speedup": 1.014196,
+      "baselineMs": 115237.036,
+      "candidateMs": 113624.082,
+      "packages": 3,
+      "size": 4,
+      "ignoredCounter": "matchingCacheHits",
+      "decision": "not convincing"
+    },
+    "matchingR6": {
+      "speedup": 1.036665,
+      "baselineMs": 115001.097,
+      "candidateMs": 110933.711,
+      "packages": 3,
+      "size": 4,
+      "exact": true
+    },
+    "geometryR4": {
+      "speedup": 1.027553,
+      "baselineMs": 101557.817,
+      "candidateMs": 98834.659,
+      "packages": 3,
+      "size": 4,
+      "exact": true
+    },
+    "combinedLazy": {
+      "speedup": 1.063571,
+      "baselineMs": 84780.715,
+      "candidateMs": 79713.256,
+      "packages": 3,
+      "size": 4,
+      "exact": true,
+      "decision": "integrated into final frozen candidate after separate release build and checks"
+    },
+    "codegenCGU1": {
+      "speedup": 0.995267,
+      "decision": "reject"
+    },
+    "selectedR5Holdout8": {
+      "baselineMs": 301843.3045,
+      "candidateMs": 162025.351374,
+      "speedup": 1.862938743476389,
+      "median": 1.8614263425610624,
+      "seeds": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "packages": 8,
+      "size": 4,
+      "exact": true,
+      "stopped": 0
+    },
+    "r7Light": {
+      "speedup": 1.1371548368,
+      "baselineMs": 114779.656917,
+      "candidateMs": 100935.820875,
+      "packages": 3,
+      "size": 4,
+      "exact": true
+    },
+    "rowRepetitionIsolation": {
+      "speedup": 1.0410331202,
+      "baselineMs": 84573.292334,
+      "candidateMs": 81239.771041,
+      "packages": 3,
+      "size": 4,
+      "exact": true
+    }
+  },
+  "verification": [
+    "21Rusttests",
+    "Clippyalltargets-Dwarnings",
+    "Rustfmt",
+    "13sharedmandatoryfixtures",
+    "33selectedTStests",
+    "tsc/lintbothprojects",
+    "nativeallcutout/photo/RNG/deadline/activecancel"
+  ],
+  "rawResultsDirectory": "template-geometry-2026-11-19/raw",
+  "note": "Primary64seed estimate is separate from the clock-limited secondary corpus. Every measured package requested4grids. Development variants and single-grid pilots are excluded. Exact output, quality, RNG and non-timing counters are preserved; no word filling, database/API timings, or deployment claim.",
+  "measurementsFinishedUtc": "2026-11-19T04:14:39.265456+00:00",
+  "verificationSnapshotUtc": "2026-11-19T04:19:47.116949+00:00",
+  "primaryResult": {
+    "seeds": 64,
+    "pairedFourGridPackages": 128,
+    "repeatsPerSeed": 2,
+    "successfulCreationsPerEngine": 512,
+    "distinctGeometriesPerEngine": 256,
+    "baselineTotalMs": 5264810.377164,
+    "candidateTotalMs": 2202667.495753,
+    "baselineMeanPackageMs": 41131.33107159375,
+    "candidateMeanPackageMs": 17208.339810570313,
+    "speedup": 2.390197516109521,
+    "latencyReductionPercent": 58.16245338470266,
+    "medianSeedSpeedup": 2.3976481499770133,
+    "pairedSeedBootstrap": {
+      "method": "paired seed cluster bootstrap; repeats averaged within seed; percentile interval",
+      "confidence": 0.95,
+      "resamples": 20000,
+      "randomSeed": 20261118,
+      "speedupCI": [
+        2.3741918337004506,
+        2.4059502520075235
+      ],
+      "medianSeedSpeedupCI": [
+        2.3627878916186935,
+        2.4193087858586213
+      ],
+      "scope": "exploratory uncertainty for the tested seed corpus, not a universal performance guarantee"
+    },
+    "analysis": "template-geometry-2026-11-19/analysis/final-primary-statistics.json"
+  },
+  "secondaryResult": {
+    "descriptiveOnly": true,
+    "includedInPrimaryConfidenceInterval": false,
+    "seedStart": 80,
+    "seedEnd": 127,
+    "seeds": 48,
+    "pairedFourGridPackages": 96,
+    "successfulCreationsPerEngine": 384,
+    "distinctGeometriesPerEngine": 192,
+    "speedup": 2.3765814622635415,
+    "engineCounts": {
+      "baseline": {
+        "packageObservations": 96,
+        "requestedGenerationInstances": 384,
+        "successfulGenerationInstances": 384,
+        "completePackages": 96,
+        "stoppedPackages": 0,
+        "totalMs": 3185712.661294,
+        "meanQuality": 0.4865324642832356,
+        "meanPackageMs": 33184.50688847917,
+        "meanGenerationMs": 8296.126722119792
+      },
+      "candidate": {
+        "packageObservations": 96,
+        "requestedGenerationInstances": 384,
+        "successfulGenerationInstances": 384,
+        "completePackages": 96,
+        "stoppedPackages": 0,
+        "totalMs": 1340460.115455,
+        "meanQuality": 0.4865324642832356,
+        "meanPackageMs": 13963.126202656249,
+        "meanGenerationMs": 3490.7815506640623
+      }
+    },
+    "analysis": "template-geometry-2026-11-19/analysis/final-secondary-statistics.json"
+  },
+  "combinedValidation": {
+    "seeds": 112,
+    "pairedFourGridPackages": 224,
+    "successfulCreationsPerEngine": 896,
+    "distinctGeometriesPerEngine": 448,
+    "stoppedPackagesPerEngine": 0,
+    "allPackagesComplete": true,
+    "allLayoutFshQualityRngAndNonTimingDiagnosticsExact": true,
+    "repeatDeterminism": true,
+    "crossSeedPairsCheckedPerEngine": 99456,
+    "minimumCrossSeedDistance": 0.48660714285714285,
+    "minimumWithinPackageDistance": 0.6377358490566037,
+    "minimumRequiredDistance": 0.12,
+    "fingerprintFshOrReflectionCollisions": 0,
+    "geometryAudit": "template-geometry-2026-11-19/analysis/final-campaign-geometry-audit.json",
+    "independentAudit": "template-geometry-2026-11-19/analysis/final-campaign-independent-audit.json",
+    "descriptiveCombinedSpeedup": 2.3850461980896207
+  },
+  "verificationLedger": "template-geometry-2026-11-19/analysis/final-verification.json",
+  "evidenceDirectory": "template-geometry-2026-11-19",
+  "reportReview": "template-geometry-2026-11-19/analysis/final-report-review.json",
+  "independentSourceReviews": [
+    "template-geometry-2026-11-19/analysis/final-matching-source-review.json",
+    "template-geometry-2026-11-19/analysis/final-matching-differential-review.json",
+    "template-geometry-2026-11-19/analysis/final-lazy-bound-source-review.json",
+    "template-geometry-2026-11-19/analysis/final-topology-quality-review.json"
+  ],
+  "finishedUtc": "2026-11-19T04:41:18.302284+00:00",
+  "durationSeconds": 21628.302284,
+  "finalChecks": {
+    "sourceCargoHarnessAndBuiltAddonMatchFrozen": true,
+    "postEvidenceServerLint": "pass:417files",
+    "gitDiffCheck": "pass",
+    "allMeasurementCohortsComplete": true,
+    "noActiveMeasurementProcess": true
+  }
+}

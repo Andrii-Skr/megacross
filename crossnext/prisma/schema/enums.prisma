@@ -13,4 +13,5 @@ enum Role {
   EDITOR
   MANAGER
   USER
+  SCANWORDIST
 }

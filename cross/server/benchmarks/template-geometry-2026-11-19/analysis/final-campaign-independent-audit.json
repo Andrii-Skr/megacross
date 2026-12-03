@@ -1,0 +1,970 @@
+{
+  "scope": "All16 completed frozen campaign cohorts; primary016-079 and secondary080-127 kept separate",
+  "passed": true,
+  "deviations": [],
+  "manifest": "/tmp/megacross-grid-20261118/final-manifest.json",
+  "manifestSha256": "9488f481ecbb8851a35456bfcff5f16e5eb58a23ff0bfa9fc476e364ad1ba239",
+  "frozenFileChecks": [
+    {
+      "kind": "sourceHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/src/geometry.rs",
+      "expected": "3c2b8848221fa58de87b74530aada7e57a970a5004cdfc01eec6faaec7e8ec14",
+      "actual": "3c2b8848221fa58de87b74530aada7e57a970a5004cdfc01eec6faaec7e8ec14",
+      "matches": true
+    },
+    {
+      "kind": "sourceHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/src/lib.rs",
+      "expected": "c7f469c728956f843db39abbc2779c67e68b01ba4577c6378231025c484d7a01",
+      "actual": "c7f469c728956f843db39abbc2779c67e68b01ba4577c6378231025c484d7a01",
+      "matches": true
+    },
+    {
+      "kind": "sourceHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/src/matching.rs",
+      "expected": "5fb6bf904b8a5ad02b675c81b295fdb61831754a39d5ed74dce129c1990fc919",
+      "actual": "5fb6bf904b8a5ad02b675c81b295fdb61831754a39d5ed74dce129c1990fc919",
+      "matches": true
+    },
+    {
+      "kind": "sourceHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/src/model.rs",
+      "expected": "813abcf2d68ea7b459d8eb71dcecd219cb2651b1e4cd1b6ca212dcc25a75918c",
+      "actual": "813abcf2d68ea7b459d8eb71dcecd219cb2651b1e4cd1b6ca212dcc25a75918c",
+      "matches": true
+    },
+    {
+      "kind": "sourceHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/src/quality.rs",
+      "expected": "2762de0ce8d58805c53860fce0e2765c254dea814de68a3ae4e9480d78024138",
+      "actual": "2762de0ce8d58805c53860fce0e2765c254dea814de68a3ae4e9480d78024138",
+      "matches": true
+    },
+    {
+      "kind": "sourceHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/src/repair.rs",
+      "expected": "11118084a64bc8c54eb5680f781308cd0825ba3120dd4600d81c475e4156a8ec",
+      "actual": "11118084a64bc8c54eb5680f781308cd0825ba3120dd4600d81c475e4156a8ec",
+      "matches": true
+    },
+    {
+      "kind": "sourceHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/src/search.rs",
+      "expected": "b7674cad22388fc9ea76225fbd0417b015d71d2b42fc658fa72a9ab42c1ba10a",
+      "actual": "b7674cad22388fc9ea76225fbd0417b015d71d2b42fc658fa72a9ab42c1ba10a",
+      "matches": true
+    },
+    {
+      "kind": "sourceHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/src/tests.rs",
+      "expected": "cd8a1481ab16547f31ea776e34f73cc7e05ef37ffa5e653d5911743bc798fcfa",
+      "actual": "cd8a1481ab16547f31ea776e34f73cc7e05ef37ffa5e653d5911743bc798fcfa",
+      "matches": true
+    },
+    {
+      "kind": "sourceHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/src/topology.rs",
+      "expected": "ef9051010a46346d1fe33a9492040286dcfb440e940352baa71ef0537dbd2f18",
+      "actual": "ef9051010a46346d1fe33a9492040286dcfb440e940352baa71ef0537dbd2f18",
+      "matches": true
+    },
+    {
+      "kind": "cargoHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/Cargo.toml",
+      "expected": "a38a1c204c8177b4bf85f383f8ddbb955206da5fc2264e692fb7221746b0a891",
+      "actual": "a38a1c204c8177b4bf85f383f8ddbb955206da5fc2264e692fb7221746b0a891",
+      "matches": true
+    },
+    {
+      "kind": "cargoHashes",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/Cargo.lock",
+      "expected": "9798b2f0b6dacbb34ee8ca4d1f120d08ae460a1dcea58bd2eda8a8fdbd2d7e45",
+      "actual": "9798b2f0b6dacbb34ee8ca4d1f120d08ae460a1dcea58bd2eda8a8fdbd2d7e45",
+      "matches": true
+    },
+    {
+      "kind": "harness",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/scripts/template-geometry-benchmark.ts",
+      "expected": "301e28f327b10aaddb888221b810c931734d742aa7840e94a58362abc55efe69",
+      "actual": "301e28f327b10aaddb888221b810c931734d742aa7840e94a58362abc55efe69",
+      "matches": true
+    },
+    {
+      "kind": "frozenBaseline",
+      "path": "/tmp/megacross-grid-20261118/baseline/template_generator-fresh.node",
+      "expected": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+      "actual": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+      "matches": true
+    },
+    {
+      "kind": "frozenCandidate",
+      "path": "/tmp/megacross-grid-20261118/root-final-v1/template_generator.node",
+      "expected": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90",
+      "actual": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90",
+      "matches": true
+    },
+    {
+      "kind": "productionAddon",
+      "path": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/template_generator.node",
+      "expected": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90",
+      "actual": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90",
+      "matches": true
+    }
+  ],
+  "allFrozenFilesMatch": true,
+  "commonFlags": {
+    "kind": "configuration",
+    "repeats": 2,
+    "attempts": 40,
+    "count": 4,
+    "maxCalls": 8,
+    "maxMs": 120000,
+    "engines": [
+      {
+        "label": "baseline",
+        "path": "/tmp/megacross-grid-20261118/baseline/template_generator-fresh.node",
+        "sha256": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084"
+      },
+      {
+        "label": "candidate",
+        "path": "/tmp/megacross-grid-20261118/root-final-v1/template_generator.node",
+        "sha256": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+      }
+    ],
+    "dictionaryCounts": {
+      "2": 96,
+      "3": 721,
+      "4": 1979,
+      "5": 3393,
+      "6": 3817,
+      "7": 3497,
+      "8": 2758,
+      "9": 2041,
+      "10": 1323,
+      "11": 996
+    },
+    "profile": false,
+    "ignoredDiagnostics": [],
+    "system": {
+      "platform": "darwin",
+      "arch": "arm64",
+      "node": "v24.11.1",
+      "cpu": "Apple M4 Pro"
+    },
+    "trajectoryChangesAllowed": false
+  },
+  "engineSha256": {
+    "baseline": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+    "candidate": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+  },
+  "fullSignaturePairsChecked": 224,
+  "perEngineLogicalRepeatComparisons": 224,
+  "allFullSignaturesAndLogicalRepeatsEqual": true,
+  "cohorts": [
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-016-023.jsonl",
+      "phase": "primary",
+      "rawSha256": "d86b59721785c54e570daf3ad95eb0992ce2bff55c64782989439ed1250b656e",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T00:52:58.009Z",
+      "finishedUtc": "2026-11-19T01:08:28.319Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 653835.4356659999
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 274042.351753
+        }
+      },
+      "descriptiveAggregateRatio": 2.3858919305119497,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-024-031.jsonl",
+      "phase": "primary",
+      "rawSha256": "ab55e8da6fd33a279fb14b7d72ee346a14621f51c28a3e058c637a8be18a71a4",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T01:08:28.449Z",
+      "finishedUtc": "2026-11-19T01:23:59.437Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 653083.509957
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 275673.280455
+        }
+      },
+      "descriptiveAggregateRatio": 2.369049002061726,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-032-039.jsonl",
+      "phase": "primary",
+      "rawSha256": "5fc6f1cfded115bf705a561e53f5bf252346ab57f4922e94a37e8d318de9ed8b",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T01:23:59.566Z",
+      "finishedUtc": "2026-11-19T01:38:34.085Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 617219.9905429999
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 254970.07066799997
+        }
+      },
+      "descriptiveAggregateRatio": 2.4207546749543423,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-040-047.jsonl",
+      "phase": "primary",
+      "rawSha256": "fa78ad7163ece9bc10ef2b9dc2495516f4895cf93c5f1f6d7f219fda036a99d7",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T01:38:34.173Z",
+      "finishedUtc": "2026-11-19T01:49:08.563Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 444270.576748
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 188004.097376
+        }
+      },
+      "descriptiveAggregateRatio": 2.3630898631931316,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-048-055.jsonl",
+      "phase": "primary",
+      "rawSha256": "31e5e88dd1a534b03cd1797bbeb7873000f5d2fcf542ee6799402f3253f6796d",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T01:49:08.685Z",
+      "finishedUtc": "2026-11-19T02:08:20.657Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 807952.650666
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 341797.165168
+        }
+      },
+      "descriptiveAggregateRatio": 2.3638366054583146,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-056-063.jsonl",
+      "phase": "primary",
+      "rawSha256": "883fd6478e16b1a8dc65e73c0baa86db025b7b5b7b1bbc6daf06f1e78e44d353",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T02:08:20.770Z",
+      "finishedUtc": "2026-11-19T02:20:48.708Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 526789.5325
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 218984.68925099995
+        }
+      },
+      "descriptiveAggregateRatio": 2.405599835777535,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-064-071.jsonl",
+      "phase": "primary",
+      "rawSha256": "772c1098fcc12ab821f5360aefd038c087f45a8d368335eac75171ccfe2260e7",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T02:20:48.838Z",
+      "finishedUtc": "2026-11-19T02:35:55.772Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 636709.5375839999
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 267981.65799900005
+        }
+      },
+      "descriptiveAggregateRatio": 2.3759444670141407,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-072-079.jsonl",
+      "phase": "primary",
+      "rawSha256": "505ea1af829486a8bbc634b2aee5444bdf74f0112cd04ebe9a734d0c637ecb71",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T02:35:55.877Z",
+      "finishedUtc": "2026-11-19T02:57:44.298Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 924949.1435
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 381214.183083
+        }
+      },
+      "descriptiveAggregateRatio": 2.4263240575669114,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-secondary-080-087.jsonl",
+      "phase": "secondary",
+      "rawSha256": "34db932912cffefbe10a58a67e3405ff08906a4c0e10927e896516a51ced6b95",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T02:57:44.374Z",
+      "finishedUtc": "2026-11-19T03:10:57.479Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 557440.6771219999
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 233471.23604400002
+        }
+      },
+      "descriptiveAggregateRatio": 2.3876203620087253,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-secondary-088-095.jsonl",
+      "phase": "secondary",
+      "rawSha256": "3b1aaaf89560ffd8ec233f7f10af099572af59dcce07da8ff91ed90196b22c1c",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T03:10:57.594Z",
+      "finishedUtc": "2026-11-19T03:20:16.254Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 393067.40454499994
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 163450.12012399998
+        }
+      },
+      "descriptiveAggregateRatio": 2.4048156357841943,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-secondary-096-103.jsonl",
+      "phase": "secondary",
+      "rawSha256": "bbd6a5cc705858251edb9a0e256c187429da76ad3e2a14a0805b32fb295e6998",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T03:20:16.383Z",
+      "finishedUtc": "2026-11-19T03:34:21.167Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 593979.622166
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 248633.889833
+        }
+      },
+      "descriptiveAggregateRatio": 2.388972889274903,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-secondary-104-111.jsonl",
+      "phase": "secondary",
+      "rawSha256": "e798abb9c671b000b5c4def8767b7172671d2eb6dacb1f8c13bed0412864fd2c",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T03:34:21.282Z",
+      "finishedUtc": "2026-11-19T03:47:17.518Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 544153.537335
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 229889.67987399994
+        }
+      },
+      "descriptiveAggregateRatio": 2.3670202926605697,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-secondary-112-119.jsonl",
+      "phase": "secondary",
+      "rawSha256": "a2508723f320591da842128b7a6c57ffd2140d756c27586483b2bf977ab741c6",
+      "seedCount": 8,
+      "pairedPackages": 16,
+      "startedUtc": "2026-11-19T03:47:17.640Z",
+      "finishedUtc": "2026-11-19T04:00:14.791Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 545257.803959
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 229698.486331
+        }
+      },
+      "descriptiveAggregateRatio": 2.373797984777631,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-secondary-120-123.jsonl",
+      "phase": "secondary",
+      "rawSha256": "264b4c9d3bb321cca101dbde872f80135327daa0944fe08aa4bb615edbe3947a",
+      "seedCount": 4,
+      "pairedPackages": 8,
+      "startedUtc": "2026-11-19T04:01:29.682Z",
+      "finishedUtc": "2026-11-19T04:10:01.526Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 8,
+          "requested": 32,
+          "accepted": 32,
+          "completePackages": 8,
+          "calls": 32,
+          "stopped": 0,
+          "totalMs": 357161.820125
+        },
+        "candidate": {
+          "packages": 8,
+          "requested": 32,
+          "accepted": 32,
+          "completePackages": 8,
+          "calls": 32,
+          "stopped": 0,
+          "totalMs": 153533.226582
+        }
+      },
+      "descriptiveAggregateRatio": 2.3262835548775804,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-secondary-124-125.jsonl",
+      "phase": "secondary",
+      "rawSha256": "2d1034776e8ee32c7eff35f63c6421a29e055c0575c287268eb7e54ca80d94c9",
+      "seedCount": 2,
+      "pairedPackages": 4,
+      "startedUtc": "2026-11-19T04:10:01.636Z",
+      "finishedUtc": "2026-11-19T04:12:10.650Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 4,
+          "requested": 16,
+          "accepted": 16,
+          "completePackages": 4,
+          "calls": 16,
+          "stopped": 0,
+          "totalMs": 90195.153709
+        },
+        "candidate": {
+          "packages": 4,
+          "requested": 16,
+          "accepted": 16,
+          "completePackages": 4,
+          "calls": 16,
+          "stopped": 0,
+          "totalMs": 38293.779501
+        }
+      },
+      "descriptiveAggregateRatio": 2.355347392822499,
+      "aggregateNonMsDiagnosticsEqual": true
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-secondary-126-127.jsonl",
+      "phase": "secondary",
+      "rawSha256": "d1f43b8eddbe52568360b23c2fec503f3bc0dfba57e1da3618395ad3485f2f19",
+      "seedCount": 2,
+      "pairedPackages": 4,
+      "startedUtc": "2026-11-19T04:12:10.728Z",
+      "finishedUtc": "2026-11-19T04:14:39.200Z",
+      "rawTotals": {
+        "baseline": {
+          "packages": 4,
+          "requested": 16,
+          "accepted": 16,
+          "completePackages": 4,
+          "calls": 16,
+          "stopped": 0,
+          "totalMs": 104456.642333
+        },
+        "candidate": {
+          "packages": 4,
+          "requested": 16,
+          "accepted": 16,
+          "completePackages": 4,
+          "calls": 16,
+          "stopped": 0,
+          "totalMs": 43489.697166
+        }
+      },
+      "descriptiveAggregateRatio": 2.4018709979581927,
+      "aggregateNonMsDiagnosticsEqual": true
+    }
+  ],
+  "rollups": {
+    "primary": {
+      "distinctSeeds": 64,
+      "pairedPackages": 128,
+      "cohortFiles": [
+        "final-primary-016-023.jsonl",
+        "final-primary-024-031.jsonl",
+        "final-primary-032-039.jsonl",
+        "final-primary-040-047.jsonl",
+        "final-primary-048-055.jsonl",
+        "final-primary-056-063.jsonl",
+        "final-primary-064-071.jsonl",
+        "final-primary-072-079.jsonl"
+      ],
+      "sampleOrderCounts": {
+        "baseline/candidate": 64,
+        "candidate/baseline": 64
+      },
+      "rawTotals": {
+        "baseline": {
+          "packages": 128,
+          "requested": 512,
+          "accepted": 512,
+          "completePackages": 128,
+          "calls": 512,
+          "stopped": 0,
+          "totalMs": 5264810.377164001
+        },
+        "candidate": {
+          "packages": 128,
+          "requested": 512,
+          "accepted": 512,
+          "completePackages": 128,
+          "calls": 512,
+          "stopped": 0,
+          "totalMs": 2202667.495753
+        }
+      },
+      "qualityTotals": {
+        "baseline": {
+          "count": 512,
+          "sum": 250.65047781072428,
+          "mean": 0.48955171447407086,
+          "min": 0.26856914070387145,
+          "max": 0.7103465064137143
+        },
+        "candidate": {
+          "count": 512,
+          "sum": 250.65047781072428,
+          "mean": 0.48955171447407086,
+          "min": 0.26856914070387145,
+          "max": 0.7103465064137143
+        }
+      },
+      "aggregateNonMsDiagnostics": {
+        "baseline": {
+          "balanceIterationLimitStops": 960,
+          "balanceIterations": 231964,
+          "balanceRejected": 960,
+          "cacheHits": 55370,
+          "evaluations": 95571430,
+          "familyAttempts_banded": 460,
+          "familyAttempts_periodic": 700,
+          "familyAttempts_woven": 312,
+          "lastBad": 14,
+          "lastGap": -182,
+          "lastScore": 2122.2538368340925,
+          "lastUnmatched": 368,
+          "matchingBudgetExhaustions": 2440768,
+          "matchingCacheHits": 334333502,
+          "matchingSearchNodes": 276427662,
+          "regionalRepairCalls": 2544,
+          "regionalRepairMoves": 544,
+          "regionalRepairTrials": 976896
+        },
+        "candidate": {
+          "balanceIterationLimitStops": 960,
+          "balanceIterations": 231964,
+          "balanceRejected": 960,
+          "cacheHits": 55370,
+          "evaluations": 95571430,
+          "familyAttempts_banded": 460,
+          "familyAttempts_periodic": 700,
+          "familyAttempts_woven": 312,
+          "lastBad": 14,
+          "lastGap": -182,
+          "lastScore": 2122.2538368340925,
+          "lastUnmatched": 368,
+          "matchingBudgetExhaustions": 2440768,
+          "matchingCacheHits": 334333502,
+          "matchingSearchNodes": 276427662,
+          "regionalRepairCalls": 2544,
+          "regionalRepairMoves": 544,
+          "regionalRepairTrials": 976896
+        }
+      },
+      "aggregateNonMsDiagnosticsEqual": true,
+      "descriptiveAggregateRatio": 2.3901975161095215,
+      "descriptiveMedianPairedRatio": 2.3958412163460916
+    },
+    "secondary": {
+      "distinctSeeds": 48,
+      "pairedPackages": 96,
+      "cohortFiles": [
+        "final-secondary-080-087.jsonl",
+        "final-secondary-088-095.jsonl",
+        "final-secondary-096-103.jsonl",
+        "final-secondary-104-111.jsonl",
+        "final-secondary-112-119.jsonl",
+        "final-secondary-120-123.jsonl",
+        "final-secondary-124-125.jsonl",
+        "final-secondary-126-127.jsonl"
+      ],
+      "sampleOrderCounts": {
+        "baseline/candidate": 48,
+        "candidate/baseline": 48
+      },
+      "rawTotals": {
+        "baseline": {
+          "packages": 96,
+          "requested": 384,
+          "accepted": 384,
+          "completePackages": 96,
+          "calls": 384,
+          "stopped": 0,
+          "totalMs": 3185712.6612939998
+        },
+        "candidate": {
+          "packages": 96,
+          "requested": 384,
+          "accepted": 384,
+          "completePackages": 96,
+          "calls": 384,
+          "stopped": 0,
+          "totalMs": 1340460.115455
+        }
+      },
+      "qualityTotals": {
+        "baseline": {
+          "count": 384,
+          "sum": 186.82846628476247,
+          "mean": 0.4865324642832356,
+          "min": 0.265052099669317,
+          "max": 0.6780245639207153
+        },
+        "candidate": {
+          "count": 384,
+          "sum": 186.82846628476247,
+          "mean": 0.4865324642832356,
+          "min": 0.265052099669317,
+          "max": 0.6780245639207153
+        }
+      },
+      "aggregateNonMsDiagnostics": {
+        "baseline": {
+          "balanceIterationLimitStops": 568,
+          "balanceIterations": 145132,
+          "balanceRejected": 568,
+          "cacheHits": 33394,
+          "evaluations": 57963142,
+          "familyAttempts_banded": 294,
+          "familyAttempts_periodic": 474,
+          "familyAttempts_woven": 184,
+          "lastBad": 0,
+          "lastGap": -150,
+          "lastScore": 1440.7983715064245,
+          "lastUnmatched": 224,
+          "matchingBudgetExhaustions": 1346958,
+          "matchingCacheHits": 217240122,
+          "matchingSearchNodes": 166048698,
+          "regionalRepairCalls": 1584,
+          "regionalRepairTrials": 608256,
+          "regionalRepairMoves": 356
+        },
+        "candidate": {
+          "balanceIterationLimitStops": 568,
+          "balanceIterations": 145132,
+          "balanceRejected": 568,
+          "cacheHits": 33394,
+          "evaluations": 57963142,
+          "familyAttempts_banded": 294,
+          "familyAttempts_periodic": 474,
+          "familyAttempts_woven": 184,
+          "lastBad": 0,
+          "lastGap": -150,
+          "lastScore": 1440.7983715064245,
+          "lastUnmatched": 224,
+          "matchingBudgetExhaustions": 1346958,
+          "matchingCacheHits": 217240122,
+          "matchingSearchNodes": 166048698,
+          "regionalRepairCalls": 1584,
+          "regionalRepairTrials": 608256,
+          "regionalRepairMoves": 356
+        }
+      },
+      "aggregateNonMsDiagnosticsEqual": true,
+      "descriptiveAggregateRatio": 2.3765814622635415,
+      "descriptiveMedianPairedRatio": 2.375408897532564
+    },
+    "combined": {
+      "distinctSeeds": 112,
+      "pairedPackages": 224,
+      "cohortFiles": [
+        "final-primary-016-023.jsonl",
+        "final-primary-024-031.jsonl",
+        "final-primary-032-039.jsonl",
+        "final-primary-040-047.jsonl",
+        "final-primary-048-055.jsonl",
+        "final-primary-056-063.jsonl",
+        "final-primary-064-071.jsonl",
+        "final-primary-072-079.jsonl",
+        "final-secondary-080-087.jsonl",
+        "final-secondary-088-095.jsonl",
+        "final-secondary-096-103.jsonl",
+        "final-secondary-104-111.jsonl",
+        "final-secondary-112-119.jsonl",
+        "final-secondary-120-123.jsonl",
+        "final-secondary-124-125.jsonl",
+        "final-secondary-126-127.jsonl"
+      ],
+      "sampleOrderCounts": {
+        "baseline/candidate": 112,
+        "candidate/baseline": 112
+      },
+      "rawTotals": {
+        "baseline": {
+          "packages": 224,
+          "requested": 896,
+          "accepted": 896,
+          "completePackages": 224,
+          "calls": 896,
+          "stopped": 0,
+          "totalMs": 8450523.038458
+        },
+        "candidate": {
+          "packages": 224,
+          "requested": 896,
+          "accepted": 896,
+          "completePackages": 224,
+          "calls": 896,
+          "stopped": 0,
+          "totalMs": 3543127.611208
+        }
+      },
+      "qualityTotals": {
+        "baseline": {
+          "count": 896,
+          "sum": 437.4789440954868,
+          "mean": 0.4882577501065701,
+          "min": 0.265052099669317,
+          "max": 0.7103465064137143
+        },
+        "candidate": {
+          "count": 896,
+          "sum": 437.4789440954868,
+          "mean": 0.4882577501065701,
+          "min": 0.265052099669317,
+          "max": 0.7103465064137143
+        }
+      },
+      "aggregateNonMsDiagnostics": {
+        "baseline": {
+          "balanceIterationLimitStops": 1528,
+          "balanceIterations": 377096,
+          "balanceRejected": 1528,
+          "cacheHits": 88764,
+          "evaluations": 153534572,
+          "familyAttempts_banded": 754,
+          "familyAttempts_periodic": 1174,
+          "familyAttempts_woven": 496,
+          "lastBad": 14,
+          "lastGap": -332,
+          "lastScore": 3563.052208340517,
+          "lastUnmatched": 592,
+          "matchingBudgetExhaustions": 3787726,
+          "matchingCacheHits": 551573624,
+          "matchingSearchNodes": 442476360,
+          "regionalRepairCalls": 4128,
+          "regionalRepairMoves": 900,
+          "regionalRepairTrials": 1585152
+        },
+        "candidate": {
+          "balanceIterationLimitStops": 1528,
+          "balanceIterations": 377096,
+          "balanceRejected": 1528,
+          "cacheHits": 88764,
+          "evaluations": 153534572,
+          "familyAttempts_banded": 754,
+          "familyAttempts_periodic": 1174,
+          "familyAttempts_woven": 496,
+          "lastBad": 14,
+          "lastGap": -332,
+          "lastScore": 3563.052208340517,
+          "lastUnmatched": 592,
+          "matchingBudgetExhaustions": 3787726,
+          "matchingCacheHits": 551573624,
+          "matchingSearchNodes": 442476360,
+          "regionalRepairCalls": 4128,
+          "regionalRepairMoves": 900,
+          "regionalRepairTrials": 1585152
+        }
+      },
+      "aggregateNonMsDiagnosticsEqual": true,
+      "descriptiveAggregateRatio": 2.3850461980896207,
+      "descriptiveMedianPairedRatio": 2.384687844334099
+    }
+  },
+  "statistics": "Descriptive ratios only; no bootstrap/inferential analysis",
+  "operations": "Read completed JSONL, manifest, production source/Cargo/harness/addons; short arithmetic; write this audit JSON only. No generation/build/tests/source/harness edits or distance computations"
+}

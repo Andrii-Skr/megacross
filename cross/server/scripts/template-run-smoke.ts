@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { markerFor } from "@megacross/cross-format";
+import { markerFor, parseFshBytes } from "@megacross/cross-format";
+import { buildPhotoAreaBoundsBySlotId } from "@megacross/cross-clues";
 import type { Cell, Grid } from "../src/types";
-import { assignArrows, buildSolverRows, maximalRuns, repairStructuralMask, SeededRandom, slotsForSolver, verifyTemplateInvariants } from "../src/templateGenerator/generator";
+import { assignArrows, maximalRuns, repairStructuralMask, SeededRandom, slotsForSolver, verifyTemplateInvariants } from "../src/templateGenerator/generator";
 import { MaskRunIndex } from "../src/templateGenerator/topology";
 import { verifyClueOwnership } from "../src/templateGenerator/clueMatcher";
-import { createGenerationControl, generateNativeCandidate, releaseGenerationControl } from "../src/templateGenerator/nativeGenerator";
+import { optimalRefinementBudget } from "../src/templateGenerator/nativeGenerator";
+import { searchStructure } from "../src/templateGenerator/structureSearch";
 import { calculateLengthWeights, countDictionaryByLength } from "../src/templateGenerator/weights";
+import { MAX_ANSWER_LENGTH, MIN_ANSWER_LENGTH, TEMPLATE_ANSWER_LENGTHS } from "../src/templateGenerator/lengths";
+import type { TemplateGenerationRequest } from "../src/templateGenerator/types";
+import { verifyTemplateFill } from "../src/templateGenerator/verifyTemplateFill";
+import { boundaryDirectionMetrics } from "../src/templateGenerator/boundary";
 
 const fixtures = JSON.parse(readFileSync(new URL("./fixtures/template-runs.json", import.meta.url), "utf8")) as {
   cases: Array<{ name: string; mask: string[]; codes: number[][]; valid: boolean }>;
@@ -22,6 +28,14 @@ for (const fixture of fixtures.cases) {
     assert.ok(!report.errors.some((error) => error.includes("not covered")), "perpendicular coverage must not hide the missing word");
   }
   if (fixture.name.includes("two-cell-gap")) assert.ok(report.errors.some((error) => /length 2 has no complete word/u.test(error)));
+  if (fixture.name === "maximum-length-run") {
+    assert.equal(Math.max(...Object.keys(report.lengthDistribution).map(Number)), MAX_ANSWER_LENGTH);
+    assert.deepEqual(verifyClueOwnership(grid, []), []);
+    assert.equal(boundaryDirectionMetrics(grid, []).edgeDirectionDeficit, 0);
+  }
+  if (fixture.name === "overlong-run") {
+    assert.deepEqual(report.errors, [`all word lengths must be from ${MIN_ANSWER_LENGTH} to ${MAX_ANSWER_LENGTH}`]);
+  }
   const mask = grid.data.map((row) => [...row].map((cell) => cell === "#" || cell === "%" ? cell : "*") as Cell[]);
   const assigned = assignArrows(mask);
   if (fixture.valid) assert.ok(assigned && verifyTemplateInvariants(assigned).valid);
@@ -39,10 +53,12 @@ for (const fixture of fixtures.cases) {
   index.commit([[1, 1]]);
   assert.deepEqual(index.runs(), scan());
 }
-// A surplus of geometric two-letter runs must be repaired, never hidden.
+// Surplus two-letter runs and overlong runs must be repaired.
+const overlongBorder = "#".repeat(MAX_ANSWER_LENGTH + 3);
+const overlongRow = `#${"*".repeat(MAX_ANSWER_LENGTH + 1)}#`;
 for (const rows of [
   ["#####", "#***#", "#***#", "#####"],
-  ["##############", "#************#", "#************#", "#************#", "##############"],
+  [overlongBorder, overlongRow, overlongRow, overlongRow, overlongBorder],
 ]) {
   const repairMask = rows.map((row) => [...row] as Cell[]);
   assert.equal(assignArrows(repairMask), null);
@@ -54,37 +70,71 @@ console.log(`Mandatory runs: ${fixtures.cases.length} shared TypeScript/Rust fix
 
 if (process.argv.includes("--fill")) {
   const { loadDictionary } = await import("../src/services/dictionary");
-  const { solveCspNativeAsync } = await import("../src/utils/nativeDlx");
-  const dictionary = await loadDictionary({ langCode: "ru", lengths: Array.from({ length: 10 }, (_, i) => i + 2) });
+  const dictionaryOptions = { langCode: "ru", lengths: TEMPLATE_ANSWER_LENGTHS };
+  const [dictionary, imageable] = await Promise.all([
+    loadDictionary(dictionaryOptions),
+    loadDictionary({ ...dictionaryOptions, isImageable: true }),
+  ]);
   assert.ok(dictionary.size, "integration check requires the configured Russian dictionary");
   const counts = countDictionaryByLength(dictionary);
-  const control = createGenerationControl();
+  const weights = calculateLengthWeights(counts);
   const started = performance.now();
-  let accepted = 0;
-  try {
-    for (let attempt = 0; attempt < 10 && accepted < 2; attempt += 1) {
-      const seed = `mandatory-runs-fill-${attempt}`;
-      const request = accepted === 0
-        ? { rows: 15, cols: 11, resultCount: 1, pictures: { mode: "auto" as const, count: 0 }, cutoutPresetId: "none" as const, seed }
-        : { rows: 19, cols: 14, resultCount: 1, pictures: { mode: "manual" as const, items: [{ width: 5, height: 4 }] }, cutoutPresetId: "corner" as const, seed };
-      const { candidate } = generateNativeCandidate({ request, rngPosition: new SeededRandom(seed).position,
-        fingerprints: [], weights: calculateLengthWeights(counts), dictionaryCounts: counts, attemptBudget: 40, maxMs: 10000 }, control);
-      if (!candidate) continue;
-      assert.ok(verifyTemplateInvariants(candidate.grid).valid);
-      assert.deepEqual(verifyClueOwnership(candidate.grid, candidate.metrics.pictureBounds), []);
-      const slots = slotsForSolver(candidate.grid);
-      const solved = await solveCspNativeAsync(buildSolverRows(candidate.grid), slots, dictionary, {
-        uniqueWords: true, firstSolution: true, searchPortfolio: true, shuffle: true,
-        seed: attempt, lcv: true, restarts: 2, parallelRestarts: 2, maxMs: 10000, maxNodes: 2000000,
-      });
-      console.log(JSON.stringify({ attempt, generated: true, filled: !!solved, slots: slots.length }));
-      if (!solved) continue;
-      const words = slots.map((slot) => slot.cells.map(([r, c]) => solved[r][c]).join(""));
-      assert.equal(new Set(words).size, words.length);
-      for (const word of words) assert.ok(dictionary.get(word.length)?.includes(word));
-      accepted += 1;
+  const requests: Array<TemplateGenerationRequest & { seed: string }> = [
+    { rows: 15, cols: 11, resultCount: 1, generatorMode: "optimal", pictures: { mode: "auto", count: 0 },
+      cutoutPresetId: "none", seed: "profile-15-11" },
+    { rows: 19, cols: 14, resultCount: 1, generatorMode: "optimal", pictures: { mode: "manual", items: [{ width: 5, height: 4 }] },
+      cutoutPresetId: "corner", seed: "quality-picture" },
+  ];
+  for (const request of requests) {
+    const controller = new AbortController();
+    const fingerprints: string[] = [];
+    let rng = new SeededRandom(request.seed);
+    let filled = false;
+    try {
+      const deadline = Date.now() + 45_000;
+      for (let attempt = 0; !filled && Date.now() < deadline; attempt += 1) {
+        const result = await searchStructure({
+          request, rngPosition: rng.position, fingerprints, weights, dictionaryCounts: counts, dictionary: [...dictionary],
+          stagnantBatches: attempt, maxMs: Math.min(10_000, deadline - Date.now()),
+          refinement: { maxMs: optimalRefinementBudget(request), reserveMs: 2500 },
+        }, controller.signal);
+        rng = new SeededRandom(request.seed, result.rngPosition);
+        if (!result.candidate) continue;
+        for (const candidate of [result.candidate, ...(result.refinements ?? [])]) {
+          fingerprints.push(candidate.fingerprint);
+          const grid = parseFshBytes(candidate.fsh);
+          assert.ok(verifyTemplateInvariants(grid).valid);
+          assert.deepEqual(verifyClueOwnership(grid, candidate.metrics.pictureBounds), []);
+          const slots = slotsForSolver(grid);
+          const photos = buildPhotoAreaBoundsBySlotId(grid, slots, grid.data, new Map());
+          const expectedPhotos = request.pictures.mode === "auto" ? request.pictures.count : request.pictures.items.length;
+          assert.equal(photos.size, expectedPhotos);
+          const allowedWordsBySlot = new Map(
+            slots.filter((slot) => photos.has(slot.id)).map((slot) => [slot.id, new Set(imageable.get(slot.len) ?? [])]),
+          );
+          const solved = await verifyTemplateFill(candidate, grid, slots, dictionary, allowedWordsBySlot, {
+            mode: request.generatorMode, seed: rng.position, restarts: 2, parallelRestarts: 2,
+            maxMs: Math.max(1, Math.min(10_000, deadline - Date.now())), maxNodes: 2_000_000, signal: controller.signal,
+          });
+          if (solved.kind !== "verified") continue;
+          const uniqueWords = new Set<string>();
+          for (const slot of slots) {
+            const word = slot.cells.map(([r, c]) => solved.rows[r][c]).join("");
+            assert.ok(!uniqueWords.has(word));
+            uniqueWords.add(word);
+            assert.ok(dictionary.get(word.length)?.includes(word));
+            const allowed = allowedWordsBySlot.get(slot.id);
+            if (allowed) assert.ok(allowed.has(word));
+          }
+          console.log(JSON.stringify({ layout: request.cutoutPresetId, attempt, filled: true, slots: slots.length }));
+          filled = true;
+          break;
+        }
+      }
+    } finally {
+      controller.abort();
     }
-    assert.equal(accepted, 2, "two generated templates must have complete unique dictionary fills");
-    console.log(JSON.stringify({ accepted, ms: Math.round(performance.now() - started), dictionaryVerified: true }));
-  } finally { releaseGenerationControl(control); }
+    assert.ok(filled, `layout ${request.cutoutPresetId} must have a complete unique dictionary fill`);
+  }
+  console.log(JSON.stringify({ accepted: requests.length, ms: Math.round(performance.now() - started), dictionaryVerified: true }));
 }

@@ -433,6 +433,7 @@ describe("useScanwordFill", () => {
       explainFail: true,
       noDefs: true,
       requireNative: true,
+      definitionLimits: { maxPerCell: 30, maxPerHalfCell: 15 },
       filterTemplateId: 9,
     });
   });

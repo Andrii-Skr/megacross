@@ -2,6 +2,7 @@ import { CLUE_MAP, scanSlotsDetailed } from "@megacross/cross-format";
 import type { Grid } from "../types";
 import type { PictureBounds, TemplateInvariantReport } from "./types";
 import { boundaryDirectionMetrics } from "./boundary";
+import { TEMPLATE_ANSWER_LENGTHS } from "./lengths";
 
 export function targetDoubleArrowCount(slotCount: number): number {
   return Math.min(20, Math.max(0, Math.round(slotCount * 0.035)));
@@ -9,7 +10,10 @@ export function targetDoubleArrowCount(slotCount: number): number {
 
 /** All components are dimensionless penalties; lower is better. */
 export function evaluateTemplateQuality(grid: Grid, pictures: readonly PictureBounds[], report: TemplateInvariantReport, weights?: Readonly<Record<number, number>>) {
-  const lengthDeviation = weights ? Array.from({ length: 10 }, (_, i) => Math.abs((report.lengthDistribution[i + 2] ?? 0) / Math.max(1, report.slotCount) - (weights[i + 2] ?? 0))).reduce((sum, value) => sum + value, 0) / 2 : 0;
+  const lengthDeviation = weights ? TEMPLATE_ANSWER_LENGTHS.reduce(
+    (sum, length) => sum + Math.abs((report.lengthDistribution[length] ?? 0) / Math.max(1, report.slotCount) - (weights[length] ?? 0)),
+    0,
+  ) / 2 : 0;
   const photos = new Uint8Array(grid.rows * grid.cols);
   for (const p of pictures) for (let r = p.row; r < p.row + p.height; r += 1) for (let c = p.col; c < p.col + p.width; c += 1) photos[r * grid.cols + c] = 1;
   const isClue = (r: number, c: number) => r >= 0 && c >= 0 && r < grid.rows && c < grid.cols && grid.data[r][c] === "#" && !photos[r * grid.cols + c];

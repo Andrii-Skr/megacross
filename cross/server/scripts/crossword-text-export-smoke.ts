@@ -6,11 +6,11 @@ import { buildCrosswordSvg } from "./crossword-svg";
 
 const solved = ["ABC", "DEF", "GHI"];
 const definitions = new Map([
-  ["ABC", "первая строка."],
+  ["ABC", "первая строка"],
   ["DEF", "вторая\nстрока."],
-  ["ADG", "первый столбец."],
-  ["BEH", "«второй столбец»."],
-  ["CFI", "третий столбец."],
+  ["ADG", "первый столбец? "],
+  ["BEH", "«второй столбец»"],
+  ["CFI", "третий …"],
 ]);
 
 function grid(type: "0" | "<" | "2"): Grid {
@@ -28,13 +28,18 @@ function grid(type: "0" | "<" | "2"): Grid {
 for (const type of ["0", "<"] as const) {
   const template = grid(type);
   const slots = scanSlots(template);
-  const files = buildCrosswordTextFiles(template, slots, solved, definitions);
+  const files = buildCrosswordTextFiles(template, [...slots].reverse(), solved, definitions);
   assert.ok(files);
-  assert.equal(files.words, "По горизонтали:\n1. Abc\n4. Def\n5. Ghi\n\nПо вертикали:\n1. Adg\n2. Beh\n3. Cfi\n");
-  assert.equal(files.clues, "По горизонтали:\n1. Первая строка.\n4. Вторая строка.\n5. \n\nПо вертикали:\n1. Первый столбец.\n2. «Второй столбец».\n3. Третий столбец.\n");
-  const cyrillicFiles = buildCrosswordTextFiles(template, slots, ["МАЙ", "ЛОР", "ИОН"], new Map([["МАЙ", "текст."]]));
-  assert.ok(cyrillicFiles?.words.includes("1. Май\n"));
-  assert.ok(cyrillicFiles?.clues.includes("1. Текст.\n"));
+  assert.equal(files.words, "По горизонтали:\n1. Abc. 4. Def. 5. Ghi.\n\nПо вертикали:\n1. Adg. 2. Beh. 3. Cfi.\n");
+  assert.equal(files.clues, "По горизонтали:\n1. Первая строка.\n4. Вторая строка.\n5.\n\nПо вертикали:\n1. Первый столбец?\n2. «Второй столбец».\n3. Третий …\n");
+  const cyrillicDefinitions = new Map([
+    ["МАЙ", "текст."],
+    ["ЛОР", "восклицание!"],
+    ["ИОН", "продолжение..."],
+  ]);
+  const cyrillicFiles = buildCrosswordTextFiles(template, slots, ["МАЙ", "ЛОР", "ИОН"], cyrillicDefinitions);
+  assert.ok(cyrillicFiles?.words.includes("1. Май. "));
+  assert.ok(cyrillicFiles?.clues.includes("1. Текст.\n4. Восклицание!\n5. Продолжение...\n"));
 
   const rendered = buildCrosswordSvg(template, slots, solved, definitions, {
     style: "default",
@@ -60,6 +65,6 @@ const scanwordSvg = buildCrosswordSvg(scanword, scanwordSlots, solved, definitio
   type0CellSizeMm: 8,
 });
 assert.ok(!scanwordSvg.svg.includes(">1</text>"));
-assert.equal(scanwordSvg.usedWords, "ABC\nADG\nBEH\nCFI\nDEF\nGHI");
+assert.equal(scanwordSvg.usedWords, "ABC. ADG. BEH. CFI. DEF. GHI.");
 
 console.log("Crossword text export smoke passed");

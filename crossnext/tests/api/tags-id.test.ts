@@ -6,6 +6,19 @@ import { makeCtx, makePrismaKnownError, makeReq, readJson } from "./_utils";
 describe("/api/tags/[id]", () => {
   beforeEach(() => {
     resetMocks();
+    prisma.$transaction.mockImplementation((run) => run(prisma));
+    prisma.tag.findMany.mockResolvedValue([]);
+  });
+
+  it("keeps shared tag administration behind administrative permissions", async () => {
+    setAuthed({ id: "21", role: "EDITOR" });
+    const url = "http://localhost/api/tags/5";
+    const params = makeCtx({ id: "5" });
+
+    expect((await PUT(makeReq("PUT", url, { name: "Renamed" }), params)).status).toBe(403);
+    expect((await DELETE(makeReq("DELETE", url), params)).status).toBe(403);
+    expect(prisma.tag.update).not.toHaveBeenCalled();
+    expect(prisma.tag.delete).not.toHaveBeenCalled();
   });
 
   it("PUT updates tag (auth, admin)", async () => {

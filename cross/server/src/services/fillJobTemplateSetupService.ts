@@ -1,3 +1,11 @@
+import {
+  getMissingNumberedClueNumbers,
+  hasDuplicateNumberedClueWords,
+  normalizeNumberedClueSetup,
+  type NumberedClueSetup,
+  type NumberedClueWord,
+} from "@megacross/cross-clues";
+import type { Slot } from "../types";
 import type { TemplateEntry } from "./fillJobTemplateService";
 
 export type FillTemplateSetupFixedSlot = {
@@ -10,6 +18,7 @@ export type FillTemplateSetup = {
   templateKey: string;
   keyword: string | null;
   fixedSlots: FillTemplateSetupFixedSlot[];
+  numberedClues?: NumberedClueSetup;
 };
 
 export type FillTemplateKeywordCell = {
@@ -28,6 +37,7 @@ export type FillTemplateKeywordPlacement = {
 
 export type FindKeywordPlacementOptions = {
   allowedWordsBySlot?: Map<number, ReadonlySet<string>>;
+  requiredWords?: ReadonlyMap<string, ReadonlySet<number>>;
   shuffle?: boolean;
 };
 
@@ -89,7 +99,7 @@ function normalizeFixedSlot(value: unknown): FillTemplateSetupFixedSlot | null {
 
 function normalizeTemplateSetup(value: unknown): FillTemplateSetup | null {
   if (!value || typeof value !== "object") return null;
-  const raw = value as { templateKey?: unknown; keyword?: unknown; fixedSlots?: unknown };
+  const raw = value as { templateKey?: unknown; keyword?: unknown; fixedSlots?: unknown; numberedClues?: unknown };
   const templateKey = typeof raw.templateKey === "string" ? raw.templateKey.trim() : "";
   if (!templateKey) return null;
   const bySlotId = new Map<number, FillTemplateSetupFixedSlot>();
@@ -100,10 +110,12 @@ function normalizeTemplateSetup(value: unknown): FillTemplateSetup | null {
       bySlotId.set(normalized.slotId, normalized);
     }
   }
+  const numberedClues = normalizeNumberedClueSetup(raw.numberedClues);
   return {
     templateKey,
     keyword: normalizeKeyword(typeof raw.keyword === "string" ? raw.keyword : null),
     fixedSlots: [...bySlotId.values()].sort((a, b) => a.slotId - b.slotId),
+    ...(numberedClues && { numberedClues }),
   };
 }
 
@@ -127,7 +139,8 @@ export function parseTemplateSetupPayload(value: unknown): FillTemplateSetup[] {
   for (const item of templates) {
     const normalized = normalizeTemplateSetup(item);
     if (!normalized) continue;
-    if (!normalized.keyword && normalized.fixedSlots.length === 0) continue;
+    if (!normalized.keyword && !normalized.fixedSlots.length && !normalized.numberedClues?.enabled &&
+        !normalized.numberedClues?.words.length) continue;
     byKey.set(normalized.templateKey, normalized);
   }
   return [...byKey.values()].sort((a, b) => a.templateKey.localeCompare(b.templateKey));
@@ -142,6 +155,40 @@ export function buildTemplateSetupMap(value: unknown, validKeys?: Set<string>): 
   return map;
 }
 
+export function validateNumberedClueSetup(
+  templateName: string,
+  setup: NumberedClueSetup,
+  dictionaryWords?: ReadonlyMap<string, string>,
+): string | null {
+  if (!setup.enabled) return null;
+  if (getMissingNumberedClueNumbers(setup).length || hasDuplicateNumberedClueWords(setup)) {
+    return `Template ${templateName}: numbered clues require eight distinct dictionary words`;
+  }
+  const unavailable = dictionaryWords && setup.words.find(({ wordId, word }) => dictionaryWords.get(wordId) !== word);
+  return unavailable ? `Template ${templateName}: numbered clue word ${unavailable.number} is unavailable in dictionary` : null;
+}
+
+export function findSolvedNumberedClues(
+  slots: Slot[],
+  solved: string[],
+  words: NumberedClueWord[],
+  requiredWords: ReadonlyMap<string, ReadonlySet<number>>,
+): Map<number, NumberedClueWord> | null {
+  const byWord = new Map(words.map((word) => [word.word, word]));
+  const bySlot = new Map<number, NumberedClueWord>();
+  if (!byWord.size) return bySlot;
+  const seen = new Set<string>();
+  for (const slot of slots) {
+    const word = slot.cells.map(([row, col]) => solved[row]?.[col] ?? "").join("");
+    const selected = byWord.get(word);
+    if (!selected) continue;
+    if (seen.has(word) || !requiredWords.get(word)?.has(slot.id)) return null;
+    bySlot.set(slot.id, selected);
+    seen.add(word);
+  }
+  return bySlot.size === byWord.size ? bySlot : null;
+}
+
 function matchesMask(word: string, mask: string[]): boolean {
   if (word.length !== mask.length) return false;
   for (let index = 0; index < mask.length; index += 1) {
@@ -149,6 +196,26 @@ function matchesMask(word: string, mask: string[]): boolean {
     if (required !== "." && required !== word[index]) return false;
   }
   return true;
+}
+
+function canFitRequiredWords(
+  requiredWords: ReadonlyMap<string, ReadonlySet<number>>,
+  slotMasks: ReadonlyMap<number, string[]>,
+): boolean {
+  const wordBySlot = new Map<number, string>();
+  const assign = (word: string, visited: Set<number>): boolean => {
+    for (const slotId of requiredWords.get(word) ?? []) {
+      const mask = slotMasks.get(slotId);
+      if (!mask || visited.has(slotId) || !matchesMask(word, mask)) continue;
+      visited.add(slotId);
+      const previous = wordBySlot.get(slotId);
+      if (previous !== undefined && !assign(previous, visited)) continue;
+      wordBySlot.set(slotId, word);
+      return true;
+    }
+    return false;
+  };
+  return [...requiredWords.keys()].every((word) => assign(word, new Set()));
 }
 
 export function resolveTemplateSetupForEntry(
@@ -390,6 +457,7 @@ export function findKeywordPlacements(
   const selected: FillTemplateKeywordCell[] = [];
   const chosenLetters = new Map<string, string>(baseLetters);
   const placements: FillTemplateKeywordPlacement[] = [];
+  const placementSignatures = options.requiredWords?.size ? new Set<string>() : null;
   const placementLimit = Number.isFinite(maxPlacements) && maxPlacements > 0 ? Math.floor(maxPlacements) : 128;
   const zoneUsage = new Map<string, number>();
   const rowBandUsage = new Map<number, number>();
@@ -473,7 +541,13 @@ export function findKeywordPlacements(
   };
 
   const search = (keywordIndex: number): boolean => {
+    if (options.requiredWords?.size && !canFitRequiredWords(options.requiredWords, slotMasks)) return false;
     if (keywordIndex >= normalizedKeyword.length) {
+      if (placementSignatures) {
+        const signature = JSON.stringify([...chosenLetters].sort(([a], [b]) => a.localeCompare(b)));
+        if (placementSignatures.has(signature)) return false;
+        placementSignatures.add(signature);
+      }
       placements.push({
         letters: new Map(chosenLetters),
         cells: [...selected],
@@ -548,6 +622,7 @@ export function findKeywordPlacements(
 
   search(0);
   if (!placements.length) {
+    if (options.requiredWords?.size) return { error: `Template ${entry.name}: could not place all eight numbered clues` };
     return { error: `Template ${entry.name}: keyword ${normalizedKeyword} cannot be embedded into the template` };
   }
 

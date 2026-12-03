@@ -1,7 +1,7 @@
 vi.mock("@/auth", () => ({ authOptions: {} as unknown }));
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { GET } from "../../app/api/dictionary/templates/route";
+import { GET, POST } from "../../app/api/dictionary/templates/route";
 import { prisma, resetMocks, setAuthed } from "../mocks";
 import { makeCtx, makeReq, readJson } from "./_utils";
 
@@ -89,4 +89,26 @@ describe("/api/dictionary/templates (GET)", () => {
     expect(call?.where).toMatchObject({ language: "ru" });
     expect(call?.where).not.toHaveProperty("is_deleted");
   });
+});
+
+it("allows a scanwordist to save a dictionary filter template", async () => {
+  resetMocks();
+  setAuthed({ id: "17", role: "SCANWORDIST" });
+  prisma.dictionaryFilterTemplate.create.mockResolvedValue({ id: 7 });
+
+  const response = await POST(
+    makeReq("POST", "http://localhost/api/dictionary/templates", {
+      name: "Short words",
+      filter: { language: "ru", lenFilterField: "word", lenMax: 5 },
+    }),
+    makeCtx({}),
+  );
+
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ id: 7 });
+  expect(prisma.dictionaryFilterTemplate.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      data: expect.objectContaining({ createdBy: 17, name: "Short words", lenMax: 5 }),
+    }),
+  );
 });

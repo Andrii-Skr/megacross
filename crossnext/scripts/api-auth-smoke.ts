@@ -10,6 +10,7 @@ type Probe = {
   query?: Record<string, string | number | boolean | null | undefined>;
   body?: unknown;
   expectedStatuses?: number[];
+  expectedLocation?: string;
 };
 
 type ProbeResult = {
@@ -21,7 +22,11 @@ type ProbeResult = {
 
 const DEFAULT_EXPECTED_UNAUTHORIZED = [401, 403];
 const DEFAULT_TIMEOUT_MS = 12_000;
-const PUBLIC_ROUTE_ALLOWLIST = new Set(["app/api/auth/[...nextauth]/route.ts", "app/api/healthz/route.ts"]);
+const PUBLIC_ROUTE_ALLOWLIST = new Set([
+  "app/api/auth/[...nextauth]/route.ts",
+  "app/api/healthz/route.ts",
+  "app/api/security/csp-report/route.ts",
+]);
 
 const probes: Probe[] = [
   { name: "auth/status GET", method: "GET", path: "/api/auth/status", expectedStatuses: [401] },
@@ -117,7 +122,13 @@ const probes: Probe[] = [
     query: { jobId: "1" },
   },
   { name: "upload samples POST", method: "POST", path: "/api/upload/samples" },
-  { name: "ai generate-definition GET", method: "GET", path: "/api/ai/generate-definition" },
+  {
+    name: "ai generate-definition GET",
+    method: "GET",
+    path: "/api/ai/generate-definition",
+    expectedStatuses: [307],
+    expectedLocation: "/",
+  },
   {
     name: "ai generate-definition POST",
     method: "POST",
@@ -170,8 +181,11 @@ async function runProbe(baseUrl: string, probe: Probe, timeoutMs: number): Promi
       signal: controller.signal,
     });
     const expected = probe.expectedStatuses ?? DEFAULT_EXPECTED_UNAUTHORIZED;
-    const ok = expected.includes(res.status);
     const location = res.headers.get("location");
+    const ok =
+      expected.includes(res.status) &&
+      (probe.expectedLocation === undefined ||
+        (location !== null && new URL(location, url).href === new URL(probe.expectedLocation, url).href));
     let details = location ? `location=${location}` : "";
     if (!ok) {
       const text = toShortText(await res.text());
@@ -222,6 +236,10 @@ function hasAuthGuard(content: string): boolean {
     /requireAuth\s*:\s*true/.test(content) ||
     /getServerSession\s*\(/.test(content) ||
     /getToken\s*\(/.test(content) ||
+    /getValidatedSessionToken\s*\(/.test(content) ||
+    content.includes('from "@/lib/templateJobRoute"') ||
+    (/\bapiRoute\b/.test(content) &&
+      /\broles:\s*\[\s*["']\w|\bpermissions:\s*\[\s*Permissions\.|\bdefinitionImagePermissions\b/.test(content)) ||
     /NextAuth\s*\(/.test(content)
   );
 }
@@ -296,7 +314,7 @@ async function main() {
       hasFailures = true;
       console.log(`\nRuntime failures: ${failed.length}/${results.length}`);
     } else {
-      console.log(`\nPASS: ${results.length}/${results.length} endpoints rejected unauthenticated access.`);
+      console.log(`\nPASS: ${results.length}/${results.length} responses matched expectations.`);
     }
   }
 

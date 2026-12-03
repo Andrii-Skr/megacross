@@ -1,0 +1,27 @@
+{
+  "scope": "Final read-only review of matching.rs diff and permanent regression tests; no new dynamic checks",
+  "source": "/Users/macdark/Documents/js/megacross/cross/server/native/template-generator/src/matching.rs",
+  "matchingSha256": "5fb6bf904b8a5ad02b675c81b295fdb61831754a39d5ed74dce129c1990fc919",
+  "sameSourceAsEarlierIndependentDynamicReview": true,
+  "findings": [],
+  "verdict": "No new correctness defect found in the frozen diff",
+  "checked": {
+    "problemScratch": "by_cell/starts fully reset; resources rebuilt; reused start/dirs/options reset; only active prefix exposed; fresh problem truncates owned groups; stale tails contain owned memory only",
+    "ownersScratch": "Every active row is cleared and seen is refilled with NONE after resize; component traversal order is unchanged; normal control paths return all lent buffers",
+    "retention": "Capacity/aggregate-option bounds checked before returning scratch; oversized buffers are dropped and cache fields remain empty after take; no borrowed Evaluation state retained",
+    "boolMemo": "One Component-local cache, fixed groups/order/require_all; valid distinct double pairs make reserved_count a function of reserved; success inserted after best update; best_count is monotone; cached success cannot replace best or its prefix; cached failure never updates best",
+    "memoCapacity": "At most64 entries; misses after saturation recompute original matching; greedy remains disabled and allocation-free for memo",
+    "budgetAndCancellation": "search order, increments, upper-bound gates, stop checks, truncation decisions and rollback are unchanged; no caller reads disposable singles work arrays after a cache hit",
+    "unusualOptionsAndDirections": "Duplicate/reversed resource options are retained with original order; photo-resource collapse and same-resource double rejection unchanged; direction-set lookup still ignores order and retains original multiplicity; inline offsets rely on existing validated maximum of two",
+    "uniqueness": "assign_unique remains fresh, invalidates rendered slots, reconstructs materialized resources independently and requires every resource count to equal one"
+  },
+  "permanentTestReview": [
+    "Direction lookup/order/multiplicity parity including duplicate and unusual directions",
+    "Same reserved mask under different double prefixes, later best improvement, full failure and partial deficit",
+    "Memo enabled/disabled branch search equality at budgets0/1/16/2048, best selection, truncation and rollback",
+    "Cache reuse across shrinking/growing dimensions, changing resources/groups and0/1/2photos compared with fresh diagnostics including focus order"
+  ],
+  "priorDynamicEvidence": "Earlier independent review on this exact source hash passed23tests,160000 matcher comparisons,2400 large-component comparisons,2000 unusual-arrow problem comparisons,2000 sequential diagnostics, and12 independent materialized ownership recounts",
+  "sourceOrHarnessEdits": false,
+  "buildsTestsGenerationOrPerformanceRun": false
+}

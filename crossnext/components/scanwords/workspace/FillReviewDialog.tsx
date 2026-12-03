@@ -1,20 +1,24 @@
 "use client";
 
+import { NUMBERED_CLUE_NUMBERS } from "@megacross/cross-clues";
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   Bookmark,
+  ChevronDown,
   CircleAlert,
   CircleCheckBig,
   CirclePlus,
+  Hash,
   Image,
   Loader2,
   SquarePen,
+  Undo2,
 } from "lucide-react";
 import NextImage from "next/image";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { toast } from "sonner";
 import { type AddDefinitionCreatedPayload, AddDefinitionModal } from "@/components/dictionary/AddDefinitionModal";
@@ -32,7 +36,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getActionErrorMeta } from "@/lib/action-error";
 import { cn } from "@/lib/utils";
@@ -62,7 +67,7 @@ import {
   buildSlotFixedLetters,
   buildSlotIntersectionMask,
   type EditableReviewSlotState as EditableSlot,
-  filterSlotImages,
+  getReviewSlotImageGroups,
   mapPersistedRowsByTemplate,
   mergeTemplateStateWithDraft,
   mergeTemplateStateWithTemplateSetup,
@@ -71,10 +76,14 @@ import {
   normalizePersistedRows,
   normalizeWordInput,
   type PersistedReviewRow,
-  resolveSelectedImageId,
+  resolveReviewSlotImageId,
   wordMatchesFixedLetters,
 } from "./reviewDraftState";
-import { formatWordImageUploadError, type WordImageUploadErrorPayload } from "./wordImageUploadError";
+import {
+  formatWordImageGenerationError,
+  formatWordImageUploadError,
+  type WordImageUploadErrorPayload,
+} from "./wordImageUploadError";
 
 type WordOption = {
   value: string;
@@ -117,6 +126,7 @@ type DefinitionEditTarget = {
 };
 
 type FillReviewDialogProps = {
+  canFinalize?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   reviewJobId: string | null;
@@ -125,6 +135,7 @@ type FillReviewDialogProps = {
   templateSetup: TemplateSetupPayload | null;
   loading: boolean;
   finalizing: boolean;
+  canWriteDictionary?: boolean;
   error: string | null;
   onFinalize: (payload: FillFinalizePayload) => Promise<void>;
   onRequestCandidates: (params: {
@@ -331,12 +342,133 @@ function isEffectivePhotoDefinition(template: FillReviewTemplate, slot: FillRevi
   return Math.max(1, clueGroup.areaCellCount ?? 1) > 1;
 }
 
-function pickDefaultImageId(
-  images: WordImageOption[],
-  preferredImageId?: string | null,
-  bounds?: FillPhotoAreaBounds | null,
-): string | null {
-  return resolveSelectedImageId(images, preferredImageId, bounds);
+function wordImageListUrl(wordId: string) {
+  return `/api/dictionary/word/${encodeURIComponent(wordId)}/images?includeDefinitionImages=1`;
+}
+
+function rowImageCollectionUrl(wordId: string, opredId: string | null) {
+  return opredId
+    ? `/api/dictionary/def/${encodeURIComponent(opredId)}/images`
+    : `/api/dictionary/word/${encodeURIComponent(wordId)}/images`;
+}
+
+async function loadReviewWordImages(wordId: string, signal?: AbortSignal): Promise<WordImageOption[] | null> {
+  try {
+    const response = await fetch(wordImageListUrl(wordId), { cache: "no-store", signal });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as { images?: WordImageOption[] };
+    return Array.isArray(payload.images) ? payload.images : null;
+  } catch {
+    return null;
+  }
+}
+
+function getReviewDefinition(row: EditableSlot): string {
+  return row.manualNumberedClue == null ? row.definition.trim() : "";
+}
+
+function ReviewNumberPicker({
+  number,
+  slotId,
+  usedNumbers,
+  canAssign,
+  disabled,
+  errorId,
+  onChange,
+}: {
+  number: number | undefined;
+  slotId: number;
+  usedNumbers: ReadonlyMap<number, number>;
+  canAssign: boolean;
+  disabled: boolean;
+  errorId?: string;
+  onChange: (number: number | null) => void;
+}) {
+  const t = useTranslations();
+  const [open, setOpen] = useState(false);
+  const pickerLabel = t("scanwordsReviewClueNumber");
+  const triggerLabel =
+    number === undefined ? t("scanwordsReviewReplaceWithNumber") : t("scanwordsNumberedClueReviewLabel", { number });
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              size={number === undefined ? "icon" : "sm"}
+              variant={number === undefined ? "outline" : "secondary"}
+              className={cn(
+                "cursor-pointer aria-expanded:ring-2 aria-expanded:ring-ring/40",
+                number === undefined
+                  ? "size-10 md:size-8"
+                  : "h-10 min-w-10 bg-neutral-600 px-2 text-sm font-bold text-white tabular-nums hover:bg-neutral-700 md:h-8 md:min-w-8",
+              )}
+              aria-label={triggerLabel}
+              {...(errorId && { "aria-describedby": errorId })}
+              disabled={disabled}
+            >
+              {number === undefined ? (
+                <Hash className="size-4" aria-hidden />
+              ) : (
+                <>
+                  {number}
+                  <ChevronDown className="size-3 opacity-75" aria-hidden />
+                </>
+              )}
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        {!open && <TooltipContent>{triggerLabel}</TooltipContent>}
+      </Tooltip>
+      <PopoverContent align="end" sideOffset={6} aria-label={pickerLabel} className="w-max rounded-xl p-2.5">
+        <div className="mb-2 px-0.5 text-xs font-medium text-muted-foreground">{pickerLabel}</div>
+        <div className="grid grid-cols-4 gap-1 sm:grid-cols-8">
+          {NUMBERED_CLUE_NUMBERS.map((choice) => {
+            const selected = choice === number;
+            const owner = usedNumbers.get(choice);
+            return (
+              <Button
+                key={choice}
+                type="button"
+                size="icon"
+                variant={selected ? "default" : "outline"}
+                className="size-8 tabular-nums disabled:opacity-35"
+                aria-label={t("scanwordsNumberedClueReviewLabel", { number: choice })}
+                aria-pressed={selected}
+                disabled={disabled || !canAssign || (owner !== undefined && owner !== slotId)}
+                onClick={() => {
+                  onChange(choice);
+                  setOpen(false);
+                }}
+              >
+                {choice}
+              </Button>
+            );
+          })}
+        </div>
+        {number !== undefined && (
+          <div className="mt-2 border-t pt-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="w-full justify-start px-1.5 text-xs"
+              disabled={disabled}
+              onClick={() => {
+                onChange(null);
+                setOpen(false);
+              }}
+            >
+              <Undo2 className="size-3.5" aria-hidden />
+              {t("scanwordsReviewRestoreDefinition")}
+            </Button>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 function buildDefinitionClueGroups(template: FillReviewTemplate) {
@@ -435,6 +567,7 @@ function buildTemplateNeighborMap(templates: FillReviewTemplate[]): Map<string, 
 }
 
 export function FillReviewDialog({
+  canFinalize = true,
   open,
   onOpenChange,
   reviewJobId,
@@ -443,11 +576,13 @@ export function FillReviewDialog({
   templateSetup,
   loading,
   finalizing,
+  canWriteDictionary = true,
   error,
   onFinalize,
   onRequestCandidates,
 }: FillReviewDialogProps) {
   const t = useTranslations();
+  const rowErrorIdPrefix = useId();
   const [reviewTab, setReviewTab] = useState<ReviewListTab>("byTemplate");
   const [allRowsSortField, setAllRowsSortField] = useState<ReviewListSortField>("word");
   const [allRowsSortDirection, setAllRowsSortDirection] = useState<ReviewListSortDirection>("asc");
@@ -471,14 +606,16 @@ export function FillReviewDialog({
   const [staleDraftCount, setStaleDraftCount] = useState(0);
   const [imageBusyRowKey, setImageBusyRowKey] = useState<string | null>(null);
   const [imageGeneratingRowKey, setImageGeneratingRowKey] = useState<string | null>(null);
-  const imageGenerationPendingRef = useRef(false);
-  const imageGenerationEpochRef = useRef(0);
+  const [imageScopeByDefinition, setImageScopeByDefinition] = useState<Record<string, "word" | "definition">>({});
+  const imageMutationPendingRef = useRef(false);
+  const imageMutationVersionRef = useRef(0);
+  const imageOperationEpochRef = useRef(0);
   useEffect(() => {
     // A completed request must not attach its result to a reopened review or another job.
     void open;
     void reviewJobId;
     return () => {
-      imageGenerationEpochRef.current += 1;
+      imageOperationEpochRef.current += 1;
     };
   }, [open, reviewJobId]);
   const [imageErrorByRowKey, setImageErrorByRowKey] = useState<Record<string, string | null>>({});
@@ -568,6 +705,7 @@ export function FillReviewDialog({
       }
       initial = preferInitialPairedDefinitions(initial, restoredDrafts);
       const hydrateImageRequests: Array<Promise<void>> = [];
+      const requestsByWord = new Map<string, Promise<WordImageOption[] | null>>();
       for (const template of templates) {
         const serverSlotById = new Map(template.slots.map((slot) => [slot.slotId, slot]));
         for (const row of initial[template.key] ?? []) {
@@ -578,25 +716,15 @@ export function FillReviewDialog({
             (row.selectedImageId != null && !row.availableImages.some((image) => image.id === row.selectedImageId));
           if (!needsImages) continue;
           const wordId = row.wordId;
+          let request = requestsByWord.get(wordId);
+          if (!request) {
+            request = loadReviewWordImages(wordId);
+            requestsByWord.set(wordId, request);
+          }
           hydrateImageRequests.push(
-            (async () => {
-              try {
-                const response = await fetch(`/api/dictionary/word/${encodeURIComponent(wordId)}/images`, {
-                  method: "GET",
-                  cache: "no-store",
-                });
-                const payload = (await response.json().catch(() => ({}))) as { images?: WordImageOption[] };
-                if (!response.ok || !Array.isArray(payload.images)) return;
-                row.availableImages = payload.images;
-                row.selectedImageId = pickDefaultImageId(
-                  payload.images,
-                  row.selectedImageId,
-                  serverSlot?.photoAreaBounds,
-                );
-              } catch {
-                // Keep draft word/definition even if image metadata fails to hydrate.
-              }
-            })(),
+            request.then((images) => {
+              if (images) row.availableImages = images;
+            }),
           );
         }
       }
@@ -722,7 +850,14 @@ export function FillReviewDialog({
       setSlotsByTemplate((prev) => {
         const rows = prev[templateKey];
         if (!rows) return prev;
-        const nextRows = rows.map((row) => (row.slotId === slotId ? updater(row) : row));
+        const nextRows = rows.map((row) => {
+          if (row.slotId !== slotId) return row;
+          const next = updater(row);
+          if (row.opredId !== next.opredId && next.selectedImageId?.startsWith("definition:")) {
+            return { ...next, selectedImageId: null };
+          }
+          return next;
+        });
         return {
           ...prev,
           [templateKey]: nextRows,
@@ -742,20 +877,42 @@ export function FillReviewDialog({
     });
   }, []);
 
-  const refreshWordImages = useCallback(async (wordId: string): Promise<WordImageOption[]> => {
-    const response = await fetch(`/api/dictionary/word/${encodeURIComponent(wordId)}/images`, {
-      method: "GET",
-      cache: "no-store",
-    });
-    const payload = (await response.json().catch(() => ({}))) as {
-      images?: WordImageOption[];
-      message?: string;
-    };
-    if (!response.ok) {
-      throw new Error(payload.message || `HTTP ${response.status}`);
+  const refreshPhotoLibrary = useEffectEvent(async (signal: AbortSignal) => {
+    const words = new Set<string>();
+    for (const template of templates) {
+      const photoSlots = new Set(template.slots.filter((slot) => slot.isPhotoDefinition).map((slot) => slot.slotId));
+      for (const row of slotsByTemplate[template.key] ?? []) {
+        if (row.wordId && photoSlots.has(row.slotId)) words.add(row.wordId);
+      }
     }
-    return Array.isArray(payload.images) ? payload.images : [];
-  }, []);
+    if (!words.size) return;
+
+    const version = imageMutationVersionRef.current;
+    const results = await Promise.all(
+      [...words].map(async (id) => [id, await loadReviewWordImages(id, signal)] as const),
+    );
+    if (signal.aborted || version !== imageMutationVersionRef.current || imageMutationPendingRef.current) return;
+    if (!results.some(([, images]) => images)) return;
+    const byWord = new Map(results);
+    setSlotsByTemplate((previous) =>
+      Object.fromEntries(
+        Object.entries(previous).map(([key, rows]) => [
+          key,
+          rows.map((row) => {
+            const images = row.wordId ? byWord.get(row.wordId) : null;
+            return images ? { ...row, availableImages: images } : row;
+          }),
+        ]),
+      ),
+    );
+  });
+
+  useEffect(() => {
+    if (!open || !draftHydrated || !reviewJobId) return;
+    const controller = new AbortController();
+    void refreshPhotoLibrary(controller.signal);
+    return () => controller.abort();
+  }, [open, draftHydrated, reviewJobId]);
 
   const buildMask = useCallback(
     (template: FillReviewTemplate, slot: FillReviewSlot): string => {
@@ -810,13 +967,29 @@ export function FillReviewDialog({
       const definitionByWord = new Map<string, string>();
       const slotIdsByWord = new Map<string, number[]>();
       const slotByDefinition = new Map<string, number>();
+      const slotByNumber = new Map<number, number>();
       for (const slot of template.slots) {
         const current = rowById.get(slot.slotId);
         if (!current) continue;
         const word = normalizeWordInput(current.word);
-        const definition = (current.definition ?? "").trim();
+        const number = slot.numberedClue ?? current.manualNumberedClue;
+        const definition = number == null ? getReviewDefinition(current) : "";
         const rowRef = [{ templateKey: template.key, slotId: slot.slotId }];
 
+        if (number != null) {
+          if (slot.numberedClue === undefined && (!slot.numberedClueEligible || !current.wordId)) {
+            push(t("scanwordsReviewInvalidNumberedClue", { template: template.name, slot: slot.slotId }), rowRef);
+          }
+          const previousSlot = slotByNumber.get(number);
+          if (previousSlot === undefined) {
+            slotByNumber.set(number, slot.slotId);
+          } else {
+            push(t("scanwordsReviewDuplicateNumberedClue", { template: template.name, number }), [
+              ...rowRef,
+              { templateKey: template.key, slotId: previousSlot },
+            ]);
+          }
+        }
         if (!word) {
           push(`${template.name}: слот ${slot.slotId} — слово пустое`, rowRef, template.key);
           continue;
@@ -827,15 +1000,11 @@ export function FillReviewDialog({
         if (word.length !== slot.len) {
           push(`${template.name}: слот ${slot.slotId} — длина слова должна быть ${slot.len}`, rowRef, template.key);
         }
-        if (!definition) {
+        if (!definition && number == null) {
           push(`${template.name}: слот ${slot.slotId} — определение пустое`, rowRef, template.key);
         }
         if (isEffectivePhotoDefinition(template, slot)) {
-          const resolvedImageId = resolveSelectedImageId(
-            current.availableImages,
-            current.selectedImageId,
-            slot.photoAreaBounds,
-          );
+          const resolvedImageId = resolveReviewSlotImageId(current, slot.photoAreaBounds);
           if (!current.wordId) {
             push(
               `${template.name}: слот ${slot.slotId} — для фото-кластера нужно существующее слово словаря`,
@@ -916,7 +1085,7 @@ export function FillReviewDialog({
             const row = rowById.get(slotId);
             return {
               slotId,
-              length: (row?.definition ?? "").trim().length,
+              length: row ? getReviewDefinition(row).length : 0,
             };
           })
           .filter((item) => item.length > 0);
@@ -991,6 +1160,7 @@ export function FillReviewDialog({
     definitionLimits.maxPerCell,
     definitionLimits.maxPerHalfCell,
     slotsByTemplate,
+    t,
     templateNeighbors,
     templates,
   ]);
@@ -1016,6 +1186,14 @@ export function FillReviewDialog({
     for (const row of selectedSlots) byId.set(row.slotId, row);
     return byId;
   }, [selectedSlots]);
+  const selectedSlotByNumber = useMemo(() => {
+    const byNumber = new Map<number, number>();
+    for (const slot of selectedTemplate?.slots ?? []) {
+      const number = slot.numberedClue ?? selectedSlotById.get(slot.slotId)?.manualNumberedClue;
+      if (number != null) byNumber.set(number, slot.slotId);
+    }
+    return byNumber;
+  }, [selectedTemplate, selectedSlotById]);
   const selectedTemplateSlots = useMemo(() => {
     if (!selectedTemplate) return [];
     const ordered = [...selectedTemplate.slots];
@@ -1055,8 +1233,8 @@ export function FillReviewDialog({
 
       const aWord = normalizeWordInput(a.row.word);
       const bWord = normalizeWordInput(b.row.word);
-      const aDefinition = (a.row.definition ?? "").trim();
-      const bDefinition = (b.row.definition ?? "").trim();
+      const aDefinition = String(a.slot.numberedClue ?? a.row.manualNumberedClue ?? getReviewDefinition(a.row));
+      const bDefinition = String(b.slot.numberedClue ?? b.row.manualNumberedClue ?? getReviewDefinition(b.row));
 
       const primaryA = allRowsSortField === "word" ? aWord : aDefinition;
       const primaryB = allRowsSortField === "word" ? bWord : bDefinition;
@@ -1079,7 +1257,7 @@ export function FillReviewDialog({
     const definitionCounts = new Map<string, number>();
     for (const item of allTemplateRows) {
       const word = normalizeWordInput(item.row.word);
-      const definitionKey = normalizeDefinitionKey((item.row.definition ?? "").trim());
+      const definitionKey = normalizeDefinitionKey(getReviewDefinition(item.row));
       if (word) wordCounts.set(word, (wordCounts.get(word) ?? 0) + 1);
       if (definitionKey) definitionCounts.set(definitionKey, (definitionCounts.get(definitionKey) ?? 0) + 1);
     }
@@ -1091,7 +1269,7 @@ export function FillReviewDialog({
     for (const item of allTemplateRows) {
       const rowKey = keyForRow(item.template.key, item.slot.slotId);
       const word = normalizeWordInput(item.row.word);
-      const definitionKey = normalizeDefinitionKey((item.row.definition ?? "").trim());
+      const definitionKey = normalizeDefinitionKey(getReviewDefinition(item.row));
       const hasWordFamily = Boolean(word) && (wordCounts.get(word) ?? 0) > 1;
       const hasDefinitionFamily = Boolean(definitionKey) && (definitionCounts.get(definitionKey) ?? 0) > 1;
       const duplicateByWord = Boolean(word) && seenWords.has(word);
@@ -1118,7 +1296,7 @@ export function FillReviewDialog({
     return allTemplateRows.filter((item) => {
       const rowKey = keyForRow(item.template.key, item.slot.slotId);
       const word = normalizeWordInput(item.row.word);
-      const definition = (item.row.definition ?? "").trim();
+      const definition = String(item.slot.numberedClue ?? item.row.manualNumberedClue ?? getReviewDefinition(item.row));
       if (allRowsShowDuplicatesOnly && !allRowsDuplicateIndex.familyRowKeys.has(rowKey)) return false;
       if (allRowsShowErrorsOnly && !allRowsErrorRowKeys.has(rowKey)) return false;
       if (reviewTab === "all" && allRowsShowPhotoOnly && !isEffectivePhotoDefinition(item.template, item.slot)) {
@@ -1190,7 +1368,7 @@ export function FillReviewDialog({
     const usage = new Map<string, number>();
     for (const rows of Object.values(slotsByTemplate)) {
       for (const row of rows) {
-        const text = (row.definition ?? "").trim();
+        const text = getReviewDefinition(row);
         if (!text) continue;
         const key = normalizeDefinitionKey(text);
         usage.set(key, (usage.get(key) ?? 0) + 1);
@@ -1252,147 +1430,101 @@ export function FillReviewDialog({
     [buildMask, onRequestCandidates, t],
   );
 
-  const replaceRowImages = useCallback(
-    (templateKey: string, slotId: number, images: WordImageOption[], preferredImageId?: string | null) => {
-      const bounds = templates
-        .find((template) => template.key === templateKey)
-        ?.slots.find((slot) => slot.slotId === slotId)?.photoAreaBounds;
-      updateSlot(templateKey, slotId, (slot) => ({
-        ...slot,
-        availableImages: images,
-        selectedImageId: pickDefaultImageId(images, preferredImageId ?? slot.selectedImageId, bounds),
-      }));
-    },
-    [templates, updateSlot],
-  );
-
-  const handleUploadRowImage = useCallback(
-    async (template: FillReviewTemplate, slot: FillReviewSlot, row: EditableSlot, file: File) => {
-      if (!row.wordId) return;
-      const rowKey = keyForRow(template.key, slot.slotId);
-      const photoAreaSize = buildPhotoAreaSize(slot.photoAreaBounds);
-      const formData = new FormData();
-      formData.append("file", file, file.name);
-      if (photoAreaSize) {
-        formData.append("targetWidth", String(photoAreaSize.width));
-        formData.append("targetHeight", String(photoAreaSize.height));
+  const applyRowImageChange = useCallback(
+    (templateKey: string, row: EditableSlot, { image, deletedId }: { image?: WordImageOption; deletedId?: string }) => {
+      function updateImages(images: WordImageOption[]) {
+        if (image && !images.some((item) => item.id === image.id)) return [image, ...images];
+        if (deletedId) return images.filter((item) => item.id !== deletedId);
+        return images;
       }
 
+      setSlotsByTemplate((previous) =>
+        Object.fromEntries(
+          Object.entries(previous).map(([key, rows]) => [
+            key,
+            rows.map((current) => {
+              if (current.wordId !== row.wordId) return current;
+              const isSameRow =
+                key === templateKey &&
+                current.slotId === row.slotId &&
+                current.opredId === row.opredId &&
+                current.definition === row.definition;
+              const selectedImageId = image && isSameRow ? image.id : current.selectedImageId;
+              return {
+                ...current,
+                availableImages: updateImages(current.availableImages),
+                selectedImageId: deletedId === selectedImageId ? null : selectedImageId,
+              };
+            }),
+          ]),
+        ),
+      );
+      setCandidateMap((previous) =>
+        Object.fromEntries(
+          Object.entries(previous).map(([key, candidates]) => [
+            key,
+            candidates.map((candidate) =>
+              candidate.wordId === row.wordId
+                ? { ...candidate, availableImages: updateImages(candidate.availableImages ?? []) }
+                : candidate,
+            ),
+          ]),
+        ),
+      );
+    },
+    [],
+  );
+
+  const runRowImageOperation = useCallback(
+    async (
+      templateKey: string,
+      row: EditableSlot,
+      operation: { type: "upload" | "generate" | "delete"; url: string; init: RequestInit; deletedId?: string },
+    ) => {
+      if (!row.wordId || imageMutationPendingRef.current) return;
+      imageMutationPendingRef.current = true;
+      imageMutationVersionRef.current += 1;
+      const epoch = imageOperationEpochRef.current;
+      const rowKey = keyForRow(templateKey, row.slotId);
       setImageBusyRowKey(rowKey);
+      if (operation.type === "generate") setImageGeneratingRowKey(rowKey);
       setRowImageError(rowKey, null);
+
+      const fallbackKey =
+        operation.type === "delete"
+          ? "scanwordsReviewImageDeleteError"
+          : operation.type === "upload"
+            ? "scanwordsReviewImageUploadError"
+            : "scanwordsReviewImageGenerateError";
       try {
-        const response = await fetch(`/api/dictionary/word/${encodeURIComponent(row.wordId)}/images`, {
-          method: "POST",
-          body: formData,
-        });
+        const response = await fetch(operation.url, operation.init);
         const payload = (await response.json().catch(() => ({}))) as WordImageUploadErrorPayload & {
           image?: WordImageOption;
         };
-        if (!response.ok) {
-          throw new Error(formatWordImageUploadError(payload, t, "scanwordsReviewImageUploadError"));
-        }
-        const images = await refreshWordImages(row.wordId);
-        replaceRowImages(template.key, slot.slotId, images, payload.image?.id ?? null);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : t("scanwordsReviewImageUploadError");
-        setRowImageError(rowKey, message);
-        toast.error(message);
-      } finally {
-        setImageBusyRowKey(null);
-      }
-    },
-    [refreshWordImages, replaceRowImages, setRowImageError, t],
-  );
-
-  const handleGenerateRowImage = useCallback(
-    async (template: FillReviewTemplate, slot: FillReviewSlot, row: EditableSlot) => {
-      const target = buildPhotoAreaSize(slot.photoAreaBounds);
-      if (!row.wordId || !row.definition.trim() || !target || imageGenerationPendingRef.current || imageBusyRowKey)
-        return;
-      imageGenerationPendingRef.current = true;
-      const epoch = imageGenerationEpochRef.current;
-      const rowKey = keyForRow(template.key, slot.slotId);
-      setImageBusyRowKey(rowKey);
-      setImageGeneratingRowKey(rowKey);
-      setRowImageError(rowKey, null);
-      try {
-        const response = await fetch(`/api/dictionary/word/${encodeURIComponent(row.wordId)}/images/generate`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ definition: row.definition, targetWidth: target.width, targetHeight: target.height }),
-        });
-        const payload = (await response.json().catch(() => ({}))) as { image?: WordImageOption; errorCode?: string };
-        if (epoch !== imageGenerationEpochRef.current) return;
-        if (!response.ok || !payload.image) {
+        if (epoch !== imageOperationEpochRef.current) return;
+        if (!response.ok || (operation.type !== "delete" && !payload.image)) {
           const message =
-            response.status === 403
-              ? t("forbidden")
-              : payload.errorCode === "AI_NOT_CONFIGURED"
-                ? t("scanwordsReviewImageAiNotConfigured")
-                : payload.errorCode === "AI_RATE_LIMITED"
-                  ? t("scanwordsReviewImageRateLimited")
-                  : payload.errorCode === "AI_IMAGE_TIMEOUT"
-                    ? t("scanwordsReviewImageTimeout")
-                    : payload.errorCode === "AI_IMAGE_REJECTED"
-                      ? t("scanwordsReviewImageRejected")
-                      : t("scanwordsReviewImageGenerateError");
-          throw new Error(message);
+            operation.type === "generate"
+              ? formatWordImageGenerationError(response.status, payload.errorCode, t)
+              : formatWordImageUploadError(payload, t, fallbackKey);
+          setRowImageError(rowKey, message);
+          toast.error(message);
+          return;
         }
-        const image = payload.image;
-        updateSlot(template.key, slot.slotId, (current) => {
-          // Word/meaning can change while the image is being generated.
-          if (current.wordId !== row.wordId || current.definition !== row.definition) return current;
-          return {
-            ...current,
-            availableImages: [image, ...current.availableImages.filter((item) => item.id !== image.id)],
-            selectedImageId: image.id,
-          };
-        });
-      } catch (error) {
-        if (epoch !== imageGenerationEpochRef.current) return;
-        const message = error instanceof Error ? error.message : t("scanwordsReviewImageGenerateError");
+        applyRowImageChange(templateKey, row, { image: payload.image, deletedId: operation.deletedId });
+      } catch {
+        if (epoch !== imageOperationEpochRef.current) return;
+        const message = t(fallbackKey);
         setRowImageError(rowKey, message);
         toast.error(message);
       } finally {
-        imageGenerationPendingRef.current = false;
+        imageMutationPendingRef.current = false;
+        imageMutationVersionRef.current += 1;
         setImageBusyRowKey(null);
         setImageGeneratingRowKey(null);
       }
     },
-    [imageBusyRowKey, setRowImageError, t, updateSlot],
-  );
-
-  const handleDeleteRowImage = useCallback(
-    async (template: FillReviewTemplate, slot: FillReviewSlot, row: EditableSlot, imageId: string) => {
-      if (!row.wordId) return;
-      const rowKey = keyForRow(template.key, slot.slotId);
-      setImageBusyRowKey(rowKey);
-      setRowImageError(rowKey, null);
-      try {
-        const response = await fetch(
-          `/api/dictionary/word/${encodeURIComponent(row.wordId)}/images/${encodeURIComponent(imageId)}`,
-          { method: "DELETE" },
-        );
-        const payload = (await response.json().catch(() => ({}))) as { message?: string };
-        if (!response.ok) {
-          throw new Error(payload.message || `HTTP ${response.status}`);
-        }
-        const images = await refreshWordImages(row.wordId);
-        replaceRowImages(
-          template.key,
-          slot.slotId,
-          images,
-          row.selectedImageId === imageId ? null : row.selectedImageId,
-        );
-      } catch (error) {
-        const message = error instanceof Error ? error.message : t("scanwordsReviewImageDeleteError");
-        setRowImageError(rowKey, message);
-        toast.error(message);
-      } finally {
-        setImageBusyRowKey(null);
-      }
-    },
-    [refreshWordImages, replaceRowImages, setRowImageError, t],
+    [applyRowImageChange, setRowImageError, t],
   );
 
   const applyNewWord = useCallback(
@@ -1501,7 +1633,7 @@ export function FillReviewDialog({
       const rows = slotsByTemplate[template.key] ?? [];
       for (const row of rows) {
         const word = normalizeWordInput(row.word);
-        const definition = (row.definition ?? "").trim();
+        const definition = getReviewDefinition(row);
         if (!word || !definition) continue;
         const selectedDefinitionOption =
           row.definitionOptions.find((option) => option.text === definition && option.opredId === row.opredId) ??
@@ -1576,7 +1708,7 @@ export function FillReviewDialog({
   }, []);
 
   const runFinalize = useCallback(async () => {
-    if (!reviewData) return;
+    if (!canFinalize || !reviewData) return;
     const payload = buildFinalizePayload(reviewData, slotsByTemplate, definitionLimits);
 
     setSubmitting(true);
@@ -1599,7 +1731,17 @@ export function FillReviewDialog({
     } finally {
       setSubmitting(false);
     }
-  }, [definitionLimits, onFinalize, reviewData, sendModerationCards, slotsByTemplate, draftStorageKey, reviewJobId, t]);
+  }, [
+    canFinalize,
+    definitionLimits,
+    onFinalize,
+    reviewData,
+    sendModerationCards,
+    slotsByTemplate,
+    draftStorageKey,
+    reviewJobId,
+    t,
+  ]);
 
   const handleFinalize = useCallback(async () => {
     if (!reviewData) return;
@@ -1667,8 +1809,40 @@ export function FillReviewDialog({
     compact?: boolean;
   }) => {
     const rowKey = keyForRow(template.key, slot.slotId);
+    const numberedClue = slot.numberedClue ?? row.manualNumberedClue ?? undefined;
+    const canAssignNumber =
+      reviewTab === "byTemplate" &&
+      slot.numberedClue === undefined &&
+      slot.numberedClueEligible === true &&
+      !!row.wordId;
+    const editManualNumber =
+      reviewTab === "byTemplate" && slot.numberedClue === undefined && numberedClue !== undefined;
+    const numberedClueBadge = numberedClue !== undefined && (
+      <span className="inline-flex size-6 items-center justify-center rounded bg-neutral-600 font-bold text-white">
+        <span className="sr-only">{t("scanwordsNumberedClueReviewLabel", { number: numberedClue })}</span>
+        <span aria-hidden>{numberedClue}</span>
+      </span>
+    );
     const isCandidateLoading = candidateLoadingKey === rowKey;
-    const rowHasError = (validation.rowMessages.get(rowKey)?.length ?? 0) > 0;
+    const rowErrors = validation.rowMessages.get(rowKey);
+    const rowHasError = rowErrors != null && rowErrors.length > 0;
+    const rowErrorId = rowHasError ? `${rowErrorIdPrefix}-${encodeURIComponent(rowKey)}` : undefined;
+    const rowErrorList = rowHasError && (
+      <ul
+        id={rowErrorId}
+        className={cn(
+          "grid gap-1 wrap-anywhere text-xs leading-snug font-medium text-destructive [contain:inline-size]",
+          (compact || numberedClue !== undefined) && "mt-1",
+        )}
+      >
+        {rowErrors.map((message) => (
+          <li key={message} className="flex items-start gap-1.5">
+            <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
+            <span className="min-w-0">{message}</span>
+          </li>
+        ))}
+      </ul>
+    );
     const rowHighlightClass = cn(
       rowHasError ? "fill-review-error-row-bg" : highlightDuplicate ? "bg-orange-500/10" : "",
       compact && row.bookmarked && !rowHasError && "bg-amber-500/10 [box-shadow:inset_3px_0_0_rgb(245_158_11)]",
@@ -1689,7 +1863,7 @@ export function FillReviewDialog({
       const isCurrent = text === currentDefinition;
       if (isCurrent) return true;
       const totalUsed = definitionUsageCountByKey.get(key) ?? 0;
-      const usedByCurrentRow = key === currentDefinitionKey && currentDefinition.length > 0 ? 1 : 0;
+      const usedByCurrentRow = numberedClue === undefined && key === currentDefinitionKey ? 1 : 0;
       return totalUsed - usedByCurrentRow <= 0;
     });
     if (pairedMaxLength != null) {
@@ -1719,9 +1893,18 @@ export function FillReviewDialog({
     const intersectionIndexes = new Set(slot.intersections.map((item) => item.index));
     const fixedLetters = buildFixedLetters(template, slot);
     const templateLang = toSupportedLanguage(template.language);
-    const compatibleImages = filterSlotImages(row.availableImages, slot.photoAreaBounds);
-    const resolvedSelectedImageId = resolveSelectedImageId(compatibleImages, row.selectedImageId);
-    const selectedImage = compatibleImages.find((image) => image.id === resolvedSelectedImageId) ?? null;
+    const { definitionImages, wordImages } = getReviewSlotImageGroups(row, slot.photoAreaBounds);
+    const imageGroups = [
+      { label: "scanwordsReviewImagesOfDefinition", images: definitionImages },
+      { label: "scanwordsReviewImagesOfWord", images: wordImages },
+    ];
+    const resolvedSelectedImageId = resolveReviewSlotImageId(row, slot.photoAreaBounds);
+    const selectedImage = [...definitionImages, ...wordImages].find((image) => image.id === resolvedSelectedImageId);
+    const imageScopeKey = `${reviewJobId ?? ""}:${rowKey}:${row.opredId ?? ""}`;
+    const imageScope = row.opredId ? (imageScopeByDefinition[imageScopeKey] ?? "definition") : "word";
+    const imageCollectionUrl = row.wordId
+      ? rowImageCollectionUrl(row.wordId, imageScope === "definition" ? row.opredId : null)
+      : null;
     const photoAreaSize = buildPhotoAreaSize(slot.photoAreaBounds);
     const imageError = imageErrorByRowKey[rowKey] ?? null;
     const imageBusy = imageBusyRowKey != null;
@@ -1734,7 +1917,7 @@ export function FillReviewDialog({
             size="icon"
             variant="ghost"
             className={cn(
-              "size-6 shrink-0",
+              "size-10 shrink-0 md:size-6",
               row.bookmarked ? "text-amber-600 hover:text-amber-700 dark:text-amber-400" : "text-muted-foreground",
             )}
             onClick={() =>
@@ -1756,24 +1939,38 @@ export function FillReviewDialog({
     ) : null;
 
     return (
-      <tr key={rowKey} className={rowHighlightClass}>
-        {compact && <td className="w-10 min-w-10 align-top py-0.5 pl-1 pr-0">{compactBookmarkControl}</td>}
+      <tr
+        key={rowKey}
+        className={cn(
+          "grid min-w-0 border-b last:border-b-0 md:table-row md:border-0",
+          compact && "grid-cols-[auto_minmax(0,1fr)]",
+          rowHighlightClass,
+        )}
+      >
         {compact && (
-          <td className="w-16 min-w-16 align-top px-1 py-0.5 text-center text-[11px] font-medium tabular-nums text-muted-foreground">
+          <td className="block w-10 min-w-10 self-center align-top py-0.5 pl-1 md:table-cell">
+            {compactBookmarkControl}
+          </td>
+        )}
+        {compact && (
+          <td className="block self-center align-top px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground md:table-cell md:w-16 md:min-w-16 md:px-1 md:text-center">
+            <span className="md:hidden">{t("scanwordsReviewTemplateNumber")} </span>
             {resolveTemplatePageNumber(template)}
           </td>
         )}
         <td
           className={cn(
-            "align-top px-2",
-            compact ? "w-[220px] min-w-[220px] py-0.5" : "py-2",
-            showTemplateName && "w-[280px] min-w-[280px]",
+            "block min-w-0 align-top px-2 py-2 md:table-cell",
+            compact && "col-span-full md:w-[220px] md:min-w-[220px] md:py-0.5",
+            showTemplateName && "md:w-[280px] md:min-w-[280px]",
           )}
         >
           <div className={cn("grid", compact ? "gap-0" : "gap-2")}>
             {showTemplateName && !compact && (
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                <span>{t("scanwordsReviewWordTemplate", { name: template.sourceName ?? template.name })}</span>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="min-w-0 wrap-anywhere">
+                  {t("scanwordsReviewWordTemplate", { name: template.sourceName ?? template.name })}
+                </span>
                 {rowHasError && (
                   <Badge variant="destructive" size="sm" className="px-1.5 text-[10px]">
                     {t("scanwordsTemplateError")}
@@ -1795,110 +1992,95 @@ export function FillReviewDialog({
                 #{slot.slotId} · {slot.dir} · {slot.r}:{slot.c} · {t("scanwordsReviewLength", { count: slot.len })}
               </div>
             )}
-            <div className={cn("flex items-center gap-2", compact && "gap-1.5")}>
-              <Select
-                value={selectedWordValue ?? ""}
-                disabled={isCandidateLoading || finalizing || submitting}
-                onOpenChange={(isOpen) => {
-                  if (!isOpen) return;
-                  if (isCandidateLoading) return;
-                  void requestCandidates(template, slot);
-                }}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  const selectedOption = wordOptions.find((option) => option.value === value);
-                  if (!selectedOption) return;
-                  if (!wordMatchesFixedLetters(selectedOption.word, fixedLetters)) return;
-                  updateSlot(template.key, slot.slotId, (prev) => {
-                    const nextDefinitions = selectedOption.definitions;
-                    const unusedDefinitions = nextDefinitions.filter((option) => {
-                      const key = normalizeDefinitionKey(option.text);
-                      return (
-                        (definitionUsageCountByKey.get(key) ?? 0) -
-                          (key === normalizeDefinitionKey(prev.definition) ? 1 : 0) <=
-                        0
-                      );
-                    });
-                    const selectedDefinition =
-                      pickReviewDefinition(
-                        pairedMaxLength == null ? nextDefinitions : unusedDefinitions,
-                        prev,
-                        pairedMaxLength,
-                      ) ?? pickReviewDefinition(nextDefinitions, prev, null);
-                    return {
-                      ...prev,
-                      word: selectedOption.word,
-                      wordId: selectedOption.wordId,
-                      definition: selectedDefinition?.text ?? "",
-                      opredId: selectedDefinition?.opredId ?? null,
-                      definitionOptions: nextDefinitions,
-                      availableImages: selectedOption.availableImages,
-                      selectedImageId: pickDefaultImageId(selectedOption.availableImages, null, slot.photoAreaBounds),
-                    };
-                  });
-                }}
-              >
-                <SelectTrigger
-                  size={compact ? "xs" : "default"}
-                  className={cn(
-                    "w-full px-2 text-sm",
-                    compact ? "!h-6 !px-2 !py-0 text-[13px]" : "h-8",
-                    rowHasError && "border-destructive/60 ring-1 ring-destructive/30",
-                  )}
-                >
-                  {isCandidateLoading ? (
-                    <span className="inline-flex items-center gap-2 text-muted-foreground">
-                      <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                      <span>{t("loading")}</span>
-                    </span>
-                  ) : selectedWordOption ? (
-                    <span
-                      className={cn("inline-flex font-sans text-[12px] tracking-[0.12em]", compact && "text-[11px]")}
-                    >
-                      {Array.from({ length: slot.len }, (_, index) => {
-                        const letter = selectedWordOption.word[index] ?? ".";
-                        const cell = slot.cells[index];
-                        const letterKey = `${selectedWordOption.value}:${cell?.[0] ?? slot.r}:${cell?.[1] ?? slot.c}`;
+            {numberedClue !== undefined ? (
+              <span className="wrap-anywhere px-2 py-0.5 text-sm font-medium">{row.word}</span>
+            ) : (
+              <div className={cn("flex items-center gap-2", compact && "gap-1.5")}>
+                <Select
+                  value={selectedWordValue ?? ""}
+                  disabled={isCandidateLoading || finalizing || submitting}
+                  onOpenChange={(isOpen) => {
+                    if (!isOpen) return;
+                    if (isCandidateLoading) return;
+                    void requestCandidates(template, slot);
+                  }}
+                  onValueChange={(value) => {
+                    if (!value) return;
+                    const selectedOption = wordOptions.find((option) => option.value === value);
+                    if (!selectedOption) return;
+                    if (!wordMatchesFixedLetters(selectedOption.word, fixedLetters)) return;
+                    updateSlot(template.key, slot.slotId, (prev) => {
+                      const nextDefinitions = selectedOption.definitions;
+                      const unusedDefinitions = nextDefinitions.filter((option) => {
+                        const key = normalizeDefinitionKey(option.text);
                         return (
-                          <span
-                            key={letterKey}
-                            className={
-                              intersectionIndexes.has(index)
-                                ? "font-bold text-blue-600 dark:text-blue-400"
-                                : "font-normal"
-                            }
-                          >
-                            {letter}
-                          </span>
+                          (definitionUsageCountByKey.get(key) ?? 0) -
+                            (key === normalizeDefinitionKey(prev.definition) ? 1 : 0) <=
+                          0
                         );
-                      })}
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">{t("scanwordsReviewSelectCandidate")}</span>
-                  )}
-                </SelectTrigger>
-                <SelectContent>
-                  {isCandidateLoading && (
-                    <SelectItem value={`${rowKey}:loading`} disabled>
-                      <span className="inline-flex items-center gap-2">
+                      });
+                      const selectedDefinition =
+                        pickReviewDefinition(
+                          pairedMaxLength == null ? nextDefinitions : unusedDefinitions,
+                          prev,
+                          pairedMaxLength,
+                        ) ?? pickReviewDefinition(nextDefinitions, prev, null);
+                      return {
+                        ...prev,
+                        word: selectedOption.word,
+                        wordId: selectedOption.wordId,
+                        definition: selectedDefinition?.text ?? "",
+                        opredId: selectedDefinition?.opredId ?? null,
+                        definitionOptions: nextDefinitions,
+                        availableImages: selectedOption.availableImages,
+                        selectedImageId: prev.wordId === selectedOption.wordId ? prev.selectedImageId : null,
+                      };
+                    });
+                    if (selectedOption.wordId && isEffectivePhotoDefinition(template, slot)) {
+                      const selectedWordId = selectedOption.wordId;
+                      const epoch = imageOperationEpochRef.current;
+                      const version = imageMutationVersionRef.current;
+                      void loadReviewWordImages(selectedWordId).then((images) => {
+                        if (
+                          !images ||
+                          epoch !== imageOperationEpochRef.current ||
+                          version !== imageMutationVersionRef.current ||
+                          imageMutationPendingRef.current
+                        )
+                          return;
+                        updateSlot(template.key, slot.slotId, (current) =>
+                          current.wordId === selectedWordId ? { ...current, availableImages: images } : current,
+                        );
+                      });
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    size={compact ? "xs" : "default"}
+                    className={cn(
+                      "min-w-0 flex-1 px-2 text-sm",
+                      compact
+                        ? "data-[size=xs]:h-auto min-h-10 md:min-h-6 data-[size=xs]:py-1 text-[13px]"
+                        : "data-[size=default]:h-auto min-h-10 md:min-h-8 py-1",
+                      rowHasError && "border-destructive/60 ring-1 ring-destructive/30",
+                    )}
+                  >
+                    {isCandidateLoading ? (
+                      <span className="inline-flex items-center gap-2 text-muted-foreground">
                         <Loader2 className="size-3.5 animate-spin" aria-hidden />
                         <span>{t("loading")}</span>
                       </span>
-                    </SelectItem>
-                  )}
-                  {wordOptions.map((option) => (
-                    <SelectItem
-                      key={option.value}
-                      value={option.value}
-                      disabled={!wordMatchesFixedLetters(option.word, fixedLetters)}
-                    >
+                    ) : selectedWordOption ? (
                       <span
-                        className={cn("inline-flex font-sans text-[12px] tracking-[0.12em]", compact && "text-[11px]")}
+                        className={cn(
+                          "inline-flex min-w-0 flex-wrap font-sans text-[12px] tracking-[0.12em]",
+                          compact && "text-[11px]",
+                        )}
                       >
                         {Array.from({ length: slot.len }, (_, index) => {
-                          const letter = option.word[index] ?? ".";
+                          const letter = selectedWordOption.word[index] ?? ".";
                           const cell = slot.cells[index];
-                          const letterKey = `${option.value}:${cell?.[0] ?? slot.r}:${cell?.[1] ?? slot.c}`;
+                          const letterKey = `${selectedWordOption.value}:${cell?.[0] ?? slot.r}:${cell?.[1] ?? slot.c}`;
                           return (
                             <span
                               key={letterKey}
@@ -1913,399 +2095,559 @@ export function FillReviewDialog({
                           );
                         })}
                       </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="outline"
-                    className={cn("shrink-0", compact ? "size-6" : "size-8")}
-                    onClick={() => {
-                      const mask = buildMask(template, slot);
-                      const fixedLetters = Array.from(mask)
-                        .map((letter, index) => {
-                          if (letter === ".") return null;
-                          return { index, letter };
-                        })
-                        .filter((item): item is { index: number; letter: string } => item != null);
-                      setWordCreateTarget({
-                        templateKey: template.key,
-                        slotId: slot.slotId,
-                        language: template.language,
-                        length: slot.len,
-                        fixedLetters,
-                      });
-                    }}
-                    aria-label={t("new")}
-                  >
-                    <CirclePlus className={cn(compact ? "size-3.5" : "size-4")} aria-hidden />
-                    <span className="sr-only">{t("new")}</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t("new")}</TooltipContent>
-              </Tooltip>
-            </div>
+                    ) : (
+                      <span className="whitespace-normal text-left text-muted-foreground">
+                        {t("scanwordsReviewSelectCandidate")}
+                      </span>
+                    )}
+                  </SelectTrigger>
+                  <SelectContent>
+                    {isCandidateLoading && (
+                      <SelectItem value={`${rowKey}:loading`} disabled>
+                        <span className="inline-flex items-center gap-2">
+                          <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                          <span>{t("loading")}</span>
+                        </span>
+                      </SelectItem>
+                    )}
+                    {wordOptions.map((option) => (
+                      <SelectItem
+                        key={option.value}
+                        value={option.value}
+                        disabled={!wordMatchesFixedLetters(option.word, fixedLetters)}
+                      >
+                        <span
+                          className={cn(
+                            "inline-flex font-sans text-[12px] tracking-[0.12em]",
+                            compact && "text-[11px]",
+                          )}
+                        >
+                          {Array.from({ length: slot.len }, (_, index) => {
+                            const letter = option.word[index] ?? ".";
+                            const cell = slot.cells[index];
+                            const letterKey = `${option.value}:${cell?.[0] ?? slot.r}:${cell?.[1] ?? slot.c}`;
+                            return (
+                              <span
+                                key={letterKey}
+                                className={
+                                  intersectionIndexes.has(index)
+                                    ? "font-bold text-blue-600 dark:text-blue-400"
+                                    : "font-normal"
+                                }
+                              >
+                                {letter}
+                              </span>
+                            );
+                          })}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {canWriteDictionary && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="outline"
+                        className={cn("size-10 shrink-0", compact ? "md:size-6" : "md:size-8")}
+                        onClick={() => {
+                          const mask = buildMask(template, slot);
+                          const fixedLetters = Array.from(mask)
+                            .map((letter, index) => {
+                              if (letter === ".") return null;
+                              return { index, letter };
+                            })
+                            .filter((item): item is { index: number; letter: string } => item != null);
+                          setWordCreateTarget({
+                            templateKey: template.key,
+                            slotId: slot.slotId,
+                            language: template.language,
+                            length: slot.len,
+                            fixedLetters,
+                          });
+                        }}
+                        aria-label={t("new")}
+                      >
+                        <CirclePlus className={cn(compact ? "size-3.5" : "size-4")} aria-hidden />
+                        <span className="sr-only">{t("new")}</span>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t("new")}</TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
+            )}
           </div>
         </td>
-        <td className={cn("align-top px-2", compact ? "py-0.5" : "py-2")}>
-          <div className={cn("grid", compact ? "gap-0" : "gap-2")}>
-            {showTemplateName && !compact && (
-              <div aria-hidden className="invisible flex items-center gap-2 text-[11px] text-muted-foreground">
-                <span>{t("scanwordsReviewWordTemplate", { name: template.sourceName ?? template.name })}</span>
-                {rowHasError && (
-                  <Badge variant="destructive" size="sm" className="px-1.5 text-[10px]">
-                    {t("scanwordsTemplateError")}
-                  </Badge>
-                )}
-                {highlightDuplicate && (
-                  <Badge
-                    variant="outline"
-                    size="sm"
-                    className="border-orange-400/70 bg-orange-500/10 px-1.5 text-[10px] text-orange-500"
-                  >
-                    {t("scanwordsReviewDuplicateBadge")}
-                  </Badge>
-                )}
-              </div>
-            )}
-            {!compact && (
-              <div className={cn("flex items-center gap-2", rowMetaClass)}>
-                <span>
-                  {pairedMaxLength == null
-                    ? t("scanwordsReviewDefinitionLen", { count: row.definition.trim().length })
-                    : t("scanwordsReviewPairedDefinitionLength", {
-                        count: currentDefinition.length,
-                        max: pairedMaxLength,
-                      })}
-                </span>
-                {isEffectivePhotoDefinition(template, slot) && (
-                  <span
-                    className="inline-flex items-center rounded border border-sky-500/40 bg-sky-500/10 p-0.5 text-sky-700 dark:text-sky-300"
-                    role="img"
-                    title={t("scanwordsReviewPhotoDefinition")}
-                    aria-label={t("scanwordsReviewPhotoDefinition")}
-                  >
-                    <Image className="size-3" aria-hidden />
+        <td
+          className={cn(
+            "col-span-full block min-w-0 align-top px-2 pb-3 md:table-cell",
+            compact ? "md:py-0.5" : "md:py-2",
+          )}
+        >
+          {numberedClue !== undefined && !editManualNumber ? (
+            <>
+              {numberedClueBadge}
+              {rowErrorList}
+            </>
+          ) : (
+            <div className={cn("grid", compact ? "gap-0" : "gap-2")}>
+              {showTemplateName && !compact && (
+                <div aria-hidden className="invisible hidden flex-wrap items-center gap-2 text-[11px] md:flex">
+                  <span className="min-w-0 wrap-anywhere">
+                    {t("scanwordsReviewWordTemplate", { name: template.sourceName ?? template.name })}
                   </span>
-                )}
-              </div>
-            )}
-            <div className={cn("flex items-center gap-2", compact && "gap-1.5")}>
-              <Select
-                value={selectedDefIndexByText >= 0 ? String(selectedDefIndexByText) : ""}
-                disabled={isCandidateLoading || finalizing || submitting}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  const index = Number.parseInt(value, 10);
-                  if (!Number.isFinite(index) || index < 0) return;
-                  const option = filteredDefinitionOptions[index];
-                  if (!option) return;
-                  updateSlot(template.key, slot.slotId, (prev) => ({
-                    ...prev,
-                    definition: option.text,
-                    opredId: option.opredId,
-                  }));
-                }}
-              >
-                <SelectTrigger
-                  size={compact ? "xs" : "default"}
-                  className={cn(
-                    "h-auto w-full items-start px-2 text-sm",
-                    compact ? "!h-6 !min-h-6 !px-2 !py-0 text-[13px]" : "min-h-8 py-1",
-                    rowHasError && "border-destructive/60 ring-1 ring-destructive/30",
+                  {rowHasError && (
+                    <Badge variant="destructive" size="sm" className="px-1.5 text-[10px]">
+                      {t("scanwordsTemplateError")}
+                    </Badge>
                   )}
-                >
-                  {isCandidateLoading ? (
-                    <span className="inline-flex items-center gap-2 text-muted-foreground">
-                      <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                      <span>{t("loading")}</span>
-                    </span>
-                  ) : (
-                    <span
-                      className={cn(
-                        "flex max-h-14 w-full min-w-0 items-center gap-2 overflow-y-auto whitespace-normal pr-1 text-left leading-snug",
-                        compact && "max-h-10 gap-1.5 leading-tight",
-                        row.definition ? "" : "text-muted-foreground",
-                      )}
-                    >
-                      <span className="min-w-0 flex-1">{row.definition || t("definition")}</span>
-                      {compact && selectedDefinitionDifficulty != null && (
-                        <Badge variant="outline" size="sm" className="shrink-0 px-1 text-[9px] font-normal">
-                          {`${t("difficultyFilterLabel")} ${selectedDefinitionDifficulty}`}
-                        </Badge>
-                      )}
-                    </span>
-                  )}
-                </SelectTrigger>
-                <SelectContent>
-                  {isCandidateLoading && (
-                    <SelectItem value={`${rowKey}:definition-loading`} disabled>
-                      <span className="inline-flex items-center gap-2">
-                        <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                        <span>{t("loading")}</span>
-                      </span>
-                    </SelectItem>
-                  )}
-                  {filteredDefinitionOptions.length === 0 && (
-                    <SelectItem value={`${rowKey}:definition-empty`} disabled>
-                      {t("noData")}
-                    </SelectItem>
-                  )}
-                  {filteredDefinitionOptions.map((option, index) => {
-                    const definitionLength = option.text.trim().length;
-                    return (
-                      <SelectItem key={`${option.opredId ?? "custom"}:${option.text}`} value={String(index)}>
-                        <div className="flex w-full items-center gap-2 pr-1">
-                          <span className="min-w-0 flex-1 truncate leading-snug">{option.text}</span>
-                          <div className="ml-auto flex items-center gap-1">
-                            <Badge
-                              variant="secondary"
-                              size="sm"
-                              className="px-1.5 text-[10px] font-normal"
-                              title={t("scanwordsReviewDefinitionLen", { count: definitionLength })}
-                            >
-                              {t("scanwordsReviewLength", { count: definitionLength })}
-                            </Badge>
-                            {Number.isFinite(option.difficulty as number) && (
-                              <Badge variant="outline" size="sm" className="px-1.5 text-[10px] font-normal">
-                                {`${t("difficultyFilterLabel")} ${option.difficulty}`}
-                              </Badge>
-                            )}
-                          </div>
-                        </div>
-                      </SelectItem>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="outline"
-                    className={cn("shrink-0", compact ? "size-6" : "size-8")}
-                    onClick={(event) => {
-                      if (!row.wordId) return;
-                      const buttonRect = event.currentTarget.getBoundingClientRect();
-                      const existing = row.definitionOptions.map((option, index) => ({
-                        id: option.opredId ?? `custom-${slot.slotId}-${index}`,
-                        text: option.text,
-                        ...(templateLang ? { lang: templateLang } : {}),
-                      }));
-                      setDefinitionCreateTarget({
-                        templateKey: template.key,
-                        slotId: slot.slotId,
-                        wordId: row.wordId,
-                        word: row.word,
-                        language: template.language,
-                        existing,
-                        openAnchor: {
-                          x: buttonRect.left,
-                          y: buttonRect.top,
-                        },
-                      });
-                    }}
-                    disabled={!row.wordId}
-                    aria-label={t("addDefinition")}
-                  >
-                    <CirclePlus className={cn(compact ? "size-3.5" : "size-4")} aria-hidden />
-                    <span className="sr-only">{t("addDefinition")}</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t("addDefinition")}</TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="outline"
-                    className={cn("shrink-0", compact ? "size-6" : "size-8")}
-                    onClick={() => {
-                      if (!row.opredId || !row.wordId) return;
-                      setDefinitionEditTarget({
-                        templateKey: template.key,
-                        slotId: slot.slotId,
-                        wordId: row.wordId,
-                        opredId: row.opredId,
-                        definition: row.definition,
-                      });
-                    }}
-                    disabled={!row.opredId || !row.wordId}
-                    aria-label={t("editDefinition")}
-                  >
-                    <SquarePen className={cn(compact ? "size-3.5" : "size-4")} aria-hidden />
-                    <span className="sr-only">{t("editDefinition")}</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t("editDefinition")}</TooltipContent>
-              </Tooltip>
-            </div>
-            {pairedDefinitionWarning && (
-              <output className="flex items-start gap-1 text-[11px] text-amber-700 dark:text-amber-400">
-                <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
-                <span>
-                  {t(
-                    hasPreferredPairedDefinition
-                      ? "scanwordsReviewPairedDefinitionShort"
-                      : "scanwordsReviewPairedDefinitionUnavailable",
-                    { min: PAIRED_DEFINITION_MIN_LENGTH, max: pairedMaxLength },
-                  )}
-                </span>
-              </output>
-            )}
-            {!compact && isEffectivePhotoDefinition(template, slot) && (
-              <div className="rounded-md border border-sky-500/25 bg-sky-500/5 p-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="text-xs text-muted-foreground">
-                    {photoAreaSize
-                      ? t("scanwordsReviewImageArea", {
-                          width: photoAreaSize.width,
-                          height: photoAreaSize.height,
-                        })
-                      : t("scanwordsReviewImageAreaUnknown")}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
+                  {highlightDuplicate && (
+                    <Badge
                       variant="outline"
-                      disabled={
-                        !row.wordId || !row.definition.trim() || !photoAreaSize || imageBusy || finalizing || submitting
-                      }
-                      onClick={() => void handleGenerateRowImage(template, slot, row)}
-                    >
-                      {imageGeneratingRowKey === rowKey
-                        ? t("scanwordsReviewImageGenerating")
-                        : t("scanwordsReviewImageGenerate")}
-                    </Button>
-                    <input
-                      id={fileInputId}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      className="hidden"
-                      disabled={!row.wordId || imageBusy || finalizing || submitting}
-                      onChange={(event) => {
-                        const file = event.currentTarget.files?.[0];
-                        event.currentTarget.value = "";
-                        if (!file) return;
-                        void handleUploadRowImage(template, slot, row, file);
-                      }}
-                    />
-                    <Button
-                      type="button"
                       size="sm"
-                      variant="outline"
-                      disabled={!row.wordId || imageBusy || finalizing || submitting}
-                      onClick={() => {
-                        const input = document.getElementById(fileInputId) as HTMLInputElement | null;
-                        input?.click();
-                      }}
+                      className="border-orange-400/70 bg-orange-500/10 px-1.5 text-[10px] text-orange-500"
                     >
-                      {imageBusy ? t("loading") : t("scanwordsReviewImageUpload")}
-                    </Button>
-                  </div>
+                      {t("scanwordsReviewDuplicateBadge")}
+                    </Badge>
+                  )}
                 </div>
-                {!row.wordId && (
-                  <div className="mt-2 text-xs text-muted-foreground">{t("scanwordsReviewImageWordRequired")}</div>
-                )}
-                {selectedImage && (
-                  <div className="mt-3 grid gap-2">
-                    <div className="overflow-hidden rounded border bg-background">
-                      <NextImage
-                        src={selectedImage.url}
-                        alt={selectedImage.fileName}
-                        width={selectedImage.width}
-                        height={selectedImage.height}
-                        className="h-32 w-full object-contain"
-                        unoptimized
-                      />
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      {t("scanwordsReviewImageMeta", {
-                        width: selectedImage.width,
-                        height: selectedImage.height,
-                      })}
-                    </div>
-                  </div>
-                )}
-                {compatibleImages.length > 0 && (
-                  <div className="mt-3 grid gap-2">
-                    <div className="text-xs font-medium">{t("scanwordsReviewImageChoose")}</div>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {compatibleImages.map((image) => {
-                        const active = resolvedSelectedImageId === image.id;
-                        return (
-                          <div
-                            key={image.id}
+              )}
+              {!compact && numberedClue === undefined && (
+                <div className={cn("flex items-center gap-2", rowMetaClass)}>
+                  <span>
+                    {pairedMaxLength == null
+                      ? t("scanwordsReviewDefinitionLen", { count: row.definition.trim().length })
+                      : t("scanwordsReviewPairedDefinitionLength", {
+                          count: currentDefinition.length,
+                          max: pairedMaxLength,
+                        })}
+                  </span>
+                  {isEffectivePhotoDefinition(template, slot) && (
+                    <span
+                      className="inline-flex size-3.5 shrink-0 items-center justify-center rounded border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                      role="img"
+                      title={t("scanwordsReviewPhotoDefinition")}
+                      aria-label={t("scanwordsReviewPhotoDefinition")}
+                    >
+                      <Image className="size-3" aria-hidden />
+                    </span>
+                  )}
+                </div>
+              )}
+              <div className={cn("flex flex-wrap items-start gap-2 md:flex-nowrap", compact && "gap-1.5")}>
+                {numberedClue === undefined && (
+                  <>
+                    <Select
+                      value={selectedDefIndexByText >= 0 ? String(selectedDefIndexByText) : ""}
+                      disabled={isCandidateLoading || finalizing || submitting}
+                      onValueChange={(value) => {
+                        if (!value) return;
+                        const index = Number.parseInt(value, 10);
+                        if (!Number.isFinite(index) || index < 0) return;
+                        const option = filteredDefinitionOptions[index];
+                        if (!option) return;
+                        updateSlot(template.key, slot.slotId, (prev) => ({
+                          ...prev,
+                          definition: option.text,
+                          opredId: option.opredId,
+                        }));
+                      }}
+                    >
+                      <SelectTrigger
+                        size={compact ? "xs" : "default"}
+                        aria-label={t("scanwordsReviewChooseDefinition")}
+                        aria-describedby={rowErrorId}
+                        className={cn(
+                          "w-full min-w-0 items-start px-2 text-sm md:w-auto md:flex-1",
+                          compact
+                            ? "data-[size=xs]:h-auto min-h-10 md:min-h-6 data-[size=xs]:py-1 text-[13px]"
+                            : "data-[size=default]:h-auto min-h-10 md:min-h-8 py-1.5",
+                          rowHasError && "border-destructive/60 ring-1 ring-destructive/30",
+                        )}
+                      >
+                        {isCandidateLoading ? (
+                          <span className="inline-flex items-center gap-2 text-muted-foreground">
+                            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                            <span>{t("loading")}</span>
+                          </span>
+                        ) : (
+                          <span
                             className={cn(
-                              "grid gap-2 rounded border p-2",
-                              active ? "border-sky-500 bg-sky-500/10" : "border-border",
+                              "flex w-full min-w-0 items-start gap-2 whitespace-normal text-left leading-snug",
+                              compact && "gap-1.5 leading-tight",
+                              row.definition ? "" : "text-muted-foreground",
                             )}
                           >
-                            <button
+                            <span className="min-w-0 flex-1 wrap-anywhere">{row.definition || t("definition")}</span>
+                            {compact && selectedDefinitionDifficulty != null && (
+                              <Badge variant="outline" size="sm" className="shrink-0 px-1 text-[9px] font-normal">
+                                {`${t("difficultyFilterLabel")} ${selectedDefinitionDifficulty}`}
+                              </Badge>
+                            )}
+                          </span>
+                        )}
+                      </SelectTrigger>
+                      <SelectContent className="max-w-(--radix-select-content-available-width) [&_[data-slot=select-item]>span:last-child]:min-w-0 [&_[data-slot=select-item]>span:last-child]:flex-1">
+                        {isCandidateLoading && (
+                          <SelectItem value={`${rowKey}:definition-loading`} disabled>
+                            <span className="inline-flex items-center gap-2">
+                              <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                              <span>{t("loading")}</span>
+                            </span>
+                          </SelectItem>
+                        )}
+                        {filteredDefinitionOptions.length === 0 && (
+                          <SelectItem value={`${rowKey}:definition-empty`} disabled>
+                            {t("noData")}
+                          </SelectItem>
+                        )}
+                        {filteredDefinitionOptions.map((option, index) => {
+                          const definitionLength = option.text.trim().length;
+                          return (
+                            <SelectItem key={`${option.opredId ?? "custom"}:${option.text}`} value={String(index)}>
+                              <div className="flex w-full min-w-0 items-start gap-2 pr-1">
+                                <span className="min-w-0 flex-1 wrap-anywhere leading-snug">{option.text}</span>
+                                <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                                  <Badge
+                                    variant="secondary"
+                                    size="sm"
+                                    className="px-1.5 text-[10px] font-normal"
+                                    title={t("scanwordsReviewDefinitionLen", { count: definitionLength })}
+                                  >
+                                    {t("scanwordsReviewLength", { count: definitionLength })}
+                                  </Badge>
+                                  {Number.isFinite(option.difficulty as number) && (
+                                    <Badge variant="outline" size="sm" className="px-1.5 text-[10px] font-normal">
+                                      {`${t("difficultyFilterLabel")} ${option.difficulty}`}
+                                    </Badge>
+                                  )}
+                                </div>
+                              </div>
+                            </SelectItem>
+                          );
+                        })}
+                      </SelectContent>
+                    </Select>
+                    {canWriteDictionary && (
+                      <>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
                               type="button"
-                              className="overflow-hidden rounded border bg-background"
-                              onClick={() =>
-                                updateSlot(template.key, slot.slotId, (prev) => ({
-                                  ...prev,
-                                  selectedImageId: image.id,
-                                }))
-                              }
-                              disabled={imageBusy || finalizing || submitting}
+                              size="icon"
+                              variant="outline"
+                              className={cn("size-10 shrink-0", compact ? "md:size-6" : "md:size-8")}
+                              onClick={(event) => {
+                                if (!row.wordId) return;
+                                const buttonRect = event.currentTarget.getBoundingClientRect();
+                                const existing = row.definitionOptions.map((option, index) => ({
+                                  id: option.opredId ?? `custom-${slot.slotId}-${index}`,
+                                  text: option.text,
+                                  ...(templateLang ? { lang: templateLang } : {}),
+                                }));
+                                setDefinitionCreateTarget({
+                                  templateKey: template.key,
+                                  slotId: slot.slotId,
+                                  wordId: row.wordId,
+                                  word: row.word,
+                                  language: template.language,
+                                  existing,
+                                  openAnchor: {
+                                    x: buttonRect.left,
+                                    y: buttonRect.top,
+                                  },
+                                });
+                              }}
+                              disabled={!row.wordId}
+                              aria-label={t("addDefinition")}
                             >
-                              <NextImage
-                                src={image.url}
-                                alt={image.fileName}
-                                width={image.width}
-                                height={image.height}
-                                className="h-24 w-full object-contain"
-                                unoptimized
-                              />
-                            </button>
-                            <div className="flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                className={cn(
-                                  "text-left text-xs",
-                                  active ? "font-medium text-foreground" : "text-muted-foreground",
-                                )}
-                                onClick={() =>
-                                  updateSlot(template.key, slot.slotId, (prev) => ({
-                                    ...prev,
-                                    selectedImageId: image.id,
-                                  }))
-                                }
-                                disabled={imageBusy || finalizing || submitting}
-                              >
-                                {image.fileName}
-                              </button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 px-2 text-destructive"
-                                onClick={() => void handleDeleteRowImage(template, slot, row, image.id)}
-                                disabled={imageBusy || finalizing || submitting}
-                              >
-                                {t("delete")}
-                              </Button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
+                              <CirclePlus className={cn(compact ? "size-3.5" : "size-4")} aria-hidden />
+                              <span className="sr-only">{t("addDefinition")}</span>
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{t("addDefinition")}</TooltipContent>
+                        </Tooltip>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="outline"
+                              className={cn("size-10 shrink-0", compact ? "md:size-6" : "md:size-8")}
+                              onClick={() => {
+                                if (!row.opredId || !row.wordId) return;
+                                setDefinitionEditTarget({
+                                  templateKey: template.key,
+                                  slotId: slot.slotId,
+                                  wordId: row.wordId,
+                                  opredId: row.opredId,
+                                  definition: row.definition,
+                                });
+                              }}
+                              disabled={!row.opredId || !row.wordId}
+                              aria-label={t("editDefinition")}
+                            >
+                              <SquarePen className={cn(compact ? "size-3.5" : "size-4")} aria-hidden />
+                              <span className="sr-only">{t("editDefinition")}</span>
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{t("editDefinition")}</TooltipContent>
+                        </Tooltip>
+                      </>
+                    )}
+                  </>
                 )}
-                {imageError && <div className="mt-2 text-xs text-destructive">{imageError}</div>}
+                {(canAssignNumber || editManualNumber) && (
+                  <ReviewNumberPicker
+                    number={numberedClue}
+                    slotId={slot.slotId}
+                    usedNumbers={selectedSlotByNumber}
+                    canAssign={canAssignNumber}
+                    disabled={isCandidateLoading || finalizing || submitting}
+                    errorId={rowErrorId}
+                    onChange={(number) => {
+                      updateSlot(template.key, slot.slotId, (prev) => ({ ...prev, manualNumberedClue: number }));
+                    }}
+                  />
+                )}
               </div>
-            )}
-          </div>
+              {rowErrorList}
+              {pairedDefinitionWarning && (
+                <output className="flex items-start gap-1 text-[11px] text-amber-700 dark:text-amber-400">
+                  <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
+                  <span>
+                    {t(
+                      hasPreferredPairedDefinition
+                        ? "scanwordsReviewPairedDefinitionShort"
+                        : "scanwordsReviewPairedDefinitionUnavailable",
+                      { min: PAIRED_DEFINITION_MIN_LENGTH, max: pairedMaxLength },
+                    )}
+                  </span>
+                </output>
+              )}
+              {!compact && isEffectivePhotoDefinition(template, slot) && (
+                <div className="rounded-md border border-sky-500/25 bg-sky-500/5 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs text-muted-foreground">
+                      {photoAreaSize
+                        ? t("scanwordsReviewImageArea", {
+                            width: photoAreaSize.width,
+                            height: photoAreaSize.height,
+                          })
+                        : t("scanwordsReviewImageAreaUnknown")}
+                    </div>
+                    {canWriteDictionary && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {row.wordId && row.opredId && (
+                          <Select
+                            value={imageScope}
+                            onValueChange={(value) => {
+                              if (value === "definition" || value === "word") {
+                                setImageScopeByDefinition((previous) => ({ ...previous, [imageScopeKey]: value }));
+                              }
+                            }}
+                            disabled={imageBusy || finalizing || submitting}
+                          >
+                            <SelectTrigger size="sm" aria-label={t("scanwordsReviewImageScope")}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="definition">{t("scanwordsReviewImageToDefinition")}</SelectItem>
+                              <SelectItem value="word">{t("scanwordsReviewImageToWord")}</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={
+                            !imageCollectionUrl ||
+                            !row.definition.trim() ||
+                            !photoAreaSize ||
+                            imageBusy ||
+                            finalizing ||
+                            submitting
+                          }
+                          onClick={() => {
+                            if (!imageCollectionUrl || !photoAreaSize) return;
+                            void runRowImageOperation(template.key, row, {
+                              type: "generate",
+                              url: `${imageCollectionUrl}/generate`,
+                              init: {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  ...(imageScope === "word" ? { definition: row.definition } : {}),
+                                  targetWidth: photoAreaSize.width,
+                                  targetHeight: photoAreaSize.height,
+                                }),
+                              },
+                            });
+                          }}
+                        >
+                          {imageGeneratingRowKey === rowKey
+                            ? t("scanwordsReviewImageGenerating")
+                            : t("scanwordsReviewImageGenerate")}
+                        </Button>
+                        <input
+                          id={fileInputId}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          className="hidden"
+                          disabled={!row.wordId || imageBusy || finalizing || submitting}
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = "";
+                            if (!file || !imageCollectionUrl) return;
+                            const form = new FormData();
+                            form.append("file", file, file.name);
+                            if (photoAreaSize) {
+                              form.append("targetWidth", String(photoAreaSize.width));
+                              form.append("targetHeight", String(photoAreaSize.height));
+                            }
+                            void runRowImageOperation(template.key, row, {
+                              type: "upload",
+                              url: imageCollectionUrl,
+                              init: { method: "POST", body: form },
+                            });
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!row.wordId || imageBusy || finalizing || submitting}
+                          onClick={() => {
+                            const input = document.getElementById(fileInputId) as HTMLInputElement | null;
+                            input?.click();
+                          }}
+                        >
+                          {imageBusy ? t("loading") : t("scanwordsReviewImageUpload")}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  {!row.wordId && (
+                    <div className="mt-2 text-xs text-muted-foreground">{t("scanwordsReviewImageWordRequired")}</div>
+                  )}
+                  {selectedImage && (
+                    <div className="mt-3 grid gap-2">
+                      <div className="overflow-hidden rounded border bg-background">
+                        <NextImage
+                          src={selectedImage.url}
+                          alt={selectedImage.fileName}
+                          width={selectedImage.width}
+                          height={selectedImage.height}
+                          className="h-32 w-full object-contain"
+                          unoptimized
+                        />
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {t("scanwordsReviewImageMeta", {
+                          width: selectedImage.width,
+                          height: selectedImage.height,
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {imageGroups.some(({ images }) => images.length) && (
+                    <div className="mt-3 grid gap-3">
+                      <div className="text-xs font-medium">{t("scanwordsReviewImageChoose")}</div>
+                      {imageGroups
+                        .filter(({ images }) => images.length)
+                        .map(({ label, images }) => (
+                          <fieldset key={label} className="grid min-w-0 gap-2">
+                            <legend className="mb-2 text-xs text-muted-foreground">{t(label)}</legend>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {images.map((image) => {
+                                const active = resolvedSelectedImageId === image.id;
+                                return (
+                                  <div
+                                    key={image.id}
+                                    className={cn(
+                                      "grid gap-2 rounded border p-2",
+                                      active ? "border-sky-500 bg-sky-500/10" : "border-border",
+                                    )}
+                                  >
+                                    <button
+                                      type="button"
+                                      aria-pressed={active}
+                                      className="overflow-hidden rounded border bg-background"
+                                      onClick={() =>
+                                        updateSlot(template.key, slot.slotId, (prev) => ({
+                                          ...prev,
+                                          selectedImageId: image.id,
+                                        }))
+                                      }
+                                      disabled={imageBusy || finalizing || submitting}
+                                    >
+                                      <NextImage
+                                        src={image.url}
+                                        alt={image.fileName}
+                                        width={image.width}
+                                        height={image.height}
+                                        className="h-24 w-full object-contain"
+                                        unoptimized
+                                      />
+                                    </button>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <button
+                                        type="button"
+                                        className={cn(
+                                          "min-w-0 wrap-anywhere text-left text-xs",
+                                          active ? "font-medium text-foreground" : "text-muted-foreground",
+                                        )}
+                                        onClick={() =>
+                                          updateSlot(template.key, slot.slotId, (prev) => ({
+                                            ...prev,
+                                            selectedImageId: image.id,
+                                          }))
+                                        }
+                                        disabled={imageBusy || finalizing || submitting}
+                                      >
+                                        {image.fileName}
+                                      </button>
+                                      {canWriteDictionary && (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="ghost"
+                                          className="h-7 px-2 text-destructive"
+                                          onClick={() => {
+                                            if (!row.wordId) return;
+                                            const url = image.opredId
+                                              ? image.url
+                                              : `${rowImageCollectionUrl(row.wordId, null)}/${encodeURIComponent(image.id)}`;
+                                            void runRowImageOperation(template.key, row, {
+                                              type: "delete",
+                                              url,
+                                              init: { method: "DELETE" },
+                                              deletedId: image.id,
+                                            });
+                                          }}
+                                          disabled={imageBusy || finalizing || submitting}
+                                        >
+                                          {t("delete")}
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </fieldset>
+                        ))}
+                    </div>
+                  )}
+                  {imageError && <div className="mt-2 text-xs text-destructive">{imageError}</div>}
+                </div>
+              )}
+            </div>
+          )}
         </td>
       </tr>
     );
@@ -2316,19 +2658,19 @@ export function FillReviewDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           className={cn(
-            "max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[1240px]",
+            "max-h-[calc(100dvh-1rem)] max-w-[calc(100%-1rem)] grid-cols-1 overflow-y-auto p-3 sm:w-[calc(100%-2rem)] sm:max-h-[calc(100dvh-2rem)] sm:max-w-[1240px] sm:p-6",
             reviewTab === "proofreading" &&
-              "h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-3 sm:max-w-[1360px]",
+              "h-[calc(100dvh-1rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-h-[calc(100dvh-1rem)] sm:max-w-[1360px] sm:p-3",
           )}
           aria-describedby={undefined}
           id="fill-review-dialog-content"
         >
-          <DialogHeader className={cn(reviewTab === "proofreading" && "gap-0 px-1")}>
-            <DialogTitle>{t("scanwordsReviewTitle")}</DialogTitle>
+          <DialogHeader className={cn("text-left", reviewTab === "proofreading" && "gap-0 px-1")}>
+            <DialogTitle className="pr-8 leading-tight">{t("scanwordsReviewTitle")}</DialogTitle>
             {reviewTab !== "proofreading" && (
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <DialogDescription className="flex-1">{t("scanwordsReviewDescription")}</DialogDescription>
-                <div className="shrink-0">{renderFinalizeButton()}</div>
+                {canFinalize ? <div className="shrink-0 max-sm:[&>button]:w-full">{renderFinalizeButton()}</div> : null}
               </div>
             )}
           </DialogHeader>
@@ -2353,18 +2695,18 @@ export function FillReviewDialog({
                 )}
                 <div
                   className={cn(
-                    "sticky -top-6 z-30 -mx-1 flex h-12 flex-nowrap items-center gap-2 border-b bg-background px-1",
-                    reviewTab === "proofreading" && "top-0 mx-0 h-10",
+                    "-mx-1 flex flex-wrap items-center gap-2 border-b bg-background px-1 pb-2 xl:sticky xl:-top-6 xl:z-30 xl:h-12 xl:flex-nowrap xl:pb-0",
+                    reviewTab === "proofreading" && "mx-0 xl:top-0 xl:h-10",
                   )}
                 >
-                  <div className="inline-flex shrink-0 items-center rounded-md border p-0.5">
+                  <div className="inline-flex max-w-full flex-wrap items-center rounded-md border p-0.5 xl:shrink-0">
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button
                           type="button"
                           size="sm"
                           variant={reviewTab === "byTemplate" ? "secondary" : "ghost"}
-                          className="h-7 px-2 text-xs"
+                          className="h-9 px-2 text-xs md:h-7"
                           onClick={() => handleReviewTabChange("byTemplate")}
                         >
                           {t("scanwordsReviewTabByTemplate")}
@@ -2378,7 +2720,7 @@ export function FillReviewDialog({
                           type="button"
                           size="sm"
                           variant={reviewTab === "all" ? "secondary" : "ghost"}
-                          className="h-7 px-2 text-xs"
+                          className="h-9 px-2 text-xs md:h-7"
                           onClick={() => handleReviewTabChange("all")}
                         >
                           {t("scanwordsReviewTabAll")}
@@ -2392,7 +2734,7 @@ export function FillReviewDialog({
                           type="button"
                           size="sm"
                           variant={reviewTab === "proofreading" ? "secondary" : "ghost"}
-                          className="h-7 px-2 text-xs"
+                          className="h-9 px-2 text-xs md:h-7"
                           onClick={() => handleReviewTabChange("proofreading")}
                         >
                           {t("scanwordsReviewTabProofreading")}
@@ -2403,7 +2745,7 @@ export function FillReviewDialog({
                   </div>
 
                   {reviewTab !== "byTemplate" && (
-                    <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2 overflow-x-auto">
+                    <div className="flex w-full min-w-0 flex-wrap items-center gap-2 xl:flex-1 xl:flex-nowrap xl:justify-end-safe xl:overflow-x-auto">
                       {reviewTab === "proofreading" && (
                         <Button
                           type="button"
@@ -2428,12 +2770,12 @@ export function FillReviewDialog({
                         onChange={(event) => setAllRowsSearchQuery(event.target.value)}
                         placeholder={t("scanwordsReviewSearchPlaceholder")}
                         aria-label={t("scanwordsReviewSearchAria")}
-                        className="h-8 w-[220px] shrink-0"
+                        className="h-9 w-full sm:w-[220px] xl:h-8 xl:shrink-0"
                         disabled={reviewLoading || finalizing || submitting}
                       />
                       <label
                         htmlFor="scanwords-review-show-duplicates-only"
-                        className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs text-muted-foreground"
+                        className="inline-flex items-center gap-2 text-xs text-muted-foreground xl:shrink-0"
                       >
                         <Checkbox
                           id="scanwords-review-show-duplicates-only"
@@ -2446,7 +2788,7 @@ export function FillReviewDialog({
                       </label>
                       <label
                         htmlFor="scanwords-review-show-errors-only"
-                        className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs text-muted-foreground"
+                        className="inline-flex items-center gap-2 text-xs text-muted-foreground xl:shrink-0"
                       >
                         <Checkbox
                           id="scanwords-review-show-errors-only"
@@ -2460,7 +2802,7 @@ export function FillReviewDialog({
                       {reviewTab === "all" && (
                         <label
                           htmlFor="scanwords-review-show-photo-only"
-                          className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs text-muted-foreground"
+                          className="inline-flex items-center gap-2 text-xs text-muted-foreground xl:shrink-0"
                         >
                           <Checkbox
                             id="scanwords-review-show-photo-only"
@@ -2477,16 +2819,19 @@ export function FillReviewDialog({
                 </div>
 
                 {reviewTab === "byTemplate" && (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                     <span className="text-xs text-muted-foreground">{t("scanwordsReviewTemplate")}</span>
                     <Select
                       value={selectedTemplate?.key ?? ""}
                       onValueChange={(value) => setSelectedTemplateKey(value)}
                       disabled={reviewLoading || finalizing || submitting}
                     >
-                      <SelectTrigger className="h-8 min-w-[220px] max-w-[420px] px-2 text-sm">
+                      <SelectTrigger
+                        aria-label={t("scanwordsReviewTemplate")}
+                        className="w-full min-w-0 max-w-[420px] px-2 text-sm sm:w-56"
+                      >
                         {selectedTemplate ? (
-                          <span className="inline-flex w-full items-center gap-2">
+                          <span className="inline-flex w-full min-w-0 items-center gap-2">
                             {selectedTemplateHasErrors ? (
                               <CircleAlert className="size-4 shrink-0 text-amber-600" aria-hidden />
                             ) : (
@@ -2498,7 +2843,7 @@ export function FillReviewDialog({
                           <span className="text-muted-foreground">{t("scanwordsReviewTemplate")}</span>
                         )}
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent className="max-w-(--radix-select-content-available-width) [&_[data-slot=select-item]>span:last-child]:min-w-0">
                         {templates.map((template) => {
                           const hasErrors = (validation.templateMessages.get(template.key)?.length ?? 0) > 0;
                           return (
@@ -2509,7 +2854,7 @@ export function FillReviewDialog({
                                 ) : (
                                   <CircleCheckBig className="size-4 shrink-0 text-emerald-500" aria-hidden />
                                 )}
-                                <span className="truncate">{template.sourceName ?? template.name}</span>
+                                <span className="min-w-0 wrap-anywhere">{template.sourceName ?? template.name}</span>
                               </span>
                             </SelectItem>
                           );
@@ -2520,12 +2865,12 @@ export function FillReviewDialog({
                 )}
 
                 {error && (
-                  <div className="fill-review-error-panel-bg rounded border border-destructive/40 p-2 text-xs text-destructive">
+                  <div className="fill-review-error-panel-bg wrap-anywhere rounded border border-destructive/40 p-2 text-xs text-destructive">
                     {error}
                   </div>
                 )}
                 {visibleValidationMessages.length > 0 && (
-                  <div className="fill-review-error-panel-bg rounded border border-destructive/40 p-2 text-xs text-destructive">
+                  <div className="fill-review-error-panel-bg wrap-anywhere rounded border border-destructive/40 p-2 text-xs text-destructive">
                     <div className="font-medium">{t("scanwordsReviewErrorsTitle")}</div>
                     <ul className="mt-1 grid gap-1">
                       {visibleValidationMessages.map((message) => (
@@ -2542,14 +2887,16 @@ export function FillReviewDialog({
 
                 {reviewTab === "byTemplate" && selectedTemplate && (
                   <div className="overflow-x-clip rounded border">
-                    <table className="w-full text-xs">
-                      <thead className="bg-muted/40 text-left">
+                    <table className="block w-full text-xs md:table">
+                      <thead className="hidden bg-muted/40 text-left md:table-header-group">
                         <tr>
-                          <th className="sticky top-6 z-20 bg-muted px-2 py-2 font-medium">{t("word")}</th>
-                          <th className="sticky top-6 z-20 bg-muted px-2 py-2 font-medium">{t("definition")}</th>
+                          <th className="bg-muted px-2 py-2 font-medium xl:sticky xl:top-6 xl:z-20">{t("word")}</th>
+                          <th className="bg-muted px-2 py-2 font-medium xl:sticky xl:top-6 xl:z-20">
+                            {t("definition")}
+                          </th>
                         </tr>
                       </thead>
-                      <tbody>
+                      <tbody className="block md:table-row-group">
                         {selectedTemplateSlots.map((slot) => {
                           const row = selectedSlotById.get(slot.slotId);
                           if (!row) return null;
@@ -2569,27 +2916,28 @@ export function FillReviewDialog({
                   <div className="overflow-x-clip rounded border">
                     <table
                       className={cn(
-                        "sticky z-20 w-full bg-background text-xs",
-                        reviewTab === "proofreading" && "table-fixed",
-                        reviewTab === "proofreading" ? "top-10" : "top-6",
+                        "block w-full bg-background text-xs md:table xl:sticky xl:z-20",
+                        reviewTab === "proofreading" ? "md:table-fixed xl:top-10" : "xl:top-6",
                       )}
                     >
                       {reviewTab === "proofreading" && (
-                        <colgroup>
+                        <colgroup className="hidden md:table-column-group">
                           <col className="w-10" />
                           <col className="w-16" />
                           <col className="w-[220px]" />
                           <col />
                         </colgroup>
                       )}
-                      <thead className="bg-muted/40 text-left">
-                        <tr>
-                          {reviewTab === "proofreading" && <th className="w-10 min-w-10 px-1 py-1" aria-hidden />}
+                      <thead className="block bg-muted/40 text-left md:table-header-group">
+                        <tr className="flex flex-wrap items-center md:table-row">
                           {reviewTab === "proofreading" && (
-                            <th className="relative w-16 min-w-16 px-0 py-1 text-center font-medium">
+                            <th className="hidden w-10 min-w-10 px-1 py-1 md:table-cell" aria-hidden />
+                          )}
+                          {reviewTab === "proofreading" && (
+                            <th className="relative px-2 py-1 text-center font-medium md:w-16 md:min-w-16 md:px-0">
                               <Tooltip>
                                 <TooltipTrigger asChild>
-                                  <span className="absolute top-1/2 left-0 inline-flex -translate-y-1/2">
+                                  <span className="mr-1 inline-flex align-middle md:absolute md:top-1/2 md:left-0 md:mr-0 md:-translate-y-1/2">
                                     <Checkbox
                                       id="scanwords-review-group-by-template"
                                       checked={proofreadingGroupByTemplate}
@@ -2608,8 +2956,8 @@ export function FillReviewDialog({
                             className={cn(
                               "px-2 font-medium",
                               reviewTab === "proofreading"
-                                ? "w-[220px] min-w-[220px] py-1"
-                                : "w-[280px] min-w-[280px] py-2",
+                                ? "py-1 md:w-[220px] md:min-w-[220px]"
+                                : "py-2 md:w-[280px] md:min-w-[280px]",
                             )}
                           >
                             <Tooltip>
@@ -2682,16 +3030,21 @@ export function FillReviewDialog({
                           if (!item) return null;
                           const rowKey = keyForRow(item.template.key, item.slot.slotId);
                           return (
-                            <table className={cn("w-full text-xs", reviewTab === "proofreading" && "table-fixed")}>
+                            <table
+                              className={cn(
+                                "block w-full text-xs md:table",
+                                reviewTab === "proofreading" && "md:table-fixed",
+                              )}
+                            >
                               {reviewTab === "proofreading" && (
-                                <colgroup>
+                                <colgroup className="hidden md:table-column-group">
                                   <col className="w-10" />
                                   <col className="w-16" />
                                   <col className="w-[220px]" />
                                   <col />
                                 </colgroup>
                               )}
-                              <tbody>
+                              <tbody className="block md:table-row-group">
                                 {renderReviewRow({
                                   template: item.template,
                                   slot: item.slot,
@@ -2722,49 +3075,53 @@ export function FillReviewDialog({
             )}
           </div>
 
-          <NewWordModal
-            open={wordCreateTarget != null}
-            onOpenChange={(nextOpen) => {
-              if (!nextOpen) setWordCreateTarget(null);
-            }}
-            languageOverride={wordCreateTarget?.language}
-            wordConstraint={wordCreateConstraint}
-            onCreated={(payload) => {
-              if (!wordCreateTarget) return;
-              applyNewWord(wordCreateTarget, payload);
-            }}
-          />
-          <AddDefinitionModal
-            wordId={definitionCreateTarget?.wordId ?? ""}
-            open={definitionCreateTarget != null}
-            onOpenChange={(nextOpen) => {
-              if (!nextOpen) setDefinitionCreateTarget(null);
-            }}
-            wordText={definitionCreateTarget?.word}
-            existing={definitionCreateTarget?.existing}
-            languageOverride={definitionCreateTarget?.language}
-            openAnchor={definitionCreateTarget?.openAnchor}
-            onCreated={(payload) => {
-              if (!definitionCreateTarget) return;
-              applyAddedDefinitions(definitionCreateTarget, payload);
-            }}
-          />
-          <EditDefinitionModal
-            open={definitionEditTarget != null}
-            onOpenChange={(nextOpen) => {
-              if (!nextOpen) setDefinitionEditTarget(null);
-            }}
-            defId={definitionEditTarget?.opredId ?? ""}
-            initialValue={definitionEditTarget?.definition ?? ""}
-            pendingOnly
-            onSaved={({ pendingCreated, text }) => {
-              if (pendingCreated && definitionEditTarget) {
-                applyEditedDefinition(definitionEditTarget, text);
-                toast.success(t("definitionChangeQueued"));
-              }
-              setDefinitionEditTarget(null);
-            }}
-          />
+          {canWriteDictionary && (
+            <>
+              <NewWordModal
+                open={wordCreateTarget != null}
+                onOpenChange={(nextOpen) => {
+                  if (!nextOpen) setWordCreateTarget(null);
+                }}
+                languageOverride={wordCreateTarget?.language}
+                wordConstraint={wordCreateConstraint}
+                onCreated={(payload) => {
+                  if (!wordCreateTarget) return;
+                  applyNewWord(wordCreateTarget, payload);
+                }}
+              />
+              <AddDefinitionModal
+                wordId={definitionCreateTarget?.wordId ?? ""}
+                open={definitionCreateTarget != null}
+                onOpenChange={(nextOpen) => {
+                  if (!nextOpen) setDefinitionCreateTarget(null);
+                }}
+                wordText={definitionCreateTarget?.word}
+                existing={definitionCreateTarget?.existing}
+                languageOverride={definitionCreateTarget?.language}
+                openAnchor={definitionCreateTarget?.openAnchor}
+                onCreated={(payload) => {
+                  if (!definitionCreateTarget) return;
+                  applyAddedDefinitions(definitionCreateTarget, payload);
+                }}
+              />
+              <EditDefinitionModal
+                open={definitionEditTarget != null}
+                onOpenChange={(nextOpen) => {
+                  if (!nextOpen) setDefinitionEditTarget(null);
+                }}
+                defId={definitionEditTarget?.opredId ?? ""}
+                initialValue={definitionEditTarget?.definition ?? ""}
+                pendingOnly
+                onSaved={({ pendingCreated, text }) => {
+                  if (pendingCreated && definitionEditTarget) {
+                    applyEditedDefinition(definitionEditTarget, text);
+                    toast.success(t("definitionChangeQueued"));
+                  }
+                  setDefinitionEditTarget(null);
+                }}
+              />
+            </>
+          )}
 
           <DialogFooter className={cn(reviewTab === "proofreading" && "border-t pt-2")}>
             <Tooltip>
@@ -2780,11 +3137,11 @@ export function FillReviewDialog({
               </TooltipTrigger>
               <TooltipContent>{t("close")}</TooltipContent>
             </Tooltip>
-            {renderFinalizeButton()}
+            {canFinalize ? renderFinalizeButton() : null}
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog open={finalizeConfirmationOpen} onOpenChange={handleFinalizeConfirmationOpenChange}>
+      <Dialog open={canFinalize && finalizeConfirmationOpen} onOpenChange={handleFinalizeConfirmationOpenChange}>
         <DialogContent className="sm:max-w-[520px]">
           <DialogHeader>
             <DialogTitle>{t("scanwordsReviewFinalizeConfirmTitle")}</DialogTitle>

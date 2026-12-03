@@ -4,7 +4,8 @@ use napi::threadsafe_function::{ThreadSafeCallContext, ThreadsafeFunction, Threa
 use napi_derive::napi;
 use rayon::{ThreadPool, prelude::*};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{hash_map::Entry, BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -42,6 +43,7 @@ struct SolveOptionsInput {
   first_solution: Option<bool>,
   dlx_preprocess: Option<bool>,
   dlx_legacy_heuristic: Option<bool>,
+  required_words: Option<BTreeMap<String, HashSet<usize>>>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +61,13 @@ struct Slot {
   id: usize,
   len: usize,
   cells: Vec<(usize, usize)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CspRestartOrder {
+  Original,
+  SupportFirst,
+  ReverseTies,
 }
 
 #[derive(Clone)]
@@ -85,7 +94,9 @@ struct ResolveOptions {
   first_solution: bool,
   dlx_preprocess: bool,
   dlx_legacy_heuristic: bool,
+  required_words: BTreeMap<String, HashSet<usize>>,
   stop_flag: Option<Arc<AtomicBool>>,
+  csp_restart_order: CspRestartOrder,
 }
 
 #[derive(Clone)]
@@ -104,7 +115,7 @@ struct WordIndex {
   pos_index: Vec<Vec<HashMap<char, IndexCell>>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Cross {
   other: usize,
   i_self: usize,
@@ -526,7 +537,7 @@ pub fn solve_csp(env: Env, input_json: String, progress: Option<JsFunction>) -> 
   } else {
     None
   };
-  Ok(solve_csp_internal(Some(env), input, options, progress.as_ref(), progress_tsfn))
+  Ok(solve_csp_internal(Some(env), input, options, progress.as_ref(), progress_tsfn).rows)
 }
 
 #[napi]
@@ -534,6 +545,7 @@ pub fn solve_csp_async(
   _env: Env,
   input_json: String,
   progress: Option<JsFunction>,
+  with_status: Option<bool>,
 ) -> Result<AsyncTask<SolveCspTask>> {
   let mut input: SolveInput = serde_json::from_str(&input_json)
     .map_err(|e| Error::from_reason(format!("invalid input: {e}")))?;
@@ -551,6 +563,7 @@ pub fn solve_csp_async(
     input: Some(input),
     options,
     progress: progress_tsfn,
+    with_status: with_status.unwrap_or(false),
   }))
 }
 
@@ -558,11 +571,12 @@ pub struct SolveCspTask {
   input: Option<SolveInput>,
   options: ResolveOptions,
   progress: Option<Arc<ThreadsafeFunction<String>>>,
+  with_status: bool,
 }
 
 impl Task for SolveCspTask {
-  type Output = Option<Vec<String>>;
-  type JsValue = Option<Vec<String>>;
+  type Output = CspSolveOutcome;
+  type JsValue = Either<Option<Vec<String>>, CspSolveOutcome>;
 
   fn compute(&mut self) -> Result<Self::Output> {
     let input = self
@@ -579,8 +593,28 @@ impl Task for SolveCspTask {
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(output)
+    Ok(if self.with_status { Either::B(output) } else { Either::A(output.rows) })
   }
+}
+
+#[napi(object)]
+#[derive(Default)]
+pub struct CspSolveOutcome {
+  pub rows: Option<Vec<String>>,
+  pub budget_exhausted: bool,
+}
+
+struct CspAttemptResult {
+  grid: Vec<Vec<char>>,
+  score: i64,
+  optimal: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CspAttemptFailure {
+  BudgetExhausted,
+  NoSolution,
+  Interrupted,
 }
 
 fn solve_csp_internal(
@@ -589,7 +623,7 @@ fn solve_csp_internal(
   mut options: ResolveOptions,
   progress_js: Option<&JsFunction>,
   progress_tsfn: Option<Arc<ThreadsafeFunction<String>>>,
-) -> Option<Vec<String>> {
+) -> CspSolveOutcome {
   let slots: Vec<Slot> = input
     .slots
     .into_iter()
@@ -604,19 +638,52 @@ fn solve_csp_internal(
 
   let dict = Arc::new(Dict::from_map(input.dict));
   if dict.max_len == 0 || slots.is_empty() {
-    return None;
+    return CspSolveOutcome::default();
   }
+  let full_dict_index = OnceLock::<WordIndex>::new();
 
-  let components = if options.split_components {
+  let components = if options.split_components && options.required_words.is_empty() {
     let (_, adjacency, _) = build_cross_data(&slots);
-    build_components(&slots, &adjacency)
+    let mut components = build_components(&slots, &adjacency);
+    // Preserve the legacy traversal when earlier components reserve words for later ones.
+    if !options.unique_words || components.len() == 1 {
+      for component in &mut components {
+        component.sort_unstable();
+      }
+    }
+    components
   } else {
     vec![slots.iter().map(|s| s.id).collect()]
   };
 
-  let parallel_restarts = options.parallel_restarts.min(options.restarts).max(1);
+  // A whole-grid non-shuffled restart with the same node budget is identical
+  // unless another search policy or a wall-clock limit can change its traversal.
+  let deterministic_restart = components.len() == 1
+    && options.parallel_restarts == 1 && !options.shuffle
+    && !options.search_portfolio && options.max_ms.is_none();
+  let alternate_order = if options.restarts == 2 && options.parallel_restarts == 1
+    && components.len() == 1 && options.strong_propagation && options.unique_words
+    && !options.first_solution && !options.search_portfolio && options.required_words.is_empty()
+  {
+    if options.shuffle && options.lcv && options.lcv_priority_slack > 0 {
+      CspRestartOrder::SupportFirst
+    } else if deterministic_restart && !options.lcv && options.max_nodes.is_some() {
+      CspRestartOrder::ReverseTies
+    } else {
+      CspRestartOrder::Original
+    }
+  } else {
+    CspRestartOrder::Original
+  };
+  let restarts = if deterministic_restart && alternate_order == CspRestartOrder::Original {
+    1
+  } else {
+    options.restarts
+  };
+  let parallel_restarts = options.parallel_restarts.min(restarts).max(1);
   if options.first_solution && parallel_restarts > 1 { options.stop_flag = Some(Arc::new(AtomicBool::new(false))); }
   let use_tsfn = progress_tsfn.is_some();
+  let whole_grid = components.len() == 1 && components[0].len() == slots.len();
 
   if parallel_restarts > 1 {
     let rows = Arc::new(input.rows);
@@ -625,6 +692,8 @@ fn solve_csp_internal(
     let options = Arc::new(options);
     let progress = progress_tsfn.clone();
     let best = Mutex::new(None::<(i64, Vec<String>)>);
+    let budget_exhausted = AtomicBool::new(false);
+    let proved_no_solution = AtomicBool::new(false);
 
     let run = || {
       (1..=options.restarts).into_par_iter().for_each(|attempt| {
@@ -635,6 +704,7 @@ fn solve_csp_internal(
             rows.as_ref(),
             slots.as_ref(),
             dict.as_ref(),
+            &full_dict_index,
             components.as_ref(),
             options.as_ref(),
             attempt,
@@ -643,14 +713,22 @@ fn solve_csp_internal(
             rows.as_ref(),
             slots.as_ref(),
             dict.as_ref(),
+            &full_dict_index,
             components.as_ref(),
             options.as_ref(),
             attempt,
           ),
         };
-        let (grid, score) = match solved {
-          Some(ok) => ok,
-          None => return,
+        let CspAttemptResult { grid, score, .. } = match solved {
+          Ok(ok) => ok,
+          Err(failure) => {
+            if failure == CspAttemptFailure::BudgetExhausted {
+              budget_exhausted.store(true, Ordering::Relaxed);
+            } else if whole_grid && failure == CspAttemptFailure::NoSolution {
+              proved_no_solution.store(true, Ordering::Relaxed);
+            }
+            return;
+          }
         };
         let as_strings = grid_to_strings(&grid);
         if let Ok(mut guard) = best.lock() {
@@ -672,21 +750,24 @@ fn solve_csp_internal(
       run();
     }
 
-    return best
-      .lock()
-      .ok()
-      .and_then(|item| item.as_ref().map(|(_, rows)| rows.clone()));
+    let rows = best.into_inner().ok().flatten().map(|(_, rows)| rows);
+    return CspSolveOutcome {
+      budget_exhausted: rows.is_none()
+        && budget_exhausted.into_inner() && !proved_no_solution.into_inner(),
+      rows,
+    };
   }
 
   let mut best: Option<(i64, Vec<String>)> = None;
-
-  for attempt in 1..=options.restarts {
+  let mut budget_exhausted = false;
+  for attempt in 1..=restarts {
     let solved = match (use_tsfn, progress_js, progress_tsfn.as_ref(), env.as_ref()) {
       (true, _, Some(tsfn), _) => solve_attempt_with_progress_tsfn_csp(
         tsfn,
         &input.rows,
         &slots,
         dict.as_ref(),
+        &full_dict_index,
         &components,
         &options,
         attempt,
@@ -697,6 +778,7 @@ fn solve_csp_internal(
         &input.rows,
         &slots,
         dict.as_ref(),
+        &full_dict_index,
         &components,
         &options,
         attempt,
@@ -705,14 +787,30 @@ fn solve_csp_internal(
         &input.rows,
         &slots,
         dict.as_ref(),
+        &full_dict_index,
         &components,
         &options,
         attempt,
       ),
     };
-    let (grid, score) = match solved {
-      Some(ok) => ok,
-      None => continue,
+    let CspAttemptResult { grid, score, optimal } = match solved {
+      Ok(ok) => ok,
+      Err(failure) => {
+        // With several components the conflict can depend on a word consumed
+        // by a greedy earlier choice. With one whole grid, a proof is final.
+        if failure == CspAttemptFailure::NoSolution && whole_grid {
+          budget_exhausted = false;
+          break;
+        }
+        let hit_budget = failure == CspAttemptFailure::BudgetExhausted;
+        budget_exhausted |= hit_budget;
+        if attempt == 1 && alternate_order != CspRestartOrder::Original && hit_budget {
+          options.csp_restart_order = alternate_order;
+        } else if deterministic_restart {
+          break;
+        }
+        continue;
+      }
     };
     let rows = grid_to_strings(&grid);
     let replace = match best.as_ref() {
@@ -722,10 +820,13 @@ fn solve_csp_internal(
     if replace {
       best = Some((score, rows));
     }
-    if options.first_solution { break; }
+    if options.first_solution || optimal || deterministic_restart {
+      break;
+    }
   }
 
-  best.map(|(_, rows)| rows)
+  let rows = best.map(|(_, rows)| rows);
+  CspSolveOutcome { budget_exhausted: rows.is_none() && budget_exhausted, rows }
 }
 
 fn solve_dlx_internal(
@@ -764,7 +865,7 @@ fn solve_dlx_internal(
     return None;
   }
 
-  let components = if options.split_components {
+  let components = if options.split_components && options.required_words.is_empty() {
     let (_, adjacency, _) = build_cross_data(&slots);
     build_components(&slots, &adjacency)
   } else {
@@ -1075,7 +1176,9 @@ fn resolve_options(raw: SolveOptionsInput) -> ResolveOptions {
     first_solution: raw.first_solution.unwrap_or(false),
     dlx_preprocess: raw.dlx_preprocess.unwrap_or(true),
     dlx_legacy_heuristic: raw.dlx_legacy_heuristic.unwrap_or(true),
+    required_words: raw.required_words.unwrap_or_default(),
     stop_flag: None,
+    csp_restart_order: CspRestartOrder::Original,
   }
 }
 
@@ -1303,21 +1406,30 @@ fn init_grid(rows: &[String]) -> Vec<Vec<char>> {
     .collect()
 }
 
+fn fixed_letter_at(grid: &[Vec<char>], r: usize, c: usize) -> Option<char> {
+  grid
+    .get(r)
+    .and_then(|row| row.get(c))
+    .copied()
+    .filter(|&letter| letter != '.' && letter != '#')
+}
+
 fn slot_matches_fixed_grid(fixed_grid: &[Vec<char>], slot: &Slot, word_chars: &[char]) -> bool {
   if slot.allowed_words.as_ref().map(|allowed| !allowed.contains(word_chars)).unwrap_or(false) {
     return false;
   }
-  for (i, (r, c)) in slot.cells.iter().enumerate() {
-    let fixed = fixed_grid
-      .get(*r)
-      .and_then(|row| row.get(*c))
-      .copied()
-      .unwrap_or('.');
-    if fixed != '.' && fixed != '#' && fixed != word_chars[i] {
-      return false;
+  for (i, &(r, c)) in slot.cells.iter().enumerate() {
+    if let Some(fixed) = fixed_letter_at(fixed_grid, r, c) {
+      if fixed != word_chars[i] {
+        return false;
+      }
     }
   }
   true
+}
+
+fn required_word_allows_slot(options: &ResolveOptions, word: &str, slot_id: usize) -> bool {
+  options.required_words.get(word).map_or(true, |slots| slots.contains(&slot_id))
 }
 
 fn merge_grid(base: &mut Vec<Vec<char>>, solved: &[Vec<char>]) {
@@ -1336,6 +1448,57 @@ fn grid_to_strings(grid: &[Vec<char>]) -> Vec<String> {
 }
 
 const DEFAULT_REPEAT_PENALTY: i64 = 1_000_000_000;
+const FIRST_SOLUTION_BACKJUMP_NODES: u64 = 2048;
+
+fn csp_initial_domain(
+  slot: &Slot,
+  dict: &Dict,
+  options: &ResolveOptions,
+  index: &WordIndex,
+  fixed_grid: &[Vec<char>],
+) -> (Vec<u64>, usize) {
+  let Some(words) = dict.words.get(slot.len).filter(|words| !words.is_empty()) else {
+    return (Vec::new(), 0);
+  };
+  let blocks = (words.len() + 63) / 64;
+  if slot.allowed_words.is_none()
+    && options.required_words.is_empty()
+    && slot.cells.len() <= slot.len
+  {
+    let mut bits = vec![u64::MAX; blocks];
+    let tail = words.len() % 64;
+    if tail != 0 {
+      bits[blocks - 1] = (1u64 << tail) - 1;
+    }
+    for (pos, &(r, c)) in slot.cells.iter().enumerate() {
+      let Some(letter) = fixed_letter_at(fixed_grid, r, c) else {
+        continue;
+      };
+      let Some(mask) = index.pos_index[slot.len][pos].get(&letter) else {
+        bits.fill(0);
+        return (bits, 0);
+      };
+      for (selected, supported) in bits.iter_mut().zip(&mask.bits) {
+        *selected &= *supported;
+      }
+    }
+    let count = bits.iter().map(|word| word.count_ones() as usize).sum();
+    return (bits, count);
+  }
+
+  let mut bits = vec![0; blocks];
+  let mut count = 0;
+  for (word_idx, word) in words.iter().enumerate() {
+    if !required_word_allows_slot(options, word, slot.id)
+      || !slot_matches_fixed_grid(fixed_grid, slot, &dict.chars[slot.len][word_idx])
+    {
+      continue;
+    }
+    bits[word_idx / 64] |= 1u64 << (word_idx % 64);
+    count += 1;
+  }
+  (bits, count)
+}
 
 #[derive(Clone, Copy)]
 struct CspTrailEntry {
@@ -1344,28 +1507,267 @@ struct CspTrailEntry {
   removed: u64,
 }
 
+struct CspDomainReasons {
+  // Under these active assignments, the current domain contains every possible value.
+  slots: Vec<u128>,
+  trail: Vec<(usize, u128)>,
+}
+
+impl CspDomainReasons {
+  fn add(&mut self, slot: usize, cause: u128) {
+    let previous = self.slots[slot];
+    let combined = previous | cause;
+    if combined != previous {
+      self.trail.push((slot, previous));
+      self.slots[slot] = combined;
+    }
+  }
+
+  fn undo_to(&mut self, mark: usize) {
+    while self.trail.len() > mark {
+      let (slot, previous) = self.trail.pop().unwrap();
+      self.slots[slot] = previous;
+    }
+  }
+}
+
+enum CspSearchOutcome {
+  Stop,
+  Backtrack,
+  Conflict(u128),
+}
+
+struct CspDomain {
+  blocks: Vec<u64>,
+  nonempty: Vec<u64>,
+  nonempty_count: usize,
+}
+
+impl CspDomain {
+  fn new(blocks: Vec<u64>) -> Self {
+    let mut nonempty = vec![0; (blocks.len() + 63) / 64];
+    let mut nonempty_count = 0;
+    for (block, &bits) in blocks.iter().enumerate() {
+      if bits != 0 {
+        nonempty[block / 64] |= 1 << (block % 64);
+        nonempty_count += 1;
+      }
+    }
+    Self { blocks, nonempty, nonempty_count }
+  }
+
+  fn is_sparse(&self) -> bool {
+    self.nonempty_count < self.blocks.len() / 2
+  }
+
+  fn word_indices(&self) -> impl Iterator<Item = usize> + '_ {
+    csp_word_indices(&self.nonempty).flat_map(move |block| {
+      set_bit_positions(self.blocks[block]).map(move |bit| block * 64 + bit)
+    })
+  }
+
+  fn apply_removal(&mut self, block: usize, removed: u64) {
+    self.blocks[block] &= !removed;
+    if self.blocks[block] == 0 {
+      self.nonempty[block / 64] &= !(1 << (block % 64));
+      self.nonempty_count -= 1;
+    }
+  }
+
+  fn undo_removal(&mut self, block: usize, removed: u64) {
+    if self.blocks[block] == 0 {
+      self.nonempty[block / 64] |= 1 << (block % 64);
+      self.nonempty_count += 1;
+    }
+    self.blocks[block] |= removed;
+  }
+
+  fn remove_words(
+    &mut self,
+    slot: usize,
+    count: &mut usize,
+    trail: &mut Vec<CspTrailEntry>,
+    indices: &[usize],
+  ) {
+    for &word_idx in indices {
+      let block = word_idx / 64;
+      let bit = 1u64 << (word_idx % 64);
+      if self.blocks[block] & bit != 0 {
+        self.apply_removal(block, bit);
+        *count -= 1;
+        trail.push(CspTrailEntry { slot, block, removed: bit });
+      }
+    }
+  }
+
+  fn intersect(
+    &mut self,
+    slot: usize,
+    count: &mut usize,
+    trail: &mut Vec<CspTrailEntry>,
+    allowed: Option<&[u64]>,
+  ) {
+    let allowed = allowed.unwrap_or(&[]);
+    let mut removed_count = 0;
+    let mut filter_block = |domain: &mut Self, block: usize| {
+      let removed = domain.blocks[block] & !allowed.get(block).copied().unwrap_or(0);
+      if removed != 0 {
+        domain.apply_removal(block, removed);
+        removed_count += removed.count_ones() as usize;
+        trail.push(CspTrailEntry { slot, block, removed });
+      }
+    };
+    if self.is_sparse() {
+      for chunk in 0..self.nonempty.len() {
+        // Copy the live mask so pruning can update the summary in place.
+        for bit in set_bit_positions(self.nonempty[chunk]) {
+          filter_block(self, chunk * 64 + bit);
+        }
+      }
+    } else {
+      for block in 0..self.blocks.len() {
+        filter_block(self, block);
+      }
+    }
+    *count -= removed_count;
+  }
+
+  fn intersection_count(&self, mask: &[u64]) -> usize {
+    if self.is_sparse() {
+      csp_word_indices(&self.nonempty)
+        .filter_map(|block| mask.get(block).map(|allow| self.blocks[block] & allow))
+        .map(|bits| bits.count_ones() as usize)
+        .sum()
+    } else {
+      bitset_intersection_count(&self.blocks, mask)
+    }
+  }
+
+  fn has_intersection(&self, mask: &[u64]) -> bool {
+    if self.is_sparse() {
+      csp_word_indices(&self.nonempty)
+        .any(|block| mask.get(block).is_some_and(|allow| self.blocks[block] & allow != 0))
+    } else {
+      self.blocks.iter().zip(mask).any(|(bits, allow)| bits & allow != 0)
+    }
+  }
+
+  fn union_support(&self, allowed: &mut [u64], cell: &IndexCell) {
+    // An already empty domain block cannot be restored by this propagation pass.
+    if self.is_sparse() {
+      for block in csp_word_indices(&self.nonempty) {
+        allowed[block] |= cell.bits[block];
+      }
+    } else {
+      for (out, bits) in allowed.iter_mut().zip(&cell.bits) {
+        *out |= *bits;
+      }
+    }
+  }
+}
+
+enum CspWordGroup {
+  Single(usize),
+  Multiple(Vec<usize>),
+}
+
+impl CspWordGroup {
+  fn push(&mut self, index: usize) {
+    match self {
+      Self::Single(first) => *self = Self::Multiple(vec![*first, index]),
+      Self::Multiple(indices) => indices.push(index),
+    }
+  }
+
+  fn indices(&self) -> &[usize] {
+    match self {
+      Self::Single(index) => std::slice::from_ref(index),
+      Self::Multiple(indices) => indices,
+    }
+  }
+}
+
+struct CspPropagationQueue {
+  entries: Vec<(usize, Option<Cross>)>,
+  pending: Vec<Option<usize>>,
+}
+
+impl CspPropagationQueue {
+  fn clear(&mut self) {
+    self.entries.clear();
+    self.pending.fill(None);
+  }
+
+  fn enqueue(&mut self, slot: usize, skip_reverse: Option<Cross>) {
+    if let Some(index) = self.pending[slot] {
+      let saved = &mut self.entries[index].1;
+      if *saved != skip_reverse {
+        *saved = None;
+      }
+    } else {
+      self.pending[slot] = Some(self.entries.len());
+      self.entries.push((slot, skip_reverse));
+    }
+  }
+
+  fn take(&mut self, index: usize) -> (usize, Option<Cross>) {
+    let (slot, skip_reverse) = self.entries[index];
+    self.pending[slot] = None;
+    (slot, skip_reverse)
+  }
+}
+
+type CrossingMasks<'a> = Box<[(Option<&'a IndexCell>, &'a IndexCell)]>;
+
+fn collect_crossing_masks<'a>(
+  index: &'a WordIndex,
+  slots: &[Slot],
+  crosses: &[Vec<Cross>],
+) -> Vec<Vec<CrossingMasks<'a>>> {
+  let position_index = |slot: usize, position: usize| {
+    index.pos_index.get(slots[slot].len).and_then(|positions| positions.get(position))
+  };
+  crosses.iter().enumerate().map(|(slot, arcs)| {
+    arcs.iter().map(|cross| {
+      let source_masks = position_index(slot, cross.i_self);
+      position_index(cross.other, cross.i_other).into_iter().flatten()
+        .map(|(letter, target)| (source_masks.and_then(|source| source.get(letter)), target))
+        .collect()
+    }).collect()
+  }).collect()
+}
+
 struct CspSearch<'a> {
   slots: &'a [Slot],
   dict: &'a Dict,
   options: &'a ResolveOptions,
   crosses: Vec<Vec<Cross>>,
   adjacency: Vec<HashSet<usize>>,
-  index: WordIndex,
-  domains: Vec<Vec<u64>>,
+  index: &'a WordIndex,
+  crossing_masks: Vec<Vec<CrossingMasks<'a>>>,
+  domains: Vec<CspDomain>,
   domain_counts: Vec<usize>,
   assigned: Vec<Option<usize>>,
   assigned_count: usize,
   trail: Vec<CspTrailEntry>,
+  domain_reasons: Option<CspDomainReasons>,
+  backjump_after_nodes: Option<u64>,
+  propagation_queue: CspPropagationQueue,
+  propagation_mask: Vec<u64>,
   weighted_degree: Vec<u32>,
   slot_ids_by_len: HashMap<usize, Vec<usize>>,
   word_gid_by_len: Vec<Vec<usize>>,
-  gid_indices_by_len: Vec<HashMap<usize, Vec<usize>>>,
+  word_groups: Vec<CspWordGroup>,
+  max_group_size_by_len: Vec<usize>,
   priority_by_len: Vec<Vec<i64>>,
-  used_gid_count: HashMap<usize, u32>,
+  used_gid_count: Vec<u32>,
+  required_gids: Vec<(usize, usize)>,
   current_score: i64,
   best_score: i64,
   best_assignment: Option<Vec<usize>>,
   repeat_penalty: i64,
+  score_bound_is_safe: bool,
+  root_score_bound: Option<i64>,
   rng: Rng,
 }
 
@@ -1376,44 +1778,26 @@ impl<'a> CspSearch<'a> {
     options: &'a ResolveOptions,
     crosses: Vec<Vec<Cross>>,
     adjacency: Vec<HashSet<usize>>,
-    index: WordIndex,
+    index: &'a WordIndex,
     fixed_grid: &[Vec<char>],
     seed: u64,
   ) -> Self {
     let mut slot_ids_by_len: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut domains: Vec<Vec<u64>> = Vec::with_capacity(slots.len());
+    let mut domains: Vec<CspDomain> = Vec::with_capacity(slots.len());
     let mut domain_counts: Vec<usize> = Vec::with_capacity(slots.len());
 
     for slot in slots {
       slot_ids_by_len.entry(slot.len).or_default().push(slot.id);
-      let words_len = if slot.len <= dict.max_len {
-        dict.words[slot.len].len()
-      } else {
-        0
-      };
-      let blocks = (words_len + 63) / 64;
-      let mut bits = vec![0u64; blocks];
-      let mut count = 0usize;
-      if slot.len <= dict.max_len {
-        for word_idx in 0..words_len {
-          let word_chars = &dict.chars[slot.len][word_idx];
-          if !slot_matches_fixed_grid(fixed_grid, slot, word_chars) {
-            continue;
-          }
-          let block = word_idx / 64;
-          bits[block] |= 1u64 << (word_idx % 64);
-          count += 1;
-        }
-      }
-      domains.push(bits);
+      let (bits, count) = csp_initial_domain(slot, dict, options, index, fixed_grid);
+      domains.push(CspDomain::new(bits));
       domain_counts.push(count);
     }
 
     let mut word_gid_by_len: Vec<Vec<usize>> = vec![Vec::new(); dict.max_len + 1];
-    let mut gid_indices_by_len: Vec<HashMap<usize, Vec<usize>>> =
-      (0..=dict.max_len).map(|_| HashMap::new()).collect();
-    let mut gid_by_word: HashMap<String, usize> = HashMap::new();
-    let mut next_gid: usize = 0;
+    let word_count = dict.words.iter().map(Vec::len).sum();
+    let mut word_groups: Vec<CspWordGroup> = Vec::with_capacity(word_count);
+    let mut max_group_size_by_len = vec![0; dict.max_len + 1];
+    let mut gid_by_word: HashMap<&str, usize> = HashMap::with_capacity(word_count);
 
     for len in 0..=dict.max_len {
       let words = &dict.words[len];
@@ -1421,19 +1805,27 @@ impl<'a> CspSearch<'a> {
         continue;
       }
       let mut gids: Vec<usize> = Vec::with_capacity(words.len());
+      let mut max_group_size = 1;
       for (idx, word) in words.iter().enumerate() {
-        let gid = if let Some(existing) = gid_by_word.get(word) {
-          *existing
-        } else {
-          let created = next_gid;
-          next_gid += 1;
-          gid_by_word.insert(word.clone(), created);
-          created
+        let gid = match gid_by_word.entry(word) {
+          Entry::Occupied(entry) => {
+            let gid = *entry.get();
+            let group = &mut word_groups[gid];
+            group.push(idx);
+            max_group_size = max_group_size.max(group.indices().len());
+            gid
+          }
+          Entry::Vacant(entry) => {
+            let gid = word_groups.len();
+            word_groups.push(CspWordGroup::Single(idx));
+            entry.insert(gid);
+            gid
+          }
         };
         gids.push(gid);
-        gid_indices_by_len[len].entry(gid).or_default().push(idx);
       }
       word_gid_by_len[len] = gids;
+      max_group_size_by_len[len] = max_group_size;
     }
 
     let mut priority_by_len: Vec<Vec<i64>> = vec![Vec::new(); dict.max_len + 1];
@@ -1448,11 +1840,26 @@ impl<'a> CspSearch<'a> {
       priority_by_len[len] = priorities;
     }
 
+    // The additive score bound requires that no intermediate score can saturate.
+    let max_abs_priority = priority_by_len.iter().flatten()
+      .map(|priority| priority.unsigned_abs() as u128)
+      .max()
+      .unwrap_or(0);
+    let slot_count = slots.len() as u128;
+    let max_word_uses = if options.unique_words { 1 } else { slot_count };
+    let max_abs_delta = max_abs_priority + max_word_uses * DEFAULT_REPEAT_PENALTY as u128;
+    let score_bound_is_safe = slot_count.saturating_mul(max_abs_delta) <= i64::MAX as u128;
+
     let weighted_degree = if options.strong_propagation { adjacency.iter().map(|neighbors| neighbors.len().max(1) as u32).collect() } else { vec![1; slots.len()] };
+    let required_gids = options.required_words.keys().filter_map(|word| {
+      gid_by_word.get(word.as_str()).map(|&gid| (gid, word.chars().count()))
+    }).collect();
+    let used_gid_count = vec![0; word_groups.len()];
     Self {
       slots,
       dict,
       options,
+      crossing_masks: collect_crossing_masks(index, slots, &crosses),
       crosses,
       adjacency,
       index,
@@ -1461,144 +1868,53 @@ impl<'a> CspSearch<'a> {
       assigned: vec![None; slots.len()],
       assigned_count: 0,
       trail: Vec::new(),
+      domain_reasons: None,
+      backjump_after_nodes: None,
+      propagation_queue: CspPropagationQueue {
+        entries: Vec::new(),
+        pending: vec![None; slots.len()],
+      },
+      propagation_mask: Vec::new(),
       weighted_degree,
       slot_ids_by_len,
       word_gid_by_len,
-      gid_indices_by_len,
+      word_groups,
+      max_group_size_by_len,
       priority_by_len,
-      used_gid_count: HashMap::new(),
+      used_gid_count,
+      required_gids,
       current_score: 0,
       best_score: i64::MAX,
       best_assignment: None,
       repeat_penalty: DEFAULT_REPEAT_PENALTY,
+      score_bound_is_safe,
+      root_score_bound: None,
       rng: Rng::new(seed),
     }
   }
 
   fn domain_has_word(&self, slot: usize, word_idx: usize) -> bool {
-    bit_is_set(self.domains.get(slot).map(|d| d.as_slice()).unwrap_or(&[]), word_idx)
-  }
-
-  fn remove_word_from_domain(&mut self, slot: usize, word_idx: usize) -> bool {
-    if self.assigned.get(slot).and_then(|v| *v).is_some() {
-      return false;
-    }
-    let block = word_idx / 64;
-    if block >= self.domains[slot].len() {
-      return false;
-    }
-    let bit = 1u64 << (word_idx % 64);
-    if self.domains[slot][block] & bit == 0 {
-      return false;
-    }
-    self.domains[slot][block] &= !bit;
-    self.domain_counts[slot] = self.domain_counts[slot].saturating_sub(1);
-    self.trail.push(CspTrailEntry {
-      slot,
-      block,
-      removed: bit,
-    });
-    true
-  }
-
-  fn apply_allowed_mask(&mut self, slot: usize, allowed: Option<&[u64]>) {
-    if self.assigned.get(slot).and_then(|v| *v).is_some() {
-      return;
-    }
-    match allowed {
-      Some(mask) => {
-        for block in 0..self.domains[slot].len() {
-          let allow = mask.get(block).copied().unwrap_or(0);
-          let current = self.domains[slot][block];
-          let removed = current & !allow;
-          if removed == 0 {
-            continue;
-          }
-          self.domains[slot][block] = current & allow;
-          self.domain_counts[slot] =
-            self.domain_counts[slot].saturating_sub(removed.count_ones() as usize);
-          self.trail.push(CspTrailEntry { slot, block, removed });
-        }
-      }
-      None => {
-        for block in 0..self.domains[slot].len() {
-          let removed = self.domains[slot][block];
-          if removed == 0 {
-            continue;
-          }
-          self.domains[slot][block] = 0;
-          self.domain_counts[slot] =
-            self.domain_counts[slot].saturating_sub(removed.count_ones() as usize);
-          self.trail.push(CspTrailEntry { slot, block, removed });
-        }
-      }
-    }
+    self.domains.get(slot).is_some_and(|domain| bit_is_set(&domain.blocks, word_idx))
   }
 
   fn undo_to(&mut self, mark: usize) {
     while self.trail.len() > mark {
       if let Some(change) = self.trail.pop() {
-        self.domains[change.slot][change.block] |= change.removed;
+        self.domains[change.slot].undo_removal(change.block, change.removed);
         self.domain_counts[change.slot] =
           self.domain_counts[change.slot].saturating_add(change.removed.count_ones() as usize);
       }
     }
   }
 
-  fn count_group_in_domain(&self, slot: usize, len: usize, gid: usize) -> usize {
-    let indices = match self
-      .gid_indices_by_len
-      .get(len)
-      .and_then(|by_gid| by_gid.get(&gid))
-    {
-      Some(items) => items,
-      None => return 0,
-    };
+  fn count_group_in_domain(&self, slot: usize, indices: &[usize]) -> usize {
     indices
       .iter()
       .filter(|&&idx| self.domain_has_word(slot, idx))
       .count()
   }
 
-  fn count_group_with_char_in_domain(
-    &self,
-    slot: usize,
-    len: usize,
-    gid: usize,
-    pos: usize,
-    ch: char,
-  ) -> usize {
-    let indices = match self
-      .gid_indices_by_len
-      .get(len)
-      .and_then(|by_gid| by_gid.get(&gid))
-    {
-      Some(items) => items,
-      None => return 0,
-    };
-    indices
-      .iter()
-      .filter(|&&idx| {
-        self.domain_has_word(slot, idx)
-          && self
-            .dict
-            .chars
-            .get(len)
-            .and_then(|words| words.get(idx))
-            .and_then(|letters| letters.get(pos))
-            .copied()
-            == Some(ch)
-      })
-      .count()
-  }
-
-  fn count_domain_after_cross(
-    &self,
-    slot: usize,
-    pos: usize,
-    ch: char,
-    unique_gid: Option<usize>,
-  ) -> usize {
+  fn count_domain_after_cross(&self, slot: usize, pos: usize, ch: char) -> usize {
     let len = self.slots[slot].len;
     let allowed = self
       .index
@@ -1606,20 +1922,10 @@ impl<'a> CspSearch<'a> {
       .get(len)
       .and_then(|positions| positions.get(pos))
       .and_then(|by_char| by_char.get(&ch));
-    let mut count = match allowed {
-      Some(index_cell) => bitset_intersection_count(&self.domains[slot], &index_cell.bits),
+    match allowed {
+      Some(index_cell) => self.domains[slot].intersection_count(&index_cell.bits),
       None => 0,
-    };
-    if count == 0 {
-      return 0;
     }
-    if self.options.unique_words {
-      if let Some(gid) = unique_gid {
-        let remove = self.count_group_with_char_in_domain(slot, len, gid, pos, ch);
-        count = count.saturating_sub(remove);
-      }
-    }
-    count
   }
 
   fn set_forward_fail(&mut self, state: &mut SearchState, slot_id: usize) {
@@ -1627,8 +1933,7 @@ impl<'a> CspSearch<'a> {
     let slot = self
       .slots
       .get(slot_id)
-      .cloned()
-      .map(|s| slot_to_fail(&s))
+      .map(slot_to_fail)
       .unwrap_or(FailSlot {
         id: slot_id,
         r: 0,
@@ -1659,8 +1964,8 @@ impl<'a> CspSearch<'a> {
       }
     };
 
-    let crosses = self.crosses[picked_slot].clone();
-    for cross in crosses {
+    let cause = if self.domain_reasons.is_some() { 1u128 << picked_slot } else { 0 };
+    for &cross in &self.crosses[picked_slot] {
       let other = cross.other;
       if self.assigned[other].is_some() {
         continue;
@@ -1672,8 +1977,19 @@ impl<'a> CspSearch<'a> {
         .get(self.slots[other].len)
         .and_then(|positions| positions.get(cross.i_other))
         .and_then(|by_char| by_char.get(&needed))
-        .map(|cell| cell.bits.clone());
-      self.apply_allowed_mask(other, allowed_bits.as_deref());
+        .map(|cell| cell.bits.as_slice());
+      let before = self.domain_counts[other];
+      self.domains[other].intersect(
+        other,
+        &mut self.domain_counts[other],
+        &mut self.trail,
+        allowed_bits,
+      );
+      if self.domain_counts[other] != before {
+        if let Some(reasons) = self.domain_reasons.as_mut() {
+          reasons.add(other, cause);
+        }
+      }
       if self.domain_counts[other] == 0 {
         self.weighted_degree[picked_slot] = self.weighted_degree[picked_slot].saturating_add(1);
         self.weighted_degree[other] = self.weighted_degree[other].saturating_add(1);
@@ -1682,25 +1998,24 @@ impl<'a> CspSearch<'a> {
       }
     }
 
-    if self.options.unique_words {
-      let gid = self.word_gid_by_len[slot_len][word_idx];
-      let slots_same_len = self
-        .slot_ids_by_len
-        .get(&slot_len)
-        .cloned()
-        .unwrap_or_default();
-      let gid_indices = self
-        .gid_indices_by_len
-        .get(slot_len)
-        .and_then(|by_gid| by_gid.get(&gid))
-        .cloned()
-        .unwrap_or_default();
-      for slot_id in slots_same_len {
+    let gid = self.word_gid_by_len[slot_len][word_idx];
+    if self.options.unique_words || self.options.required_words.contains_key(&self.dict.words[slot_len][word_idx]) {
+      let gid_indices = self.word_groups[gid].indices();
+      for &slot_id in &self.slot_ids_by_len[&slot_len] {
         if slot_id == picked_slot || self.assigned[slot_id].is_some() {
           continue;
         }
-        for idx in &gid_indices {
-          self.remove_word_from_domain(slot_id, *idx);
+        let before = self.domain_counts[slot_id];
+        self.domains[slot_id].remove_words(
+          slot_id,
+          &mut self.domain_counts[slot_id],
+          &mut self.trail,
+          gid_indices,
+        );
+        if self.domain_counts[slot_id] != before {
+          if let Some(reasons) = self.domain_reasons.as_mut() {
+            reasons.add(slot_id, cause);
+          }
         }
         if self.domain_counts[slot_id] == 0 {
           self.weighted_degree[picked_slot] = self.weighted_degree[picked_slot].saturating_add(1);
@@ -1748,7 +2063,13 @@ impl<'a> CspSearch<'a> {
           && (degree > best_degree
             || (degree == best_degree
               && (weight > best_weight
-                || (weight == best_weight && slot_id < best_slot.unwrap_or(slot_id))))));
+                || (weight == best_weight && best_slot.is_some_and(|current| {
+                  if self.options.csp_restart_order == CspRestartOrder::ReverseTies {
+                    slot_id > current
+                  } else {
+                    slot_id < current
+                  }
+                }))))));
       if replace {
         best_slot = Some(slot_id);
         best_count = count;
@@ -1760,83 +2081,247 @@ impl<'a> CspSearch<'a> {
     best_slot
   }
 
-  fn maintain_consistency(&mut self, state: &mut SearchState, abort_flag: Option<&AtomicBool>, changed: Option<&[usize]>) -> bool {
-    let seeds: Vec<usize> = changed.map(|ids| ids.to_vec()).unwrap_or_else(|| (0..self.slots.len()).collect());
-    let mut queue = Vec::new();
-    let mut pending = vec![false; self.slots.len()];
-    for id in seeds { if self.assigned[id].is_none() && !pending[id] { queue.push(id); pending[id] = true; } }
+  fn maintain_consistency(
+    &mut self,
+    state: &mut SearchState,
+    abort_flag: Option<&AtomicBool>,
+    trail_mark: Option<usize>,
+  ) -> bool {
+    self.propagation_queue.clear();
+    let seed = |slot_id: usize| {
+      if self.assigned[slot_id].is_none() {
+        self.propagation_queue.enqueue(slot_id, None);
+      }
+    };
+    if let Some(mark) = trail_mark {
+      self.trail[mark..].iter().map(|entry| entry.slot).for_each(seed);
+    } else {
+      (0..self.slots.len()).for_each(seed);
+    }
     let mut cursor = 0;
-    while cursor < queue.len() {
-      if should_abort(state, self.options, abort_flag) { return true; }
-      let source = queue[cursor]; cursor += 1; pending[source] = false;
-      if self.domain_counts[source] == 0 { self.set_forward_fail(state, source); return false; }
+    while cursor < self.propagation_queue.entries.len() {
+      if should_abort(state, self.options, abort_flag) {
+        return true;
+      }
+      let (source, skip_reverse) = self.propagation_queue.take(cursor);
+      cursor += 1;
+      if self.domain_counts[source] == 0 {
+        self.set_forward_fail(state, source);
+        return false;
+      }
       let source_len = self.slots[source].len;
+      let cause = self.domain_reasons.as_ref().map_or(0, |reasons| reasons.slots[source]);
+      let mut singleton_word = None;
       if self.options.unique_words && self.domain_counts[source] == 1 {
-        let mut indices = Vec::new(); collect_set_bits(&self.domains[source], &mut indices);
-        let gid = self.word_gid_by_len[source_len][indices[0]];
-        let duplicates = self.gid_indices_by_len[source_len][&gid].clone();
-        for other in self.slot_ids_by_len[&source_len].clone() {
-          if other == source || self.assigned[other].is_some() { continue; }
+        let only_word = self.domains[source].word_indices().next().unwrap();
+        singleton_word = Some(only_word);
+        let gid = self.word_gid_by_len[source_len][only_word];
+        let duplicates = self.word_groups[gid].indices();
+        for &other in &self.slot_ids_by_len[&source_len] {
+          if other == source || self.assigned[other].is_some() {
+            continue;
+          }
           let before = self.domain_counts[other];
-          for &word in &duplicates { self.remove_word_from_domain(other, word); }
-          if self.domain_counts[other] == 0 { self.weighted_degree[source] = self.weighted_degree[source].saturating_add(1); self.weighted_degree[other] = self.weighted_degree[other].saturating_add(1); self.set_forward_fail(state, other); return false; }
-          if self.domain_counts[other] != before && !pending[other] { queue.push(other); pending[other] = true; }
+          self.domains[other].remove_words(
+            other,
+            &mut self.domain_counts[other],
+            &mut self.trail,
+            duplicates,
+          );
+          if self.domain_counts[other] != before {
+            if let Some(reasons) = self.domain_reasons.as_mut() {
+              reasons.add(other, cause);
+            }
+          }
+          if self.domain_counts[other] == 0 {
+            self.weighted_degree[source] = self.weighted_degree[source].saturating_add(1);
+            self.weighted_degree[other] = self.weighted_degree[other].saturating_add(1);
+            self.set_forward_fail(state, other);
+            return false;
+          }
+          if self.domain_counts[other] != before {
+            self.propagation_queue.enqueue(other, None);
+          }
         }
       }
-      for cross in self.crosses[source].clone() {
-        let other = cross.other;
-        if self.assigned[other].is_some() { continue; }
-        if self.domain_counts[other] == 0 { self.set_forward_fail(state, other); return false; }
-        let mut allowed = vec![0u64; self.domains[other].len()];
-        let target_index = &self.index.pos_index[self.slots[other].len][cross.i_other];
-        for (letter, support) in &self.index.pos_index[source_len][cross.i_self] {
-          if !support.bits.iter().zip(&self.domains[source]).any(|(a, b)| a & b != 0) { continue; }
-          if let Some(target) = target_index.get(letter) { for (out, bits) in allowed.iter_mut().zip(&target.bits) { *out |= *bits; } }
+      for (&cross, masks) in self.crosses[source].iter().zip(&self.crossing_masks[source]) {
+        // Removed words had no support on this crossing, so they could not support its reverse.
+        if skip_reverse == Some(cross) {
+          continue;
         }
-        let before = self.domain_counts[other];
-        self.apply_allowed_mask(other, Some(&allowed));
-        if self.domain_counts[other] == 0 { self.weighted_degree[source] = self.weighted_degree[source].saturating_add(1); self.weighted_degree[other] = self.weighted_degree[other].saturating_add(1); self.set_forward_fail(state, other); return false; }
-        if self.domain_counts[other] != before && !pending[other] { queue.push(other); pending[other] = true; }
+        let other = cross.other;
+        if self.assigned[other].is_some() {
+          continue;
+        }
+        if self.domain_counts[other] == 0 {
+          self.set_forward_fail(state, other);
+          return false;
+        }
+        let target_domain = &self.domains[other];
+        let target_len = self.slots[other].len;
+        let target_index = &self.index.pos_index[target_len][cross.i_other];
+        let source_domain = &self.domains[source];
+        let source_index = &self.index.pos_index[source_len][cross.i_self];
+        // For a small domain, inspect the few remaining words instead of every letter mask.
+        const SPARSE_SUPPORT_MAX: usize = 8;
+        let source_count = self.domain_counts[source];
+        let target_count = self.domain_counts[other];
+        let excluded_source_words = self.dict.words[source_len].len() - source_count;
+        let before = target_count;
+        if source_count == 1 {
+          let word = *singleton_word.get_or_insert_with(|| source_domain.word_indices().next().unwrap());
+          let letter = self.dict.chars[source_len][word][cross.i_self];
+          // A forced word already has an exact dictionary mask.
+          let allowed = target_index.get(&letter).map(|cell| cell.bits.as_slice());
+          self.domains[other].intersect(
+            other,
+            &mut self.domain_counts[other],
+            &mut self.trail,
+            allowed,
+          );
+        } else if target_count <= SPARSE_SUPPORT_MAX && target_count < source_count {
+          let mut unsupported = [0; SPARSE_SUPPORT_MAX];
+          let mut unsupported_count = 0;
+          let mut checked = [('\0', false); SPARSE_SUPPORT_MAX];
+          let mut checked_count = 0;
+          for word in target_domain.word_indices() {
+            let letter = self.dict.chars[target_len][word][cross.i_other];
+            let supported = if let Some((_, known)) = checked[..checked_count]
+              .iter()
+              .find(|(seen, _)| *seen == letter)
+            {
+              *known
+            } else {
+              let supported = source_index
+                .get(&letter)
+                .is_some_and(|support| {
+                  support.count > excluded_source_words || source_domain.has_intersection(&support.bits)
+                });
+              checked[checked_count] = (letter, supported);
+              checked_count += 1;
+              supported
+            };
+            if !supported {
+              unsupported[unsupported_count] = word;
+              unsupported_count += 1;
+            }
+          }
+          // Removing a handful of words avoids constructing a dictionary-sized mask.
+          self.domains[other].remove_words(
+            other,
+            &mut self.domain_counts[other],
+            &mut self.trail,
+            &unsupported[..unsupported_count],
+          );
+        } else {
+          self.propagation_mask.resize(target_domain.blocks.len(), 0);
+          self.propagation_mask.fill(0);
+          if source_count <= SPARSE_SUPPORT_MAX {
+            let mut seen = ['\0'; SPARSE_SUPPORT_MAX];
+            let mut seen_count = 0;
+            for word in source_domain.word_indices() {
+              let letter = self.dict.chars[source_len][word][cross.i_self];
+              if seen[..seen_count].contains(&letter) {
+                continue;
+              }
+              seen[seen_count] = letter;
+              seen_count += 1;
+              if let Some(target) = target_index.get(&letter) {
+                target_domain.union_support(&mut self.propagation_mask, target);
+              }
+            }
+          } else if excluded_source_words <= source_count / 2 {
+            // On a wide source domain, collect the unsupported letter masks.
+            let mut found_unsupported = false;
+            for &(support, target) in masks.iter() {
+              let supported = support.is_some_and(|support| {
+                // A letter with more occurrences than exclusions must still be present.
+                support.count > excluded_source_words || source_domain.has_intersection(&support.bits)
+              });
+              if !supported {
+                found_unsupported = true;
+                target_domain.union_support(&mut self.propagation_mask, target);
+              }
+            }
+            if !found_unsupported {
+              continue;
+            }
+            for bits in &mut self.propagation_mask {
+              *bits = !*bits;
+            }
+          } else {
+            for &(support, target) in masks.iter() {
+              if support.is_some_and(|cell| source_domain.has_intersection(&cell.bits)) {
+                target_domain.union_support(&mut self.propagation_mask, target);
+              }
+            }
+          }
+          self.domains[other].intersect(
+            other,
+            &mut self.domain_counts[other],
+            &mut self.trail,
+            Some(&self.propagation_mask),
+          );
+        }
+        if self.domain_counts[other] != before {
+          if let Some(reasons) = self.domain_reasons.as_mut() {
+            reasons.add(other, cause);
+          }
+        }
+        if self.domain_counts[other] == 0 {
+          self.weighted_degree[source] = self.weighted_degree[source].saturating_add(1);
+          self.weighted_degree[other] = self.weighted_degree[other].saturating_add(1);
+          self.set_forward_fail(state, other);
+          return false;
+        }
+        if self.domain_counts[other] != before {
+          self.propagation_queue.enqueue(other, Some(Cross {
+            other: source,
+            i_self: cross.i_other,
+            i_other: cross.i_self,
+          }));
+        }
       }
     }
     true
   }
 
-  fn lcv_support(&self, slot_id: usize, word_idx: usize) -> Option<i32> {
+  fn lcv_support(
+    &self,
+    slot_id: usize,
+    word_idx: usize,
+    supports: &mut [(Cross, HashMap<char, usize>)],
+    uniqueness_checks: &[usize],
+  ) -> Option<i32> {
     let slot_len = self.slots[slot_id].len;
     let gid = self.word_gid_by_len[slot_len][word_idx];
     let word_chars = self.dict.chars.get(slot_len)?.get(word_idx)?;
+    let group = self.word_groups[gid].indices();
     let mut support: i32 = 0;
 
-    for cross in &self.crosses[slot_id] {
+    for (cross, by_letter) in supports {
       let other = cross.other;
-      if self.assigned[other].is_some() {
-        continue;
-      }
       let needed = word_chars[cross.i_self];
-      let after = self.count_domain_after_cross(
-        other,
-        cross.i_other,
-        needed,
-        if self.options.unique_words { Some(gid) } else { None },
-      );
+      let mut after = *by_letter.entry(needed).or_insert_with(|| {
+        self.count_domain_after_cross(other, cross.i_other, needed)
+      });
+      if self.options.unique_words
+        && self.slots[other].len == slot_len
+        && word_chars[cross.i_other] == needed
+      {
+        // Every index in the group represents the same spelling.
+        after = after.saturating_sub(self.count_group_in_domain(other, group));
+      }
       if after == 0 {
         return None;
       }
       support = support.saturating_add(after as i32);
     }
 
-    if self.options.unique_words {
-      if let Some(slots_same_len) = self.slot_ids_by_len.get(&slot_len) {
-        for &other in slots_same_len {
-          if other == slot_id || self.assigned[other].is_some() {
-            continue;
-          }
-          let after = self.domain_counts[other].saturating_sub(self.count_group_in_domain(other, slot_len, gid));
-          if after == 0 {
-            return None;
-          }
-        }
+    for &other in uniqueness_checks {
+      let count = self.domain_counts[other];
+      if count <= group.len() && self.count_group_in_domain(other, group) == count {
+        return None;
       }
     }
 
@@ -1846,12 +2331,12 @@ impl<'a> CspSearch<'a> {
   fn order_candidates(&mut self, slot_id: usize) -> Vec<usize> {
     let len = self.slots[slot_id].len;
     let mut candidates: Vec<usize> = Vec::with_capacity(self.domain_counts[slot_id]);
-    collect_set_bits(&self.domains[slot_id], &mut candidates);
+    candidates.extend(self.domains[slot_id].word_indices());
 
     if self.options.unique_words {
       candidates.retain(|idx| {
         let gid = self.word_gid_by_len[len][*idx];
-        self.used_gid_count.get(&gid).copied().unwrap_or(0) == 0
+        self.used_gid_count[gid] == 0
       });
     }
 
@@ -1860,9 +2345,28 @@ impl<'a> CspSearch<'a> {
     }
 
     if self.options.lcv {
+      let mut supports: Vec<_> = self.crosses[slot_id]
+        .iter()
+        .copied()
+        .filter(|cross| self.assigned[cross.other].is_none())
+        .map(|cross| (cross, HashMap::new()))
+        .collect();
+      let uniqueness_checks: Vec<_> = if self.options.unique_words {
+        self.slot_ids_by_len[&len]
+          .iter()
+          .copied()
+          .filter(|&other| {
+            other != slot_id
+              && self.assigned[other].is_none()
+              && self.domain_counts[other] <= self.max_group_size_by_len[len]
+          })
+          .collect()
+      } else {
+        Vec::new()
+      };
       let mut scored: Vec<(i32, i64, u32, usize)> = Vec::with_capacity(candidates.len());
       for (i, idx) in candidates.iter().copied().enumerate() {
-        let support = self.lcv_support(slot_id, idx).unwrap_or(-1);
+        let support = self.lcv_support(slot_id, idx, &mut supports, &uniqueness_checks).unwrap_or(-1);
         let priority = self.priority_by_len[len][idx];
         let tie = if self.options.shuffle {
           self.rng.next_u32()
@@ -1871,9 +2375,14 @@ impl<'a> CspSearch<'a> {
         };
         scored.push((support, priority, tie, idx));
       }
-      scored.sort_by(|a, b| {
-        compare_scored_candidates(a.0, a.1, a.2, b.0, b.1, b.2, self.options.lcv_priority_slack)
-      });
+      // On a restart after a cutoff, favor candidates that leave crossing
+      // slots more choices. The search still compares complete fills by cost.
+      let slack = if self.options.csp_restart_order == CspRestartOrder::SupportFirst {
+        0
+      } else {
+        self.options.lcv_priority_slack
+      };
+      sort_scored_candidates(&mut scored, slack);
       return scored.into_iter().map(|s| s.3).collect();
     }
 
@@ -1883,6 +2392,8 @@ impl<'a> CspSearch<'a> {
         let priority = self.priority_by_len[len][idx];
         let tie = if self.options.shuffle {
           self.rng.next_u32()
+        } else if self.options.csp_restart_order == CspRestartOrder::ReverseTies {
+          u32::MAX - i as u32
         } else {
           i as u32
         };
@@ -1894,6 +2405,8 @@ impl<'a> CspSearch<'a> {
 
     if self.options.shuffle {
       self.rng.shuffle(&mut candidates);
+    } else if self.options.csp_restart_order == CspRestartOrder::ReverseTies {
+      candidates.reverse();
     }
     candidates
   }
@@ -1905,36 +2418,59 @@ impl<'a> CspSearch<'a> {
       if self.assigned[slot_id].is_some() {
         continue;
       }
-      let len = slot.len;
-      let mut min_priority = i64::MAX;
-      let mut words: Vec<usize> = Vec::with_capacity(self.domain_counts[slot_id]);
-      collect_set_bits(&self.domains[slot_id], &mut words);
-      for word_idx in words {
-        let gid = self.word_gid_by_len[len][word_idx];
-        if self.options.unique_words && self.used_gid_count.get(&gid).copied().unwrap_or(0) > 0 {
-          continue;
-        }
-        let priority = self.priority_by_len[len][word_idx];
-        if priority < min_priority {
-          min_priority = priority;
-        }
-      }
-      if min_priority == i64::MAX {
+      if self.domain_counts[slot_id] == 0 {
         return None;
       }
-      bound = bound.saturating_add(min_priority);
+      let mut min_priority = i64::MAX;
+      let priorities = &self.priority_by_len[slot.len];
+      for index in self.domains[slot_id].word_indices() {
+        min_priority = min_priority.min(priorities[index]);
+      }
+      // Assignments are scored after increasing the use count, so each slot
+      // pays at least one repeat penalty even when the word is unused.
+      bound += min_priority + self.repeat_penalty;
     }
     Some(bound)
   }
 
   fn score_delta(&self, len: usize, word_idx: usize) -> i64 {
     let gid = self.word_gid_by_len[len][word_idx];
-    let used = self.used_gid_count.get(&gid).copied().unwrap_or(0) as i64;
+    let used = self.used_gid_count[gid] as i64;
     self.priority_by_len[len][word_idx].saturating_add(used.saturating_mul(self.repeat_penalty))
   }
 
   fn current_assignment(&self) -> Option<Vec<usize>> {
     self.assigned.iter().copied().collect()
+  }
+
+  fn required_candidates(&self) -> Option<Vec<(usize, usize)>> {
+    if self.required_gids.len() != self.options.required_words.len() {
+      return Some(Vec::new());
+    }
+    let mut best: Option<Vec<(usize, usize)>> = None;
+    for &(gid, len) in &self.required_gids {
+      if self.used_gid_count[gid] != 0 {
+        continue;
+      }
+      let mut candidates = Vec::new();
+      for &slot in self.slot_ids_by_len.get(&len).into_iter().flatten() {
+        if self.assigned[slot].is_some() {
+          continue;
+        }
+        for &index in self.word_groups[gid].indices() {
+          if self.domain_has_word(slot, index) {
+            candidates.push((slot, index));
+          }
+        }
+      }
+      if candidates.is_empty() {
+        return Some(candidates);
+      }
+      if best.as_ref().map_or(true, |current| candidates.len() < current.len()) {
+        best = Some(candidates);
+      }
+    }
+    best
   }
 
   fn update_best_if_complete(&mut self) {
@@ -1955,61 +2491,87 @@ impl<'a> CspSearch<'a> {
     state: &mut SearchState,
     progress_ctx: &mut ProgressCtx<'_>,
     abort_flag: Option<&AtomicBool>,
-  ) -> bool {
+  ) -> CspSearchOutcome {
     if should_abort(state, self.options, abort_flag) {
-      return true;
+      return CspSearchOutcome::Stop;
+    }
+
+    if self.domain_reasons.is_none()
+      && self.backjump_after_nodes.is_some_and(|limit| state.nodes >= limit)
+      && self.assigned_count < self.slots.len()
+    {
+      // Earlier domain filtering did not track reasons. Every current domain is
+      // sound under the conjunction of all assignments above this subtree.
+      let ancestors = self.assigned.iter().enumerate()
+        .filter(|(_, word)| word.is_some())
+        .fold(0u128, |mask, (slot, _)| mask | (1u128 << slot));
+      self.domain_reasons = Some(CspDomainReasons {
+        slots: vec![ancestors; self.slots.len()],
+        trail: Vec::new(),
+      });
+      let outcome = self.search(state, progress_ctx, abort_flag);
+      self.domain_reasons = None;
+      // The parents of this subtree never recorded reasons or their trail marks.
+      return match outcome {
+        CspSearchOutcome::Conflict(_) => CspSearchOutcome::Backtrack,
+        other => other,
+      };
     }
 
     if self.assigned_count == self.slots.len() {
+      if self.required_candidates().is_some() {
+        return CspSearchOutcome::Backtrack;
+      }
+      // The remainder of this attempt may prune by score, so it cannot prove unsatisfiability.
+      self.domain_reasons = None;
       self.update_best_if_complete();
-      return self.options.first_solution;
+      return if self.options.first_solution
+        || self.root_score_bound.is_some_and(|bound| self.best_score <= bound) {
+        CspSearchOutcome::Stop
+      } else {
+        CspSearchOutcome::Backtrack
+      };
     }
 
-    if self.best_assignment.is_some() {
+    if self.best_assignment.is_some() && self.score_bound_is_safe {
       match self.optimistic_lower_bound() {
         Some(lower_bound) => {
           if self.current_score.saturating_add(lower_bound) >= self.best_score {
-            return false;
+            return CspSearchOutcome::Backtrack;
           }
         }
         None => {
-          return false;
+          return CspSearchOutcome::Backtrack;
         }
       }
     }
 
-    let slot_id = match self.choose_variable() {
-      Some(slot) => slot,
-      None => return false,
+    let (candidates, chosen_slot) = if let Some(required) = self.required_candidates() {
+      (required, None)
+    } else {
+      let Some(slot) = self.choose_variable() else { return CspSearchOutcome::Backtrack; };
+      (self.order_candidates(slot).into_iter().map(|word| (slot, word)).collect(), Some(slot))
     };
-    if self.domain_counts[slot_id] == 0 {
-      state.zero_pick += 1;
-      self.weighted_degree[slot_id] = self.weighted_degree[slot_id].saturating_add(1);
-      state.last_fail = Some(FailInfo {
-        reason: "zero-pick",
-        slot: self.slots.get(slot_id).map(slot_to_fail),
-        column: None,
-        limit: None,
-      });
-      return false;
-    }
-
-    let candidates = self.order_candidates(slot_id);
+    let mut exhausted_reason = chosen_slot
+      .filter(|&slot| candidates.len() == self.domain_counts[slot])
+      .and_then(|slot| self.domain_reasons.as_ref().map(|reasons| reasons.slots[slot]));
     if candidates.is_empty() {
       state.zero_pick += 1;
-      self.weighted_degree[slot_id] = self.weighted_degree[slot_id].saturating_add(1);
+      if let Some(slot) = chosen_slot {
+        self.weighted_degree[slot] = self.weighted_degree[slot].saturating_add(1);
+      }
       state.last_fail = Some(FailInfo {
         reason: "zero-pick",
-        slot: self.slots.get(slot_id).map(slot_to_fail),
+        slot: chosen_slot.and_then(|slot| self.slots.get(slot)).map(slot_to_fail),
         column: None,
         limit: None,
       });
-      return false;
+      return exhausted_reason.map_or(CspSearchOutcome::Backtrack, CspSearchOutcome::Conflict);
     }
 
-    for word_idx in candidates {
+    for (slot_id, word_idx) in candidates {
       if should_abort(state, self.options, abort_flag) {
-        return true;
+        return CspSearchOutcome::Stop;
       }
       state.nodes += 1;
       let len = self.slots[slot_id].len;
@@ -2036,43 +2598,63 @@ impl<'a> CspSearch<'a> {
       );
 
       let gid = self.word_gid_by_len[len][word_idx];
-      let prev_used = self.used_gid_count.get(&gid).copied().unwrap_or(0);
+      let prev_used = self.used_gid_count[gid];
       self.assigned[slot_id] = Some(word_idx);
       self.assigned_count += 1;
-      self.used_gid_count.insert(gid, prev_used + 1);
+      self.used_gid_count[gid] = prev_used + 1;
       let prev_score = self.current_score;
       self.current_score = self.current_score.saturating_add(self.score_delta(len, word_idx));
 
       let mark = self.trail.len();
+      let reasons_mark = self.domain_reasons.as_ref().map_or(0, |reasons| reasons.trail.len());
       let mut ok = self.apply_forward(slot_id, word_idx, state);
       if ok && self.options.strong_propagation {
-        let changed: Vec<usize> = self.trail[mark..].iter().map(|entry| entry.slot).collect();
-        ok = self.maintain_consistency(state, abort_flag, Some(&changed));
+        ok = self.maintain_consistency(state, abort_flag, Some(mark));
       }
-      let aborted = if ok {
+      let outcome = if ok {
         self.search(state, progress_ctx, abort_flag)
+      } else if state.aborted {
+        CspSearchOutcome::Stop
       } else {
-        false
+        let failed_slot = state.last_fail.as_ref().and_then(|failure| failure.slot.as_ref())
+          .map(|slot| slot.id);
+        match (self.domain_reasons.as_ref(), failed_slot) {
+          (Some(reasons), Some(slot)) if self.domain_counts.get(slot) == Some(&0) => {
+            CspSearchOutcome::Conflict(reasons.slots[slot])
+          }
+          _ => CspSearchOutcome::Backtrack,
+        }
       };
 
       self.undo_to(mark);
-      self.current_score = prev_score;
-      if prev_used == 0 {
-        self.used_gid_count.remove(&gid);
-      } else {
-        self.used_gid_count.insert(gid, prev_used);
+      if let Some(reasons) = self.domain_reasons.as_mut() {
+        reasons.undo_to(reasons_mark);
       }
+      self.current_score = prev_score;
+      self.used_gid_count[gid] = prev_used;
       self.assigned[slot_id] = None;
       self.assigned_count = self.assigned_count.saturating_sub(1);
 
-      if aborted {
-        return true;
+      match outcome {
+        CspSearchOutcome::Stop => return CspSearchOutcome::Stop,
+        CspSearchOutcome::Backtrack => exhausted_reason = None,
+        CspSearchOutcome::Conflict(reason) => {
+          let decision = 1u128 << slot_id;
+          if reason & decision == 0 {
+            return CspSearchOutcome::Conflict(reason);
+          }
+          if let Some(exhausted) = exhausted_reason.as_mut() {
+            *exhausted |= reason & !decision;
+          }
+        }
       }
     }
 
     state.backtracks += 1;
-    self.weighted_degree[slot_id] = self.weighted_degree[slot_id].saturating_add(1);
-    false
+    if let Some(slot) = chosen_slot {
+      self.weighted_degree[slot] = self.weighted_degree[slot].saturating_add(1);
+    }
+    exhausted_reason.map_or(CspSearchOutcome::Backtrack, CspSearchOutcome::Conflict)
   }
 }
 
@@ -2085,15 +2667,21 @@ fn bit_is_set(bits: &[u64], idx: usize) -> bool {
   bits[block] & bit != 0
 }
 
-fn collect_set_bits(bits: &[u64], out: &mut Vec<usize>) {
-  for (block_idx, block) in bits.iter().copied().enumerate() {
-    let mut value = block;
-    while value != 0 {
-      let bit = value.trailing_zeros() as usize;
-      out.push(block_idx * 64 + bit);
-      value &= value - 1;
+fn csp_word_indices(bits: &[u64]) -> impl Iterator<Item = usize> + '_ {
+  bits.iter().copied().enumerate().flat_map(|(block, value)| {
+    set_bit_positions(value).map(move |bit| block * 64 + bit)
+  })
+}
+
+fn set_bit_positions(mut value: u64) -> impl Iterator<Item = usize> {
+  std::iter::from_fn(move || {
+    if value == 0 {
+      return None;
     }
-  }
+    let bit = value.trailing_zeros() as usize;
+    value &= value - 1;
+    Some(bit)
+  })
 }
 
 fn bitset_intersection_count(a: &[u64], b: &[u64]) -> usize {
@@ -2109,19 +2697,35 @@ fn run_attempt_csp<'a>(
   emitter: Option<Box<dyn ProgressEmitter + 'a>>,
   raw_rows: &[String],
   slots: &[Slot],
-  dict: &Dict,
+  component_dict: DictRef<'_>,
+  full_dict_index: &OnceLock<WordIndex>,
   options: &ResolveOptions,
+  whole_grid: bool,
   attempt: usize,
   attempt_start: Instant,
   next_log_at: &mut u64,
   abort_flag: Option<&AtomicBool>,
-) -> Option<(Vec<Vec<char>>, i64)> {
+) -> std::result::Result<CspAttemptResult, CspAttemptFailure> {
   let attempt_options = if options.search_portfolio { let mut selected = options.clone(); selected.strong_propagation = attempt % 2 == 0; Some(selected) } else { None };
   let options = attempt_options.as_ref().unwrap_or(options);
   let abort_flag = abort_flag.or(options.stop_flag.as_deref());
   let fixed_grid = init_grid(raw_rows);
-  let index = build_word_index(dict);
-  let (crosses, adjacency, _) = build_cross_data(slots);
+  let local_index;
+  let index = match &component_dict {
+    DictRef::Borrowed(dict) => full_dict_index.get_or_init(|| build_word_index(dict)),
+    DictRef::Owned(dict) => {
+      // A filtered dictionary has different word indices.
+      local_index = build_word_index(dict);
+      &local_index
+    }
+  };
+  let dict = component_dict.as_ref();
+  let (mut crosses, adjacency, _) = build_cross_data(slots);
+  if whole_grid || !options.unique_words {
+    for slot_crosses in &mut crosses {
+      slot_crosses.sort_unstable_by_key(|cross| (cross.other, cross.i_self, cross.i_other));
+    }
+  }
   let total_slots = slots.len();
   let seed = options.seed.unwrap_or_else(|| SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -2166,7 +2770,29 @@ fn run_attempt_csp<'a>(
   maybe_report(&state, &mut progress_ctx, 0, total_slots, true, None);
 
   let mut search = CspSearch::new(slots, dict, options, crosses, adjacency, index, &fixed_grid, seed);
-  if !options.strong_propagation || search.maintain_consistency(&mut state, abort_flag, None) { let _ = search.search(&mut state, &mut progress_ctx, abort_flag); }
+  let completed_search = if !options.strong_propagation || search.maintain_consistency(&mut state, abort_flag, None) {
+    if whole_grid && options.strong_propagation && options.unique_words
+      && options.required_words.is_empty() && total_slots <= u128::BITS as usize && !state.aborted
+    {
+      if options.first_solution {
+        search.backjump_after_nodes = Some(FIRST_SOLUTION_BACKJUMP_NODES);
+      } else {
+        // Root propagation has no assignment dependencies.
+        search.domain_reasons = Some(CspDomainReasons {
+          slots: vec![0; total_slots],
+          trail: Vec::new(),
+        });
+      }
+    }
+    if !options.first_solution && search.score_bound_is_safe {
+      search.root_score_bound = search.optimistic_lower_bound();
+    }
+    let outcome = search.search(&mut state, &mut progress_ctx, abort_flag);
+    matches!(outcome, CspSearchOutcome::Backtrack | CspSearchOutcome::Conflict(_))
+  } else {
+    // Initial propagation found a contradiction before making any guesses.
+    true
+  };
   if options.log_every_ms > 0 {
     *next_log_at = progress_ctx.next_log_at;
   }
@@ -2175,7 +2801,12 @@ fn run_attempt_csp<'a>(
     Some(assign) => assign,
     None => {
       emit_fail(&state, &mut progress_ctx);
-      return None;
+      let failure = match state.abort_reason {
+        Some("maxNodes" | "maxMs") => CspAttemptFailure::BudgetExhausted,
+        None if completed_search && !state.aborted => CspAttemptFailure::NoSolution,
+        _ => CspAttemptFailure::Interrupted,
+      };
+      return Err(failure);
     }
   };
 
@@ -2188,7 +2819,11 @@ fn run_attempt_csp<'a>(
     }
   }
 
-  Some((grid, search.best_score))
+  // A completed weighted search either exhausted all improving branches or
+  // reached the root lower bound. Cutoffs may still yield a usable incumbent.
+  let optimal = whole_grid && !options.first_solution && !state.aborted
+    && search.score_bound_is_safe;
+  Ok(CspAttemptResult { grid, score: search.best_score, optimal })
 }
 
 fn solve_attempt_with_progress_direct_csp(
@@ -2197,13 +2832,15 @@ fn solve_attempt_with_progress_direct_csp(
   rows: &[String],
   slots: &[Slot],
   dict: &Dict,
+  full_dict_index: &OnceLock<WordIndex>,
   components: &[Vec<usize>],
   options: &ResolveOptions,
   attempt: usize,
-) -> Option<(Vec<Vec<char>>, i64)> {
+) -> std::result::Result<CspAttemptResult, CspAttemptFailure> {
   let mut grid = init_grid(rows);
   let mut used_global: HashSet<String> = HashSet::new();
   let mut total_score: i64 = 0;
+  let mut optimal = false;
   let attempt_start = Instant::now();
   let mut next_log_at = if options.log_every_ms > 0 {
     options.log_every_ms
@@ -2223,12 +2860,14 @@ fn solve_attempt_with_progress_direct_csp(
       env,
       callback: progress,
     });
-    let (solved, score) = run_attempt_csp(
+    let solved = run_attempt_csp(
       Some(emitter),
       rows,
       &sub_slots,
-      dict_for_comp.as_ref(),
+      dict_for_comp,
+      full_dict_index,
       options,
+      components.len() == 1,
       attempt,
       attempt_start,
       &mut next_log_at,
@@ -2237,16 +2876,17 @@ fn solve_attempt_with_progress_direct_csp(
 
     if options.unique_words {
       for slot in &sub_slots {
-        let word: String = slot.cells.iter().map(|(r, c)| solved[*r][*c]).collect();
+        let word: String = slot.cells.iter().map(|(r, c)| solved.grid[*r][*c]).collect();
         used_global.insert(word);
       }
     }
 
-    total_score = total_score.saturating_add(score);
-    merge_grid(&mut grid, &solved);
+    total_score = total_score.saturating_add(solved.score);
+    optimal = solved.optimal;
+    merge_grid(&mut grid, &solved.grid);
   }
 
-  Some((grid, total_score))
+  Ok(CspAttemptResult { grid, score: total_score, optimal })
 }
 
 fn solve_attempt_with_progress_tsfn_csp(
@@ -2254,13 +2894,15 @@ fn solve_attempt_with_progress_tsfn_csp(
   rows: &[String],
   slots: &[Slot],
   dict: &Dict,
+  full_dict_index: &OnceLock<WordIndex>,
   components: &[Vec<usize>],
   options: &ResolveOptions,
   attempt: usize,
-) -> Option<(Vec<Vec<char>>, i64)> {
+) -> std::result::Result<CspAttemptResult, CspAttemptFailure> {
   let mut grid = init_grid(rows);
   let mut used_global: HashSet<String> = HashSet::new();
   let mut total_score: i64 = 0;
+  let mut optimal = false;
   let attempt_start = Instant::now();
   let mut next_log_at = if options.log_every_ms > 0 {
     options.log_every_ms
@@ -2282,12 +2924,14 @@ fn solve_attempt_with_progress_tsfn_csp(
       debug: options.debug_dlx,
       logged: false,
     });
-    let (solved, score) = run_attempt_csp(
+    let solved = run_attempt_csp(
       Some(emitter),
       rows,
       &sub_slots,
-      dict_for_comp.as_ref(),
+      dict_for_comp,
+      full_dict_index,
       options,
+      components.len() == 1,
       attempt,
       attempt_start,
       &mut next_log_at,
@@ -2296,29 +2940,32 @@ fn solve_attempt_with_progress_tsfn_csp(
 
     if options.unique_words {
       for slot in &sub_slots {
-        let word: String = slot.cells.iter().map(|(r, c)| solved[*r][*c]).collect();
+        let word: String = slot.cells.iter().map(|(r, c)| solved.grid[*r][*c]).collect();
         used_global.insert(word);
       }
     }
 
-    total_score = total_score.saturating_add(score);
-    merge_grid(&mut grid, &solved);
+    total_score = total_score.saturating_add(solved.score);
+    optimal = solved.optimal;
+    merge_grid(&mut grid, &solved.grid);
   }
 
-  Some((grid, total_score))
+  Ok(CspAttemptResult { grid, score: total_score, optimal })
 }
 
 fn solve_attempt_no_progress_csp(
   rows: &[String],
   slots: &[Slot],
   dict: &Dict,
+  full_dict_index: &OnceLock<WordIndex>,
   components: &[Vec<usize>],
   options: &ResolveOptions,
   attempt: usize,
-) -> Option<(Vec<Vec<char>>, i64)> {
+) -> std::result::Result<CspAttemptResult, CspAttemptFailure> {
   let mut grid = init_grid(rows);
   let mut used_global: HashSet<String> = HashSet::new();
   let mut total_score: i64 = 0;
+  let mut optimal = false;
   let attempt_start = Instant::now();
   let mut next_log_at = if options.log_every_ms > 0 {
     options.log_every_ms
@@ -2333,12 +2980,14 @@ fn solve_attempt_no_progress_csp(
     } else {
       DictRef::Borrowed(dict)
     };
-    let (solved, score) = run_attempt_csp(
+    let solved = run_attempt_csp(
       None,
       rows,
       &sub_slots,
-      dict_for_comp.as_ref(),
+      dict_for_comp,
+      full_dict_index,
       options,
+      components.len() == 1,
       attempt,
       attempt_start,
       &mut next_log_at,
@@ -2346,15 +2995,16 @@ fn solve_attempt_no_progress_csp(
     )?;
     if options.unique_words {
       for slot in &sub_slots {
-        let word: String = slot.cells.iter().map(|(r, c)| solved[*r][*c]).collect();
+        let word: String = slot.cells.iter().map(|(r, c)| solved.grid[*r][*c]).collect();
         used_global.insert(word);
       }
     }
-    total_score = total_score.saturating_add(score);
-    merge_grid(&mut grid, &solved);
+    total_score = total_score.saturating_add(solved.score);
+    optimal = solved.optimal;
+    merge_grid(&mut grid, &solved.grid);
   }
 
-  Some((grid, total_score))
+  Ok(CspAttemptResult { grid, score: total_score, optimal })
 }
 
 fn prepare_dlx_domains(
@@ -2362,11 +3012,12 @@ fn prepare_dlx_domains(
   index: WordIndex, crosses: Vec<Vec<Cross>>, adjacency: Vec<HashSet<usize>>,
   state: &mut SearchState, abort_flag: Option<&AtomicBool>,
 ) -> Option<(WordIndex, Vec<Vec<u64>>)> {
-  let mut domains = CspSearch::new(slots, dict, options, crosses, adjacency, index, fixed_grid, 1);
+  let mut domains = CspSearch::new(slots, dict, options, crosses, adjacency, &index, fixed_grid, 1);
   // Domain consistency is preprocessing only; the subsequent search is DLX.
   // No candidate priorities, word scores or uniqueness constraints are relaxed.
   if !domains.maintain_consistency(state, abort_flag, None) || state.aborted { return None; }
-  Some((domains.index, domains.domains))
+  let pruned_domains = domains.domains.into_iter().map(|domain| domain.blocks).collect();
+  Some((index, pruned_domains))
 }
 
 fn dlx_lcv_score(slot_id: usize, word_idx: usize, crosses: &[Vec<Cross>], slots: &[Slot], index: &WordIndex, dict: &Dict, domains: &[Vec<u64>]) -> i32 {
@@ -2442,6 +3093,12 @@ fn run_attempt_dlx<'a>(
   }
 
   let mut word_cols: HashMap<String, usize> = HashMap::new();
+  for word in options.required_words.keys() {
+    let col = create_column(&mut columns, &mut nodes, true);
+    link_column(&mut columns, header, col);
+    word_cols.insert(word.clone(), col);
+    col_meta.push(ColumnMeta::Word(word.clone()));
+  }
   let mut rows: Vec<DlxRow> = Vec::new();
 
   let seed = options.seed.unwrap_or_else(|| SystemTime::now()
@@ -2482,9 +3139,7 @@ fn run_attempt_dlx<'a>(
         let tie = if options.shuffle { rng.next_u32() } else { i as u32 };
         scored.push((score, priority, tie, idx));
       }
-      scored.sort_by(|a, b| {
-        compare_scored_candidates(a.0, a.1, a.2, b.0, b.1, b.2, options.lcv_priority_slack)
-      });
+      sort_scored_candidates(&mut scored, options.lcv_priority_slack);
       candidates = scored.into_iter().map(|s| s.3).collect();
     } else if options.word_priority.is_some() && candidates.len() > 1 {
       let mut scored: Vec<(i64, u32, usize)> = Vec::with_capacity(candidates.len());
@@ -2506,6 +3161,10 @@ fn run_attempt_dlx<'a>(
     }
 
     for &word_idx in &candidates {
+      let word = &word_list[word_idx];
+      if !required_word_allows_slot(options, word, slot.id) {
+        continue;
+      }
       let row_id = rows.len();
       rows.push(DlxRow {
         slot_id: slot.id,
@@ -2516,8 +3175,7 @@ fn run_attempt_dlx<'a>(
       let slot_col = slot_cols[slot.id];
       items.push((slot_col, None));
 
-      if options.unique_words {
-        let word = &word_list[word_idx];
+      if options.unique_words || options.required_words.contains_key(word) {
         let wcol = *word_cols.entry(word.clone()).or_insert_with(|| {
           let col = create_column(&mut columns, &mut nodes, false);
           col_meta.push(ColumnMeta::Word(word.clone()));
@@ -2629,6 +3287,11 @@ fn run_attempt_dlx_no_progress(
   }
 
   let mut word_cols: HashMap<String, usize> = HashMap::new();
+  for word in options.required_words.keys() {
+    let col = create_column(&mut columns, &mut nodes, true);
+    link_column(&mut columns, header, col);
+    word_cols.insert(word.clone(), col);
+  }
   let mut rows: Vec<DlxRow> = Vec::new();
 
   let seed = options.seed.unwrap_or_else(|| SystemTime::now()
@@ -2669,9 +3332,7 @@ fn run_attempt_dlx_no_progress(
         let tie = if options.shuffle { rng.next_u32() } else { i as u32 };
         scored.push((score, priority, tie, idx));
       }
-      scored.sort_by(|a, b| {
-        compare_scored_candidates(a.0, a.1, a.2, b.0, b.1, b.2, options.lcv_priority_slack)
-      });
+      sort_scored_candidates(&mut scored, options.lcv_priority_slack);
       candidates = scored.into_iter().map(|s| s.3).collect();
     } else if options.word_priority.is_some() && candidates.len() > 1 {
       let mut scored: Vec<(i64, u32, usize)> = Vec::with_capacity(candidates.len());
@@ -2693,6 +3354,10 @@ fn run_attempt_dlx_no_progress(
     }
 
     for &word_idx in &candidates {
+      let word = &word_list[word_idx];
+      if !required_word_allows_slot(options, word, slot.id) {
+        continue;
+      }
       let row_id = rows.len();
       rows.push(DlxRow {
         slot_id: slot.id,
@@ -2703,8 +3368,7 @@ fn run_attempt_dlx_no_progress(
       let slot_col = slot_cols[slot.id];
       items.push((slot_col, None));
 
-      if options.unique_words {
-        let word = &word_list[word_idx];
+      if options.unique_words || options.required_words.contains_key(word) {
         let wcol = *word_cols.entry(word.clone()).or_insert_with(|| {
           create_column(&mut columns, &mut nodes, false)
         });
@@ -2779,28 +3443,30 @@ fn score_word(
   score
 }
 
-fn compare_scored_candidates(
-  a_score: i32,
-  a_priority: i64,
-  a_tie: u32,
-  b_score: i32,
-  b_priority: i64,
-  b_tie: u32,
-  lcv_priority_slack: i32,
-) -> std::cmp::Ordering {
-  let safe_slack = if lcv_priority_slack > 0 { lcv_priority_slack } else { 0 };
-  let score_gap = a_score.saturating_sub(b_score).abs();
-  if safe_slack > 0 && score_gap <= safe_slack {
-    a_priority
-      .cmp(&b_priority)
-      .then_with(|| b_score.cmp(&a_score))
-      .then_with(|| a_tie.cmp(&b_tie))
-  } else {
-    b_score
-      .cmp(&a_score)
-      .then_with(|| a_priority.cmp(&b_priority))
-      .then_with(|| a_tie.cmp(&b_tie))
+fn sort_scored_candidates(candidates: &mut [(i32, i64, u32, usize)], priority_slack: i32) {
+  if priority_slack <= 0 {
+    candidates.sort_by_key(|&(support, priority, tie, _)| (Reverse(support), priority, tie));
+    return;
   }
+
+  let (lowest, highest) = candidates.iter().map(|entry| entry.0).fold(
+    (i32::MAX, i32::MIN),
+    |(lowest, highest), support| (lowest.min(support), highest.max(support)),
+  );
+  let span = i64::from(highest) - i64::from(lowest);
+  let slack = i64::from(priority_slack);
+  if span <= slack {
+    candidates.sort_by_key(|&(support, priority, tie, _)| (priority, Reverse(support), tie));
+    return;
+  }
+
+  // Pairwise threshold comparisons create cycles. Fixed support bands keep
+  // a total order while allowing word priority to lead within each band.
+  let band_width = slack + 1;
+  candidates.sort_by_key(|&(support, priority, tie, _)| {
+    let band = (i64::from(highest) - i64::from(support)) / band_width;
+    (band, priority, Reverse(support), tie)
+  });
 }
 
 fn word_priority(options: &ResolveOptions, word: &str) -> i64 {
@@ -3479,6 +4145,375 @@ fn unpurify(
 mod tests {
   use super::*;
 
+  #[test]
+  fn lcv_bands_prevent_cycles_for_partially_overlapping_supports() {
+    let candidates = [(0, 0, 0, 0), (20, 1, 0, 1), (40, 2, 0, 2)];
+    for permutation in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+      let mut ordered = permutation.map(|i| candidates[i]);
+      sort_scored_candidates(&mut ordered, 24);
+      assert_eq!(ordered.map(|entry| entry.3), [1, 2, 0]);
+    }
+  }
+
+  #[test]
+  fn lcv_keeps_support_first_with_zero_slack_and_priority_first_in_one_band() {
+    let candidates = [(20, 4, 0, 0), (10, 1, 0, 1), (20, 3, 1, 2), (20, 3, 1, 3)];
+    let mut support_first = candidates;
+    sort_scored_candidates(&mut support_first, 0);
+    assert_eq!(support_first.map(|entry| entry.3), [2, 3, 0, 1]);
+
+    let mut priority_first = candidates;
+    sort_scored_candidates(&mut priority_first, 10);
+    assert_eq!(priority_first.map(|entry| entry.3), [1, 2, 3, 0]);
+  }
+
+  #[test]
+  fn lcv_bands_handle_extreme_support_and_priority_values() {
+    let candidates = [
+      (i32::MIN, i64::MIN, 0, 0),
+      (i32::MAX, i64::MAX, 0, 1),
+      (0, i64::MIN + 1, 0, 2),
+      (-1, 0, 0, 3),
+      (i32::MAX, i64::MAX, 0, 4),
+    ];
+    let mut support_first = candidates;
+    sort_scored_candidates(&mut support_first, 0);
+    assert_eq!(support_first.map(|entry| entry.3), [1, 4, 2, 3, 0]);
+    let mut banded = candidates;
+    sort_scored_candidates(&mut banded, i32::MAX);
+    assert_eq!(banded.map(|entry| entry.3), [2, 1, 4, 0, 3]);
+  }
+
+  #[test]
+  fn csp_unique_split_keeps_the_word_needed_by_the_later_component() {
+    let fixture = serde_json::json!({
+      "rows": ["..#", "...", "##.", "###", "..#"],
+      "slots": [
+        {"len": 2, "cells": [[0, 0], [0, 1]], "allowedWords": ["PA", "QB"]},
+        {"len": 2, "cells": [[1, 2], [2, 2]], "allowedWords": ["CR", "DS"]},
+        {"len": 2, "cells": [[1, 1], [1, 2]], "allowedWords": ["XC", "YD"]},
+        {"len": 2, "cells": [[0, 1], [1, 1]], "allowedWords": ["AX", "BY"]},
+        {"len": 2, "cells": [[4, 0], [4, 1]], "allowedWords": ["YD"]},
+      ],
+      "dict": {"2": ["AX", "BY", "YD", "XC", "PA", "QB", "CR", "DS"]},
+    });
+    for lcv in [false, true] {
+      for first_solution in [false, true] {
+        let input = serde_json::from_value(fixture.clone()).unwrap();
+        let mut options = csp_options();
+        options.strong_propagation = true;
+        options.split_components = true;
+        options.first_solution = first_solution;
+        options.lcv = lcv;
+        let rows = solve_csp_internal(None, input, options, None, None).rows.unwrap();
+        assert_eq!(rows, ["PA#", ".XC", "##R", "###", "YD#"]);
+      }
+    }
+  }
+
+  #[test]
+  fn csp_delayed_backjump_restores_the_activation_subtree() {
+    struct CancelAtNode<'a> {
+      flag: &'a AtomicBool,
+      node: u64,
+    }
+
+    impl ProgressEmitter for CancelAtNode<'_> {
+      fn emit(&mut self, json: String) {
+        let event: serde_json::Value = serde_json::from_str(&json).unwrap();
+        if event["nodes"].as_u64() == Some(self.node) {
+          self.flag.store(true, Ordering::Release);
+        }
+      }
+    }
+
+    let slots: Vec<_> = [
+      (0..4).map(|c| (2, c)).collect::<Vec<_>>(),
+      (0..3).map(|r| (r, 0)).collect(),
+      vec![(0, 0), (0, 1)],
+      vec![(0, 1), (1, 1)],
+      (2..7).map(|r| (r, 1)).collect(),
+      (2..8).map(|r| (r, 3)).collect(),
+      (2..9).map(|r| (r, 2)).collect(),
+    ].into_iter().enumerate().map(|(id, cells)| Slot {
+      id, len: cells.len(), cells, allowed_words: None,
+    }).collect();
+    let dict = Dict::from_map(HashMap::from([
+      ("2".to_string(), ["AA", "BB"].map(str::to_string).to_vec()),
+      ("3".to_string(), ["AXK", "BXK"].map(str::to_string).to_vec()),
+      ("4".to_string(), ["KACX", "KBCY", "KADY"].map(str::to_string).to_vec()),
+      ("5".to_string(), ["ALLLL", "BLLLL"].map(str::to_string).to_vec()),
+      ("6".to_string(), ["XRRRRR", "YRRRRR"].map(str::to_string).to_vec()),
+      ("7".to_string(), ["CRRRRRR", "DRRRRRR"].map(str::to_string).to_vec()),
+    ]));
+    let index = build_word_index(&dict);
+    let grid = vec![vec!['.'; 4]; 9];
+    let mut deltas = Vec::new();
+
+    for (begin, cancel, cap) in [
+      (1, false, None),
+      (FIRST_SOLUTION_BACKJUMP_NODES, false, None),
+      (FIRST_SOLUTION_BACKJUMP_NODES, true, None),
+      (FIRST_SOLUTION_BACKJUMP_NODES, false, Some(FIRST_SOLUTION_BACKJUMP_NODES)),
+    ] {
+      let mut options = csp_options();
+      options.strong_propagation = true;
+      options.first_solution = true;
+      options.max_nodes = cap;
+      options.lcv = false;
+      let (mut crosses, adjacency, _) = build_cross_data(&slots);
+      for crossing in &mut crosses {
+        crossing.sort_unstable_by_key(|cross| (cross.other, cross.i_self, cross.i_other));
+      }
+      let mut search = CspSearch::new(&slots, &dict, &options, crosses, adjacency, &index, &grid, 0);
+      let mut state = SearchState {
+        nodes: 0, backtracks: 0, zero_pick: 0, reject_intersect: 0, reject_forward: 0,
+        start: Instant::now(), aborted: false, abort_reason: None, last_fail: None,
+      };
+      // The ancestor removes one word before reasons are enabled. The active
+      // subtree still has two choices in slot 0 and an independent contradiction.
+      search.assigned[6] = Some(0);
+      search.assigned_count = 1;
+      let gid = search.word_gid_by_len[7][0];
+      search.used_gid_count[gid] = 1;
+      search.current_score = search.score_delta(7, 0);
+      assert!(search.apply_forward(6, 0, &mut state));
+      assert!(search.maintain_consistency(&mut state, None, Some(0)));
+      assert_eq!(search.domain_counts[0], 2);
+      assert!(!search.trail.is_empty());
+      let domain_mark = search.trail.len();
+      let before: Vec<_> = search.domains.iter()
+        .map(|domain| (domain.blocks.clone(), domain.nonempty.clone(), domain.nonempty_count))
+        .collect();
+      let counts = search.domain_counts.clone();
+      let assigned = search.assigned.clone();
+      let used = search.used_gid_count.clone();
+
+      search.backjump_after_nodes = Some(FIRST_SOLUTION_BACKJUMP_NODES);
+      state.nodes = begin;
+      let cancelled = AtomicBool::new(false);
+      let mut context = ProgressCtx {
+        emitter: cancel.then(|| Box::new(CancelAtNode { flag: &cancelled, node: begin + 2 })
+          as Box<dyn ProgressEmitter>),
+        label: None, attempt: 1, restarts: 1, engine: "csp", total_slots: slots.len(),
+        next_log_at: u64::MAX, next_log_node: begin + 1, log_every_ms: 0,
+        log_every_nodes: 1, stdout: false, fail_stdout: false,
+      };
+      let outcome = search.search(&mut state, &mut context, Some(&cancelled));
+      assert!(search.domain_reasons.is_none());
+      assert_eq!(search.trail.len(), domain_mark);
+      assert_eq!(search.domain_counts, counts);
+      assert_eq!(search.assigned, assigned);
+      assert_eq!(search.used_gid_count, used);
+      for (domain, (blocks, nonempty, nonempty_count)) in search.domains.iter().zip(before) {
+        assert_eq!(domain.blocks, blocks);
+        assert_eq!(domain.nonempty, nonempty);
+        assert_eq!(domain.nonempty_count, nonempty_count);
+      }
+      if cancel || cap.is_some() {
+        assert!(matches!(outcome, CspSearchOutcome::Stop));
+        assert_eq!(state.abort_reason, Some(if cancel { "found" } else { "maxNodes" }));
+        assert_eq!(state.nodes - begin, if cancel { 2 } else { 0 });
+      } else {
+        assert!(matches!(outcome, CspSearchOutcome::Backtrack));
+        deltas.push(state.nodes - begin);
+      }
+    }
+    assert!(deltas[0] > deltas[1], "{deltas:?}");
+  }
+
+  #[test]
+  fn csp_complement_explains_only_actual_removals() {
+    let mut source: Vec<_> = ('A'..='C')
+      .flat_map(|first| ['D', 'E', 'F', 'G'].map(move |second| format!("{first}{second}Z")))
+      .collect();
+    source.extend(["ADY", "BDY", "CDY", "DDY"].map(str::to_string));
+    let common_target: Vec<_> = ('A'..='C')
+      .flat_map(|first| ['M', 'N', 'O', 'P'].map(move |second| format!("{first}{second}")))
+      .collect();
+    let mut options = csp_options();
+    options.strong_propagation = true;
+    let grid = vec![vec!['.'; 3]; 4];
+
+    for (extra_in_dict, extra_in_domain) in [(false, false), (true, false), (true, true)] {
+      let mut target = common_target.clone();
+      if extra_in_dict {
+        target.extend(["DM", "DN", "DO"].map(str::to_string));
+      }
+      let dict = Dict::from_map(HashMap::from([
+        ("2".to_string(), target),
+        ("3".to_string(), source.clone()),
+        ("4".to_string(), ["ZRRR", "YRRR"].map(str::to_string).to_vec()),
+      ]));
+      let slots = vec![
+        Slot { id: 0, len: 4, cells: vec![(0, 2), (1, 2), (2, 2), (3, 2)], allowed_words: None },
+        Slot { id: 1, len: 3, cells: vec![(0, 0), (0, 1), (0, 2)], allowed_words: None },
+        Slot {
+          id: 2, len: 2, cells: vec![(0, 0), (1, 0)],
+          allowed_words: (!extra_in_domain).then(|| common_target.iter().map(|word| word.chars().collect()).collect()),
+        },
+      ];
+      let (crosses, adjacency, _) = build_cross_data(&slots);
+      let index = build_word_index(&dict);
+      let mut search = CspSearch::new(&slots, &dict, &options, crosses, adjacency, &index, &grid, 0);
+      search.domain_reasons = Some(CspDomainReasons { slots: vec![0; 3], trail: Vec::new() });
+      let mut state = SearchState {
+        nodes: 0, backtracks: 0, zero_pick: 0, reject_intersect: 0, reject_forward: 0,
+        start: Instant::now(), aborted: false, abort_reason: None, last_fail: None,
+      };
+      search.assigned[0] = Some(0);
+      assert!(search.apply_forward(0, 0, &mut state));
+      // Trigger the complement path: 12 live source words, 4 exclusions and at
+      // least 12 words in the target. The source has the first slot as a cause.
+      assert_eq!(search.domain_counts[1], 12);
+      assert_eq!(dict.words[3].len() - search.domain_counts[1], 4);
+      assert!(search.domain_counts[2] >= 12);
+      assert_eq!(search.domain_reasons.as_ref().unwrap().slots, [0, 1, 0]);
+      let domain_mark = search.trail.len();
+      let reason_mark = search.domain_reasons.as_ref().unwrap().trail.len();
+      assert!(search.maintain_consistency(&mut state, None, Some(0)));
+      assert_eq!(search.domain_counts[2], 12);
+      assert!(state.last_fail.is_none());
+      assert_eq!(search.domain_reasons.as_ref().unwrap().slots, [0, 1, u128::from(extra_in_domain)]);
+      if extra_in_domain {
+        assert!(search.trail.len() > domain_mark);
+        assert_eq!(search.domain_reasons.as_ref().unwrap().trail.len(), reason_mark + 1);
+      } else {
+        assert_eq!(search.trail.len(), domain_mark);
+        assert_eq!(search.domain_reasons.as_ref().unwrap().trail.len(), reason_mark);
+      }
+    }
+  }
+
+  #[test]
+  fn csp_single_component_probe_stops_on_cancellation() {
+    struct CancellingEmitter<'a> {
+      cancelled: &'a AtomicBool,
+      events: &'a mut Vec<serde_json::Value>,
+    }
+
+    impl ProgressEmitter for CancellingEmitter<'_> {
+      fn emit(&mut self, json: String) {
+        let event: serde_json::Value = serde_json::from_str(&json).unwrap();
+        if event["nodes"].as_u64() == Some(1) {
+          self.cancelled.store(true, Ordering::Release);
+        }
+        self.events.push(event);
+      }
+    }
+
+    let slots: Vec<_> = [
+      vec![(0, 0), (0, 1)], vec![(1, 0), (1, 1)],
+      vec![(0, 0), (1, 0)], vec![(0, 1), (1, 1)],
+    ].into_iter().enumerate().map(|(id, cells)| Slot {
+      id, len: cells.len(), cells, allowed_words: None,
+    }).collect();
+    let rows = ["..".to_string(), "..".to_string()];
+    let dict = Dict::from_map(HashMap::from([("2".to_string(),
+      ["AB", "CD", "AC", "BD", "AD", "CB"].into_iter().map(str::to_string).collect(),
+    )]));
+    let index = OnceLock::new();
+    let mut options = csp_options();
+    options.strong_propagation = true;
+    options.split_components = true;
+    options.first_solution = true;
+    options.log_every_nodes = 1;
+    options.max_nodes = Some(40_000);
+    options.max_ms = Some(1_500);
+    let mut next_log_at = u64::MAX;
+    let ready = run_attempt_csp(None, &rows, &slots, DictRef::Borrowed(&dict), &index,
+      &options, true, 1, Instant::now(), &mut next_log_at, None);
+    assert!(ready.is_ok());
+
+    let cancelled = AtomicBool::new(false);
+    let mut events = Vec::new();
+    let emitter = Box::new(CancellingEmitter { cancelled: &cancelled, events: &mut events });
+    let stopped = run_attempt_csp(Some(emitter), &rows, &slots, DictRef::Borrowed(&dict), &index,
+      &options, true, 1, Instant::now(), &mut next_log_at, Some(&cancelled));
+    assert!(stopped.is_err());
+    assert!(cancelled.load(Ordering::Relaxed));
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["nodes"].as_u64(), Some(0));
+    assert_eq!(events[1]["nodes"].as_u64(), Some(1));
+    assert!(events.iter().all(|item| item["type"] != "fail"));
+  }
+
+  #[test]
+  fn csp_backjump_reasons_follow_real_removals_and_undo() {
+    let mut double: Vec<String> = ["AZ", "BZ", "ZZ", "QY", "WY", "XY"]
+      .into_iter().map(str::to_string).collect();
+    double.extend((0..376).map(|offset| format!("Q{}", char::from_u32(0x4000 + offset).unwrap())));
+    double.push("AZ".to_string());
+    let dict = Dict::from_map(HashMap::from([
+      ("2".to_string(), double),
+      ("3".to_string(), ["AXC", "BXB", "CWW", "BWW", "CWX", "DXW"]
+        .into_iter().map(str::to_string).collect()),
+    ]));
+    let slot = |id, cells: Vec<_>, words: &[&str]| Slot {
+      id,
+      len: cells.len(),
+      cells,
+      allowed_words: Some(words.iter().map(|word| word.chars().collect()).collect()),
+    };
+    let slots = vec![
+      slot(0, vec![(0, 0), (0, 1)], &["AZ", "BZ", "ZZ"]),
+      slot(1, vec![(0, 0), (1, 0), (2, 0)], &["AXC", "BXB"]),
+      slot(2, vec![(2, 0), (2, 1), (2, 2)], &["CWW", "BWW", "CWX"]),
+      slot(3, vec![(4, 0), (4, 1), (4, 2)], &["CWW", "DXW"]),
+      slot(4, vec![(5, 0), (5, 1)], &["AZ", "QY"]),
+      slot(5, vec![(2, 2), (3, 2)], &["WY", "XY"]),
+    ];
+    let (crosses, adjacency, _) = build_cross_data(&slots);
+    let mut options = csp_options();
+    options.strong_propagation = true;
+    let index = build_word_index(&dict);
+    let grid = vec![vec!['.'; 3]; 6];
+    let mut search = CspSearch::new(&slots, &dict, &options, crosses, adjacency, &index, &grid, 0);
+    search.domain_reasons = Some(CspDomainReasons { slots: vec![0; slots.len()], trail: Vec::new() });
+    let mut state = SearchState {
+      nodes: 0, backtracks: 0, zero_pick: 0, reject_intersect: 0, reject_forward: 0,
+      start: Instant::now(), aborted: false, abort_reason: None, last_fail: None,
+    };
+    let alias = dict.words[2].len() - 1;
+    assert!(search.domains[4].is_sparse());
+    assert!(search.domain_has_word(4, alias));
+    assert_eq!(search.domains[4].nonempty_count, 2);
+
+    // The older assignment narrows slot 2 without touching slot 1.
+    search.assigned[5] = Some(4);
+    assert!(search.apply_forward(5, 4, &mut state));
+    assert!(search.maintain_consistency(&mut state, None, Some(0)));
+    assert_eq!(search.domain_reasons.as_ref().unwrap().slots, [0, 0, 1 << 5, 0, 0, 0]);
+
+    let domain_mark = search.trail.len();
+    let reason_mark = search.domain_reasons.as_ref().unwrap().trail.len();
+    search.assigned[0] = Some(0);
+    assert!(search.apply_forward(0, 0, &mut state));
+    assert_eq!(search.domain_reasons.as_ref().unwrap().slots, [0, 1, 1 << 5, 0, 1, 0]);
+    assert!(!search.domain_has_word(4, alias));
+    assert_eq!(search.domains[4].nonempty_count, 1);
+    assert!(search.maintain_consistency(&mut state, None, Some(domain_mark)));
+    let both = (1 << 5) | 1;
+    // Arc revision transfers the cause to slot 2, whose singleton then
+    // excludes the same spelling from slot 3. The reverse arc is a no-op.
+    assert_eq!(search.domain_reasons.as_ref().unwrap().slots, [0, 1, both, both, 1, 0]);
+    assert_eq!(&search.domain_counts[1..5], &[1, 1, 1, 1]);
+
+    search.undo_to(domain_mark);
+    search.domain_reasons.as_mut().unwrap().undo_to(reason_mark);
+    assert_eq!(search.domain_reasons.as_ref().unwrap().slots, [0, 0, 1 << 5, 0, 0, 0]);
+    assert_eq!(&search.domain_counts[1..5], &[2, 2, 2, 3]);
+    assert!(search.domain_has_word(4, alias));
+    assert_eq!(search.domains[4].nonempty_count, 2);
+
+    search.assigned[0] = Some(2);
+    assert!(!search.apply_forward(0, 2, &mut state));
+    assert_eq!(search.domain_reasons.as_ref().unwrap().slots[1], 1);
+    let failure = state.last_fail.unwrap();
+    assert_eq!(failure.reason, "forward-check");
+    assert_eq!(failure.slot.unwrap().id, 1);
+  }
+
   fn csp_options() -> ResolveOptions {
     normalize_csp_options(resolve_options(SolveOptionsInput {
       shuffle: Some(false),
@@ -3503,7 +4538,44 @@ mod tests {
       first_solution: None,
       dlx_preprocess: None,
       dlx_legacy_heuristic: None,
+      required_words: None,
     }))
+  }
+
+  #[test]
+  fn csp_weighted_restart_distinguishes_optimum_from_a_capped_incumbent() {
+    let rows = ["..".to_string(), "#.".to_string()];
+    let slots = [
+      Slot {
+        id: 0, len: 2, cells: vec![(0, 0), (0, 1)],
+        allowed_words: Some(HashSet::from([vec!['A', 'B'], vec!['A', 'X']])),
+      },
+      Slot {
+        id: 1, len: 2, cells: vec![(0, 1), (1, 1)],
+        allowed_words: Some(HashSet::from([vec!['B', 'C'], vec!['X', 'Y']])),
+      },
+    ];
+    let dict = Dict::from_map(HashMap::from([("2".to_string(),
+      ["AB", "AX", "BC", "XY"].map(str::to_string).to_vec(),
+    )]));
+    let index = OnceLock::new();
+    let mut options = csp_options();
+    options.lcv = false;
+    options.strong_propagation = true;
+    options.word_priority = Some(HashMap::from([
+      ("AX".to_string(), 1), ("BC".to_string(), 10), ("XY".to_string(), 1),
+    ]));
+
+    for (max_nodes, optimal, first_row) in [(3, false, "AB"), (10, true, "AX")] {
+      options.max_nodes = Some(max_nodes);
+      let mut next_log_at = u64::MAX;
+      let solution = run_attempt_csp(
+        None, &rows, &slots, DictRef::Borrowed(&dict), &index, &options,
+        true, 1, Instant::now(), &mut next_log_at, None,
+      ).unwrap();
+      assert_eq!(solution.optimal, optimal);
+      assert_eq!(grid_to_strings(&solution.grid)[0], first_row);
+    }
   }
 
   #[test]
@@ -3549,7 +4621,7 @@ mod tests {
 
     let mut options = csp_options(); options.strong_propagation = strong;
     if portfolio { options.search_portfolio = true; options.first_solution = true; options.restarts = 2; options.parallel_restarts = 2; options.max_ms = Some(1000); options.seed = Some(12345); options.shuffle = true; }
-    let solved = solve_csp_internal(None, input, options, None, None);
+    let solved = solve_csp_internal(None, input, options, None, None).rows;
     assert!(solved.is_some(), "expected SAT instance to be solved");
     let grid = solved.unwrap();
     let chars: Vec<Vec<char>> = grid.iter().map(|row| row.chars().collect()).collect();
@@ -3583,7 +4655,8 @@ mod tests {
     let mut options = csp_options(); options.strong_propagation = strong;
     if portfolio { options.search_portfolio = true; options.first_solution = true; options.restarts = 2; options.parallel_restarts = 2; options.max_ms = Some(1000); options.seed = Some(12345); options.shuffle = true; }
     let solved = solve_csp_internal(None, input, options, None, None);
-    assert!(solved.is_none(), "expected UNSAT instance to return None");
+    assert!(solved.rows.is_none(), "expected UNSAT instance to return None");
+    assert!(!solved.budget_exhausted);
     }
   }
 
@@ -3597,6 +4670,228 @@ mod tests {
     let normalized = normalize_csp_options(raw);
     assert_eq!(normalized.restarts, 1);
     assert_eq!(normalized.parallel_restarts, 1);
+  }
+
+  #[test]
+  fn csp_lcv_handles_duplicate_spellings_and_slot_word_filters() {
+    let slots = [
+      Slot {
+        id: 0,
+        len: 2,
+        cells: vec![(0, 0), (0, 1)],
+        allowed_words: None,
+      },
+      Slot {
+        id: 1,
+        len: 2,
+        cells: vec![(0, 1), (1, 1)],
+        allowed_words: Some(HashSet::from([vec!['А', 'А'], vec!['Б', 'А']])),
+      },
+    ];
+    let dict = Dict::from_map(HashMap::from([(
+      "2".to_string(),
+      ["АА", "АА", "АБ", "БА", "БВ", "ВБ"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+    )]));
+    for (unique_words, expected) in [(true, [3, 2, 5, 0, 1, 4]), (false, [0, 1, 3, 2, 5, 4])] {
+      let mut options = csp_options();
+      options.unique_words = unique_words;
+      let (crosses, adjacency, _) = build_cross_data(&slots);
+      let index = build_word_index(&dict);
+      let mut search = CspSearch::new(
+        &slots,
+        &dict,
+        &options,
+        crosses,
+        adjacency,
+        &index,
+        &[vec!['.', '.'], vec!['.', '.']],
+        0,
+      );
+      assert_eq!(search.order_candidates(0), expected);
+    }
+  }
+
+  #[test]
+  fn csp_initial_domain_respects_partial_blocks_and_fixed_letters() {
+    let mut words = vec!["АА".to_string(); 64];
+    words.extend(["БА".to_string(), "АБ".to_string()]);
+    let dict = Dict::from_map(HashMap::from([("2".to_string(), words)]));
+    let index = build_word_index(&dict);
+    let options = csp_options();
+    let slot = Slot {
+      id: 0,
+      len: 2,
+      cells: vec![(0, 0), (0, 1)],
+      allowed_words: None,
+    };
+    assert_eq!(
+      csp_initial_domain(&slot, &dict, &options, &index, &[vec!['.', '#']]),
+      (vec![u64::MAX, 3], 66),
+    );
+    assert_eq!(
+      csp_initial_domain(&slot, &dict, &options, &index, &[vec!['А', '.']]),
+      (vec![u64::MAX, 2], 65),
+    );
+    assert_eq!(
+      csp_initial_domain(&slot, &dict, &options, &index, &[vec!['Я', '.']]),
+      (vec![0, 0], 0),
+    );
+  }
+
+  #[test]
+  fn csp_restarts_use_the_filtered_dictionary_index_for_later_components() {
+    for parallel_restarts in [1, 2] {
+      let input = SolveInput {
+        rows: vec!["А.#..".to_string(), "###..".to_string()],
+        slots: vec![
+          SlotInput {
+            allowed_words: Some(vec!["АА".to_string()]),
+            len: 2,
+            cells: vec![[0, 0], [0, 1]],
+          },
+          SlotInput {
+            allowed_words: Some(vec!["АА".to_string(), "БВ".to_string()]),
+            len: 2,
+            cells: vec![[0, 3], [0, 4]],
+          },
+          SlotInput {
+            allowed_words: Some(vec!["ГД".to_string()]),
+            len: 2,
+            cells: vec![[1, 3], [1, 4]],
+          },
+          SlotInput {
+            allowed_words: Some(vec!["БГ".to_string()]),
+            len: 2,
+            cells: vec![[0, 3], [1, 3]],
+          },
+          SlotInput {
+            allowed_words: Some(vec!["ВД".to_string()]),
+            len: 2,
+            cells: vec![[0, 4], [1, 4]],
+          },
+        ],
+        dict: HashMap::from([(
+          "2".to_string(),
+          ["АА", "БВ", "ГД", "БГ", "ВД"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        )]),
+        options: None,
+      };
+      let mut options = csp_options();
+      options.restarts = 2;
+      options.parallel_restarts = parallel_restarts;
+      options.max_nodes = Some(100);
+      options.split_components = true;
+      options.strong_propagation = true;
+      let solved = solve_csp_internal(None, input, options, None, None).rows;
+      assert_eq!(solved, Some(vec!["АА#БВ".to_string(), "###ГД".to_string()]));
+    }
+  }
+
+  #[test]
+  fn csp_restarts_when_one_component_consumed_a_required_unique_word() {
+    let fixture = serde_json::json!({
+      "rows": ["..", "##", ".."],
+      "slots": [
+        {"len": 2, "cells": [[0, 0], [0, 1]], "allowedWords": ["AB", "BA"]},
+        {"len": 2, "cells": [[2, 0], [2, 1]], "allowedWords": ["AB"]},
+      ],
+      "dict": {"2": ["AB", "BA"]},
+    });
+    let mut options = csp_options();
+    options.strong_propagation = true;
+    options.first_solution = true;
+    options.shuffle = true;
+    options.seed = Some(2);
+    options.split_components = true;
+    options.max_nodes = Some(200);
+    let input = serde_json::from_value(fixture.clone()).unwrap();
+    assert!(solve_csp_internal(None, input, options.clone(), None, None).rows.is_none());
+
+    options.restarts = 2;
+    let input = serde_json::from_value(fixture).unwrap();
+    let solved = solve_csp_internal(None, input, options, None, None).rows.unwrap();
+    assert_eq!(solved, ["BA", "##", "AB"]);
+  }
+
+  #[test]
+  fn csp_restarts_after_a_whole_grid_node_cutoff() {
+    let fixture = serde_json::json!({
+      "rows": ["..#", "#.."],
+      "slots": [
+        {"len": 2, "cells": [[0, 0], [0, 1]], "allowedWords": ["AB", "XY"]},
+        {"len": 2, "cells": [[0, 1], [1, 1]], "allowedWords": ["BC", "YZ"]},
+        {"len": 2, "cells": [[1, 1], [1, 2]], "allowedWords": ["ZW", "ZX"]},
+      ],
+      "dict": {"2": ["AB", "XY", "BC", "YZ", "ZW", "ZX"]},
+    });
+    let mut options = csp_options();
+    options.first_solution = true;
+    options.lcv = false;
+    options.search_portfolio = true;
+    options.max_nodes = Some(4);
+    // The first portfolio attempt spends a node on BC before finding YZ.
+    let input = serde_json::from_value(fixture.clone()).unwrap();
+    let exhausted = solve_csp_internal(None, input, options.clone(), None, None);
+    assert!(exhausted.rows.is_none());
+    assert!(exhausted.budget_exhausted);
+
+    options.restarts = 2;
+    let input = serde_json::from_value(fixture).unwrap();
+    let solved = solve_csp_internal(None, input, options, None, None);
+    assert!(!solved.budget_exhausted);
+    assert_eq!(solved.rows.unwrap(), ["XY#", "#ZW"]);
+  }
+
+  #[test]
+  fn csp_domain_restores_nonempty_blocks_after_nested_pruning() {
+    let original = vec![u64::MAX; 130];
+    let mut domain = CspDomain::new(original.clone());
+    let mut count = 130 * 64;
+    let mut trail = Vec::new();
+    let mut first_mask = vec![0; 130];
+    for block in [0, 2, 63, 64, 128, 129] {
+      first_mask[block] = 0b111;
+    }
+
+    domain.intersect(0, &mut count, &mut trail, Some(&first_mask));
+    assert!(domain.is_sparse());
+    assert_eq!(domain.nonempty_count, 6);
+    assert_eq!(count, 18);
+    assert_eq!(
+      domain.word_indices().collect::<Vec<_>>(),
+      csp_word_indices(&first_mask).collect::<Vec<_>>(),
+    );
+    let prior_trail_length = trail.len();
+    let second_mask = first_mask.iter().take(129).map(|bits| bits & 0b1).collect::<Vec<_>>();
+    assert_eq!(domain.intersection_count(&second_mask), 5);
+    assert!(domain.has_intersection(&second_mask));
+    assert!(!domain.has_intersection(&[0; 130]));
+    domain.intersect(0, &mut count, &mut trail, Some(&second_mask));
+    domain.remove_words(0, &mut count, &mut trail, &[0, 64 * 64]);
+    assert_eq!(count, 3);
+    assert_eq!(domain.nonempty_count, 3);
+    assert_eq!(
+      trail[prior_trail_length..].iter().map(|entry| entry.block).collect::<Vec<_>>(),
+      [0, 2, 63, 64, 128, 129, 0, 64],
+    );
+
+    while trail.len() > prior_trail_length {
+      let change = trail.pop().unwrap();
+      domain.undo_removal(change.block, change.removed);
+    }
+    assert_eq!(domain.blocks, first_mask);
+    assert_eq!(domain.nonempty_count, 6);
+    for change in trail.into_iter().rev() {
+      domain.undo_removal(change.block, change.removed);
+    }
+    assert_eq!(domain.blocks, original);
+    assert_eq!(domain.nonempty_count, 130);
   }
 
   #[test]

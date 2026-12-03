@@ -1,6 +1,8 @@
 import { DIRS, type Grid, type Slot } from "../types";
 
 type ReviewSlot = {
+  numberedClue?: number;
+  manualNumberedClue?: number | null;
   slotId: number;
   r: number;
   c: number;
@@ -50,6 +52,7 @@ const DEFAULT_DEFINITION_LIMITS: DefinitionLengthLimits = {
 
 export type FinalizeSlotInput = {
   slotId: number;
+  manualNumberedClue?: number | null;
   word?: string | null;
   definition?: string | null;
   wordId?: string | null;
@@ -64,7 +67,7 @@ export type FinalSlotState = {
   definition: string;
   wordId: bigint | null;
   opredId: bigint | null;
-  imageId: bigint | null;
+  imageId: string | null;
 };
 
 function normalizeWordKey(word: string): string {
@@ -89,11 +92,26 @@ function parseOptionalBigInt(value: string | null | undefined): bigint | null {
   }
 }
 
+function parseImageId(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const prefix = value.startsWith("definition:") ? "definition:" : "";
+  const id = parseOptionalBigInt(value.slice(prefix.length));
+  return id !== null && id > 0n && id <= 9223372036854775807n ? `${prefix}${id}` : null;
+}
+
+export function imageMatchesFinalSlot(
+  image: { wordId: string; opredId?: string },
+  state: Pick<FinalSlotState, "wordId" | "opredId">,
+): boolean {
+  return state.wordId !== null && image.wordId === String(state.wordId)
+    && (image.opredId == null || (state.opredId !== null && image.opredId === String(state.opredId)));
+}
+
 function resolveDirFromName(name: "down" | "right") {
   return name === "right" ? DIRS.right : DIRS.down;
 }
 
-function normalizeDefinitionLengthLimits(input: DefinitionLengthLimits | null | undefined): DefinitionLengthLimits {
+export function normalizeDefinitionLengthLimits(input: DefinitionLengthLimits | null | undefined): DefinitionLengthLimits {
   const maxPerCell = Number.isFinite(input?.maxPerCell) ? Math.max(1, Math.trunc(input?.maxPerCell as number)) : 30;
   const maxPerHalfCellRaw = Number.isFinite(input?.maxPerHalfCell)
     ? Math.max(1, Math.trunc(input?.maxPerHalfCell as number))
@@ -173,10 +191,12 @@ export function buildFinalSlotState(
   input: FinalizeSlotInput | null | undefined
 ): { state: FinalSlotState; errors: string[] } {
   const rawWord = normalizeWordKey(input?.word ?? slot.word);
-  const definition = normalizeDefinitionText(input?.definition ?? slot.definition);
-  const wordId = parseOptionalBigInt(input?.wordId ?? slot.wordId);
-  const opredId = parseOptionalBigInt(input?.opredId ?? slot.opredId);
-  const imageId = parseOptionalBigInt(input?.imageId === undefined ? slot.selectedImageId : input.imageId);
+  const number = slot.numberedClue ?? slot.manualNumberedClue;
+  const numbered = number != null;
+  const definition = numbered ? "" : normalizeDefinitionText(input?.definition ?? slot.definition);
+  const wordId = parseOptionalBigInt(input?.wordId === undefined ? slot.wordId : input.wordId);
+  const opredId = numbered ? null : parseOptionalBigInt(input?.opredId === undefined ? slot.opredId : input.opredId);
+  const imageId = numbered ? null : parseImageId(input?.imageId === undefined ? slot.selectedImageId : input.imageId);
   const errors: string[] = [];
 
   if (!rawWord) {
@@ -189,7 +209,10 @@ export function buildFinalSlotState(
       errors.push(`Slot ${slot.slotId}: word must contain letters only`);
     }
   }
-  if (!definition) {
+  if (numbered && (rawWord !== normalizeWordKey(slot.word) || wordId === null || String(wordId) !== slot.wordId)) {
+    errors.push(`numbered clue word ${number} changed`);
+  }
+  if (!numbered && !definition) {
     errors.push(`Slot ${slot.slotId}: definition is required`);
   }
   if (isEffectivePhotoDefinition(template, slot) && imageId === null) {
@@ -210,7 +233,7 @@ export function buildFinalSlotState(
   };
 }
 
-function buildDefinitionClueGroups(template: ReviewTemplate): ReviewClueGroup[] {
+export function buildDefinitionClueGroups(template: ReviewTemplate): ReviewClueGroup[] {
   const byKey = new Map<string, ReviewClueGroup>();
 
   for (const group of template.clueGroups ?? []) {

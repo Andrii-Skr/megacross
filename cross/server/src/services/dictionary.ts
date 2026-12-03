@@ -6,6 +6,7 @@ export type DictionaryOptions = {
   langCode?: string;
   langId?: number;
   includeDeleted?: boolean;
+  isImageable?: boolean;
 };
 
 export type DefinitionOptions = {
@@ -59,6 +60,7 @@ export async function loadDictionary(
 
     const where: any = {};
     if (!options.includeDeleted) where.is_deleted = false;
+    if (options.isImageable !== undefined) where.isImageable = options.isImageable;
     if (langId !== undefined) where.langId = langId;
     if (lengthList && lengthList.length > 0) where.length = { in: lengthList };
 
@@ -205,10 +207,11 @@ type DictionaryTemplateOptions = {
   lengths?: number[];
 };
 
-export async function loadDictionaryByTemplate(
+async function loadDictionaryTemplateRows(
   template: DictionaryFilterTemplate,
-  options: DictionaryTemplateOptions = {}
-): Promise<Map<number, string[]>> {
+  options: DictionaryTemplateOptions,
+  wordIds?: bigint[]
+) {
   const prisma = createPrismaClient();
   try {
     const langCode = (template.language || "ru").toLowerCase();
@@ -306,6 +309,7 @@ export async function loadDictionaryByTemplate(
     const baseWhere: Prisma.word_vWhereInput = {
       ...(options.isImageable !== undefined ? { isImageable: options.isImageable } : {}),
       is_deleted: false,
+      ...(wordIds ? { id: { in: wordIds } } : {}),
       language: { is: { code: langCode } },
       ...(Object.keys(opredSomeBase).length > 0 ? { opred_v: { some: opredSomeBase } } : {}),
     };
@@ -325,7 +329,7 @@ export async function loadDictionaryByTemplate(
     const lengths = options.lengths
       ? [...new Set(options.lengths)].map((n) => Math.trunc(n)).filter((n) => Number.isFinite(n) && n > 0)
       : undefined;
-    if (lengths && lengths.length === 0) return new Map<number, string[]>();
+    if (lengths && lengths.length === 0) return [];
     if (lengths && lengths.length > 0) {
       lengthFilter.in = lengths;
     }
@@ -336,6 +340,7 @@ export async function loadDictionaryByTemplate(
     const rows = await prisma.word_v.findMany({
       where,
       select: {
+        id: true,
         word_text: true,
         word_text_norm: true,
         length: true,
@@ -346,22 +351,67 @@ export async function loadDictionaryByTemplate(
       },
     });
 
-    const map = new Map<number, string[]>();
-    const seenByLen = new Map<number, Set<string>>();
-    for (const row of filterDictionarySearchRows(rows, searchRegex, scope)) {
-      const normalized = row.word_text_norm?.trim();
-      const text = normalized && normalized.length > 0 ? normalized : row.word_text;
-      const word = text.toUpperCase();
-      const seen = seenByLen.get(row.length) ?? new Set<string>();
-      if (seen.has(word)) continue;
-      seen.add(word);
-      seenByLen.set(row.length, seen);
-      const arr = map.get(row.length) ?? [];
-      arr.push(word);
-      map.set(row.length, arr);
-    }
-    return map;
+    return filterDictionarySearchRows(rows, searchRegex, scope);
   } finally {
     await prisma.$disconnect();
   }
+}
+
+
+function dictionaryRowWord(row: { word_text: string; word_text_norm: string | null }): string {
+  return (row.word_text_norm?.trim() || row.word_text).toUpperCase();
+}
+
+async function loadDictionaryDetailsByTemplate(
+  template: DictionaryFilterTemplate,
+  options: DictionaryTemplateOptions,
+  includeDefinitionLengths: boolean,
+) {
+  const rows = await loadDictionaryTemplateRows(template, options);
+  const dictionary = new Map<number, string[]>();
+  const minimumDefinitionLength = new Map<string, number>();
+  const seenByLen = new Map<number, Set<string>>();
+  for (const row of rows) {
+    const word = dictionaryRowWord(row);
+    if (includeDefinitionLengths) {
+      let shortest = minimumDefinitionLength.get(word) ?? Number.POSITIVE_INFINITY;
+      for (const definition of row.opred_v) {
+        const length = normalizeDefinitionText(definition.text_opr).length;
+        if (length > 0) shortest = Math.min(shortest, length);
+      }
+      if (Number.isFinite(shortest)) minimumDefinitionLength.set(word, shortest);
+    }
+    const seen = seenByLen.get(row.length) ?? new Set<string>();
+    if (seen.has(word)) continue;
+    seen.add(word);
+    seenByLen.set(row.length, seen);
+    const arr = dictionary.get(row.length) ?? [];
+    arr.push(word);
+    dictionary.set(row.length, arr);
+  }
+  return { dictionary, minimumDefinitionLength };
+}
+
+export async function loadDictionaryByTemplate(
+  template: DictionaryFilterTemplate,
+  options: DictionaryTemplateOptions = {},
+): Promise<Map<number, string[]>> {
+  const { dictionary } = await loadDictionaryDetailsByTemplate(template, options, false);
+  return dictionary;
+}
+
+export function loadDictionaryWithDefinitionLengthsByTemplate(
+  template: DictionaryFilterTemplate,
+  options: DictionaryTemplateOptions,
+) {
+  return loadDictionaryDetailsByTemplate(template, options, true);
+}
+
+export async function loadDictionaryWordIdsByTemplate(
+  template: DictionaryFilterTemplate,
+  ids: readonly string[],
+): Promise<Map<string, string>> {
+  if (!ids.length) return new Map();
+  const rows = await loadDictionaryTemplateRows(template, {}, [...new Set(ids)].map((id) => BigInt(id)));
+  return new Map(rows.map((row) => [String(row.id), dictionaryRowWord(row)]));
 }

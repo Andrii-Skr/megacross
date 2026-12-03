@@ -24,18 +24,17 @@ describe("template crossing feasibility", () => {
     ]);
     mask[0][3] = "#";
     expect(maximalRuns(mask, "right").map(({ r, c, cells }) => [r, c, cells.length])).toEqual([
+      [0, 1, 2],
       [0, 8, 4],
       [1, 1, 4],
       [1, 8, 4],
     ]);
-    expect(maximalRuns(mask, "right", 2).some(({ r, c, cells }) => r === 0 && c === 1 && cells.length === 2)).toBe(
-      true,
-    );
   });
   it("keeps vertical start ordering and treats cutouts as barriers", () => {
     const mask = ["#*#*", "#*#*", "#*#%", "###*", "###*", "###*"].map((row) => [...row] as Cell[]);
     expect(maximalRuns(mask, "down").map(({ r, c, cells }) => [r, c, cells.length])).toEqual([
       [0, 1, 3],
+      [0, 3, 2],
       [3, 3, 3],
     ]);
   });

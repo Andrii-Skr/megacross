@@ -1,0 +1,8 @@
+{
+  "createdUtc": "2026-11-19T04:17:08.494953+00:00",
+  "cohorts": 16,
+  "summaryEngineRecordsChecked": 32,
+  "completeRepeatPairsReconciled": 224,
+  "allSummariesMatchRawRecords": true,
+  "failures": []
+}

@@ -1,4 +1,5 @@
 import type { Cell } from "../types";
+import { MAX_ANSWER_LENGTH } from "./lengths";
 
 export const LARGE_TEMPLATE_AREA = 600;
 
@@ -58,7 +59,7 @@ export function selectConnectedRuns(mask: Cell[][], input: readonly MaskRun[]): 
   const rows = mask.length;
   const cols = mask[0]?.length ?? 0;
   const runs = [...input];
-  if (runs.some((run) => run.cells.length > 11) || runs.filter((run) => run.cells.length === 2).length > 1) return null;
+  if (runs.some((run) => run.cells.length > MAX_ANSWER_LENGTH) || runs.filter((run) => run.cells.length === 2).length > 1) return null;
   const horizontal = new Int32Array(rows * cols).fill(-1);
   const vertical = new Int32Array(rows * cols).fill(-1);
   runs.forEach((run, id) => {

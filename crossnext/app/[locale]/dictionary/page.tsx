@@ -1,6 +1,8 @@
 import { getTranslations } from "next-intl/server";
 import { DictionaryLangSelect } from "@/components/dictionary/DictionaryLangSelect";
 import { WordList } from "@/components/dictionary/WordList";
+import { requirePageSession } from "@/lib/requirePageSession";
+import { isScanwordist } from "@/lib/roles";
 
 export async function generateMetadata() {
   const t = await getTranslations();
@@ -8,6 +10,7 @@ export async function generateMetadata() {
 }
 
 export default async function DictionaryPage() {
+  const session = await requirePageSession("/dictionary");
   const t = await getTranslations();
   return (
     <div className="w-auto flex flex-col items-center">
@@ -16,7 +19,7 @@ export default async function DictionaryPage() {
         <DictionaryLangSelect />
       </div>
       <div className="w-full max-w-5xl">
-        <WordList />
+        <WordList readOnly={isScanwordist(session.user.role)} />
       </div>
     </div>
   );

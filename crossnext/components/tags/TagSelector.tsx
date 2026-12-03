@@ -18,6 +18,7 @@ type TagSelectorProps = {
   labelKey?: string;
   placeholderKey?: string;
   createLabelKey?: string;
+  allowCreate?: boolean;
   hiddenInputName?: string;
   inputSize?: "sm" | "md";
   showLabel?: boolean;
@@ -37,6 +38,7 @@ export function TagSelector({
   labelKey = "tags",
   placeholderKey = "addTagsPlaceholder",
   createLabelKey = "createTagNamed",
+  allowCreate = true,
   hiddenInputName,
   inputSize = "md",
   showLabel = true,
@@ -75,12 +77,12 @@ export function TagSelector({
 
   const canCreate = useMemo(() => {
     const q = query.trim();
-    if (!q) return false;
+    if (!allowCreate || !q) return false;
     const lower = q.toLowerCase();
     const existsInSuggestions = suggestions.some((s) => s.name.toLowerCase() === lower);
     const existsInSelected = selected.some((s) => s.name.toLowerCase() === lower);
     return !existsInSuggestions && !existsInSelected;
-  }, [query, suggestions, selected]);
+  }, [allowCreate, query, suggestions, selected]);
 
   function addTag(tag: TagOption) {
     if (selected.some((s) => s.id === tag.id)) return;

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { buildDictionarySearchRegex, filterDictionarySearchRows } from "@/lib/dictionarySearch";
 import { isMissingWordImagesRelationError } from "@/lib/scanwordWordImages";
+import { normalizeWordTextForLang } from "@/lib/word-normalize";
 import { apiRoute } from "@/utils/appRoute";
 
 const pageSizeSchema = z.coerce.number().int().min(1);
@@ -21,6 +22,12 @@ const getHandler = async (
 ) => {
   const { searchParams } = new URL(req.url);
   const q = searchParams.get("q")?.trim() || "";
+  const wordPrefix = searchParams.get("wordPrefix")?.trim() || "";
+  if (wordPrefix && !/^\p{L}+$/u.test(wordPrefix)) return error(400, "Invalid word prefix", "INVALID_WORD_PREFIX");
+  const wordLengths = searchParams
+    .getAll("wordLength")
+    .map(Number)
+    .filter((length) => Number.isInteger(length) && length > 0 && length <= 2_147_483_647);
   const scope = searchParams.get("scope") || "both"; // word|def|both
   const langCode = (searchParams.get("lang") || "ru").toLowerCase();
   const tagNames = Array.from(
@@ -71,6 +78,20 @@ const getHandler = async (
       return error(400, "Invalid cursor", "INVALID_CURSOR");
     }
   }
+  const language = wordPrefix
+    ? await prisma.language.findUnique({ where: { code: langCode }, select: { wordReplaceMap: true } })
+    : null;
+  const normalizedPrefix = wordPrefix && normalizeWordTextForLang(wordPrefix, langCode, language?.wordReplaceMap);
+  const prefixFilter = wordPrefix
+    ? {
+        OR: [
+          { word_text: { startsWith: wordPrefix, mode: "insensitive" as const } },
+          ...(normalizedPrefix
+            ? [{ word_text_norm: { startsWith: normalizedPrefix, mode: "insensitive" as const } }]
+            : []),
+        ],
+      }
+    : null;
   const now = new Date();
   const textFilter = { contains: q, mode: "insensitive" as const };
   const searchRegex = buildDictionarySearchRegex(q, searchMode);
@@ -148,6 +169,14 @@ const getHandler = async (
     // filter words by selected dictionary language
     language: { is: { code: langCode } },
     ...whereLenWord,
+    ...(prefixFilter || wordLengths.length
+      ? {
+          AND: [
+            ...(prefixFilter ? [prefixFilter] : []),
+            ...(wordLengths.length ? [{ length: { in: wordLengths } }] : []),
+          ],
+        }
+      : {}),
     ...(Object.keys(opredSome).length > 0 ? { opred_v: { some: opredSome } } : {}),
   };
 
@@ -259,13 +288,21 @@ const getHandler = async (
       ...(c ? { cursor: { id: c }, skip: 1 } : {}),
     }) as unknown as Promise<WordWithDefs[]>;
 
-  type SearchableWord = {
-    id: bigint | string;
-    word_text: string;
-    opred_v: Array<{ id: bigint | string; text_opr: string }>;
+  const candidateText = (row: { word_text: string; word_text_norm?: string | null }) =>
+    row.word_text_norm?.trim() || row.word_text;
+  const filterBySearch = <
+    T extends {
+      id: bigint | string;
+      word_text: string;
+      word_text_norm?: string | null;
+      opred_v: Array<{ id: bigint | string; text_opr: string }>;
+    },
+  >(
+    items: T[],
+  ) => {
+    const matching = filterDictionarySearchRows(items, searchRegex, scope);
+    return wordPrefix ? matching.filter((row) => /^\p{L}+$/u.test(candidateText(row))) : matching;
   };
-  const filterBySearch = <T extends SearchableWord>(items: T[]) =>
-    filterDictionarySearchRows(items, searchRegex, scope);
 
   // Fetch and, for "exact"/"startsWith" modes, keep pulling batches until the first page is filled with matching rows.
   const items = await fetchBatch(cursor);
@@ -274,7 +311,7 @@ const getHandler = async (
   let collectedFiltered = filterBySearch(collected);
   let scanCursor: bigint | undefined = hasMore ? collected[collected.length - 1]?.id : undefined;
 
-  if (searchRegex) {
+  if (searchRegex || wordPrefix) {
     while (collectedFiltered.length < take && hasMore) {
       const nextBatch = await fetchBatch(scanCursor);
       if (!nextBatch.length) {
@@ -289,9 +326,17 @@ const getHandler = async (
     }
   }
 
-  const pageRaw = searchRegex ? collectedFiltered.slice(0, take) : collected;
+  const pageRaw = searchRegex || wordPrefix ? collectedFiltered.slice(0, take) : collected;
   const hasMoreFiltered = collectedFiltered.length > pageRaw.length;
   const nextCursor = (hasMore || hasMoreFiltered) && pageRaw.length ? String(pageRaw[pageRaw.length - 1].id) : null;
+
+  if (wordPrefix) {
+    const candidates = pageRaw.map((row) => ({
+      id: String(row.id),
+      word_text: candidateText(row),
+    }));
+    return NextResponse.json({ items: candidates, nextCursor });
+  }
 
   // Pending status for words/definitions to hide edit buttons
   const wordIds = pageRaw.map((w) => w.id);
@@ -357,6 +402,7 @@ const getHandler = async (
   const safe = pageRaw.map((w) => ({
     id: String(w.id),
     word_text: w.word_text,
+    roots: w.roots,
     isImageable: w.isImageable,
     hasImage: wordsWithImages.has(String(w.id)),
     is_pending_edit: wordPendingSet.has(String(w.id)),

@@ -42,7 +42,7 @@ const getHandler = async (req: NextRequest, _body: unknown, params: { id: string
 
   const baseWord = await prisma.word_v.findFirst({
     where: { id: wordId, is_deleted: false },
-    select: { id: true, word_text: true, langId: true, isImageable: true },
+    select: { id: true, word_text: true, roots: true, langId: true, isImageable: true },
   });
   if (!baseWord) {
     return error(404, "Word not found", "WORD_NOT_FOUND");
@@ -93,6 +93,7 @@ const getHandler = async (req: NextRequest, _body: unknown, params: { id: string
   return NextResponse.json({
     id: String(baseWord.id),
     word_text: baseWord.word_text,
+    roots: baseWord.roots,
     isImageable: baseWord.isImageable,
     opred_v: defs.map((d) => ({
       id: String(d.id),

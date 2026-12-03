@@ -28,7 +28,7 @@ export function WordListHeader({
   defSortDir: SortDir;
   onToggleWordSort: () => void;
   onToggleDefSort: () => void;
-  onOpenNewWord: () => void;
+  onOpenNewWord?: () => void;
   bulkMode?: boolean;
   allSelected?: boolean;
   someSelected?: boolean;
@@ -38,8 +38,8 @@ export function WordListHeader({
   const f = useFormatter();
   return (
     <TooltipProvider>
-      <div className="w-full flex flex-col gap-2 px-1 py-2 text-sm text-muted-foreground border-b md:flex-row md:items-center md:gap-4">
-        <div className="flex items-center gap-2 w-full md:w-1/3 md:min-w-[14rem]">
+      <div className="w-full flex flex-col gap-2 px-1 py-2 text-sm text-muted-foreground border-b md:flex-row md:items-center md:gap-3 md:px-0">
+        <div className="flex items-center gap-2 w-full md:w-1/3 md:min-w-56 md:px-1">
           <Button
             type="button"
             variant="ghost"
@@ -59,23 +59,26 @@ export function WordListHeader({
             <span className="sr-only">{t("word")}</span>
           </Button>
           <span className="text-muted-foreground">{t("countSuffix", { count: f.number(total) })}</span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-6 text-muted-foreground hover:text-foreground"
-                onClick={onOpenNewWord}
-                aria-label={t("new")}
-              >
-                <SquarePlus className="size-4" aria-hidden />
-                <span className="sr-only">{t("new")}</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("new")}</TooltipContent>
-          </Tooltip>
+          {onOpenNewWord && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-6 text-muted-foreground hover:text-foreground"
+                  onClick={onOpenNewWord}
+                  aria-label={t("new")}
+                >
+                  <SquarePlus className="size-4" aria-hidden />
+                  <span className="sr-only">{t("new")}</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("new")}</TooltipContent>
+            </Tooltip>
+          )}
         </div>
+        <span className="hidden px-1 font-medium md:block md:w-28 md:shrink-0">{t("wordRoot")}</span>
         <div className="flex items-center gap-2 w-full md:flex-1 md:min-w-0 md:pl-4">
           {bulkMode && (
             <Checkbox

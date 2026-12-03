@@ -3,6 +3,7 @@ import type { Session } from "next-auth";
 import { z } from "zod";
 import { Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
+import { setDictionaryDefinitionDeleted } from "@/lib/dictionaryDeletion";
 import { withPendingSequenceRetry } from "@/lib/pendingSequences";
 import { getNumericUserId } from "@/lib/user";
 import { apiRoute } from "@/utils/appRoute";
@@ -121,15 +122,7 @@ const deleteHandler = async (
   } catch {
     return error(400, "Invalid id", "INVALID_ID");
   }
-  const updated = await prisma.opred_v.update({
-    where: { id: opredId },
-    data: {
-      is_deleted: true,
-      deletedWithWord: false,
-      ...(updateById != null ? { updateBy: updateById } : {}),
-    },
-    select: { id: true },
-  });
+  const updated = await setDictionaryDefinitionDeleted(opredId, true, updateById);
   return NextResponse.json({ id: String(updated.id), is_deleted: true });
 };
 

@@ -1,6 +1,13 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import {
+  getSourceCutout,
+  matchesSourceCutoutSize,
+  SOURCE_CUTOUTS,
+  type SourceCutout,
+  sourceCutoutRuns,
+} from "@megacross/cross-format/template-cutouts";
 import { Download, LoaderCircle, Play, RotateCcw, Square, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
@@ -12,84 +19,82 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  cutoutPresetSchema,
+  DEFAULT_GENERATOR_MODE,
+  generatorModeSchema,
+  pictureSizeSchema,
+} from "@/lib/templateGeneratorSchema";
 import type { GenerationJob, GenerationRequest, GenerationResult } from "./types";
 
 const ResultsGallery = dynamic(() => import("./TemplateResultsGallery"), {
   loading: () => <div className="h-80 animate-pulse rounded-xl bg-muted" />,
 });
 
-const schema = z.object({
-  rows: z.number().int().min(5).max(40),
-  cols: z.number().int().min(5).max(40),
-  resultCount: z.number().int().min(1).max(150),
-  dictionaryFilterId: z.string(),
-  pictureMode: z.enum(["auto", "manual"]),
-  pictureCount: z.number().int().min(0).max(20),
-  manualPictures: z.string(),
-  cutoutPresetId: z.enum([
-    "none",
-    "corner",
-    "opposite-corners",
-    "edge-bite",
-    "opposite-edge-bites",
-    "stepped-corner",
-    "center-window",
-  ]),
-  seed: z.string().max(128),
-});
+const schema = z
+  .object({
+    rows: z.number().int().min(5).max(40),
+    cols: z.number().int().min(5).max(40),
+    resultCount: z.number().int().min(1).max(150),
+    generatorMode: generatorModeSchema,
+    dictionaryFilterId: z.string(),
+    pictureMode: z.enum(["auto", "manual"]),
+    pictureCount: z.number().int().min(0).max(20),
+    manualPictures: z.string(),
+    cutoutPresetId: cutoutPresetSchema,
+    seed: z.string().max(128),
+  })
+  .refine(({ cutoutPresetId, rows, cols }) => matchesSourceCutoutSize(cutoutPresetId, rows, cols), {
+    path: ["cutoutPresetId"],
+  });
 type FormValues = z.infer<typeof schema>;
 type Option = { id: string; name: string };
 type Props = { filters: Option[]; issues: Array<Option & { edition: string }> };
 type Preflight = { dictionaryCounts: Record<string, number>; targetDistribution: Record<string, number> };
 
-const presets = [
-  "none",
-  "corner",
-  "opposite-corners",
-  "edge-bite",
-  "opposite-edge-bites",
-  "stepped-corner",
-  "center-window",
-] as const;
-const LAST_JOB_STORAGE_KEY = "crossnext.template-generator.last-job";
+const sourceSizes = Array.from(
+  new Map(
+    SOURCE_CUTOUTS.map(({ rowCount, colCount }) => [`${colCount}×${rowCount}`, { rows: rowCount, cols: colCount }]),
+  ),
+);
 
-function PresetMark({ preset }: { preset: (typeof presets)[number] }) {
-  const cutout = "absolute bg-background ring-1 ring-border";
+function PresetMark({ rows, cols, mask }: { rows: number; cols: number; mask?: SourceCutout }) {
+  const safeCols = cols >= 5 && cols <= 40 ? cols : 1;
+  const safeRows = rows >= 5 && rows <= 40 ? rows : 1;
   return (
-    <span className="relative mb-2 block h-7 w-10 overflow-hidden rounded-[3px] border bg-slate-300 dark:bg-slate-700">
-      {preset === "corner" && <span className={`${cutout} left-0 top-0 h-2.5 w-3`} />}
-      {preset === "opposite-corners" && (
-        <>
-          <span className={`${cutout} left-0 top-0 h-2.5 w-3`} />
-          <span className={`${cutout} bottom-0 right-0 h-2.5 w-3`} />
-        </>
-      )}
-      {preset === "edge-bite" && <span className={`${cutout} left-0 top-1/2 h-3 w-2 -translate-y-1/2`} />}
-      {preset === "opposite-edge-bites" && (
-        <>
-          <span className={`${cutout} left-0 top-1/2 h-3 w-2 -translate-y-1/2`} />
-          <span className={`${cutout} right-0 top-1/2 h-3 w-2 -translate-y-1/2`} />
-        </>
-      )}
-      {preset === "stepped-corner" && (
-        <span className={`${cutout} left-0 top-0 h-4 w-4 [clip-path:polygon(0_0,100%_0,0_100%)]`} />
-      )}
-      {preset === "center-window" && (
-        <span className={`${cutout} left-1/2 top-1/2 h-2.5 w-3 -translate-x-1/2 -translate-y-1/2`} />
-      )}
+    <span
+      aria-hidden="true"
+      className="relative mb-2 block h-12 max-w-full overflow-hidden border bg-slate-300 dark:bg-slate-700"
+      style={{ aspectRatio: `${safeCols} / ${safeRows}` }}
+    >
+      {mask &&
+        sourceCutoutRuns(mask).map(([row, col, width]) => (
+          <span
+            key={`${row},${col}`}
+            className="absolute bg-background"
+            style={{
+              left: `${(col / cols) * 100}%`,
+              top: `${(row / rows) * 100}%`,
+              width: `${(width / cols) * 100}%`,
+              height: `${100 / rows}%`,
+            }}
+          />
+        ))}
     </span>
   );
 }
 
-function parseManualPictures(value: string): Array<{ width: number; height: number }> {
+function parseManualPictures(
+  value: string,
+  translate: (key: "manualPictureFormatError" | "manualPictureSizeError") => string,
+): Array<{ width: number; height: number }> {
   if (!value.trim()) return [];
   return value.split(/[,;\n]+/u).map((entry) => {
     const match = entry.trim().match(/^(\d+)\s*[x×]\s*(\d+)$/iu);
-    if (!match) throw new Error("Use format 4x4, 5x4");
-    const width = Number(match[1]);
-    const height = Number(match[2]);
-    if (width < 4 || height < 4) throw new Error("Minimum picture size is 4x4");
-    return { width, height };
+    if (!match) throw new Error(translate("manualPictureFormatError"));
+    const size = pictureSizeSchema.safeParse({ width: Number(match[1]), height: Number(match[2]) });
+    if (!size.success) throw new Error(translate("manualPictureSizeError"));
+    return size.data;
   });
 }
 
@@ -120,6 +125,7 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
       rows: 23,
       cols: 31,
       resultCount: 12,
+      generatorMode: DEFAULT_GENERATOR_MODE,
       dictionaryFilterId: "",
       pictureMode: "auto",
       pictureCount: 1,
@@ -129,26 +135,40 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
     },
   });
   const pictureMode = form.watch("pictureMode");
+  const generatorMode = form.watch("generatorMode");
   const resetForm = form.reset;
   const cutoutPreset = form.watch("cutoutPresetId");
+  const rows = form.watch("rows");
+  const cols = form.watch("cols");
+  const availableCutouts = SOURCE_CUTOUTS.filter((cutout) => cutout.rowCount === rows && cutout.colCount === cols);
+  const legacyCutout = cutoutPreset !== "none" && !getSourceCutout(cutoutPreset) ? cutoutPreset : null;
   const preflightKey = JSON.stringify(form.watch());
   const activeJobId = job?.id;
   const activeJobStatus = job?.status;
+
+  const clearCutoutForSize = (nextRows: number, nextCols: number) => {
+    const selected = form.getValues("cutoutPresetId");
+    const source = getSourceCutout(selected);
+    if (selected !== "none" && (source?.rowCount !== nextRows || source.colCount !== nextCols)) {
+      form.setValue("cutoutPresetId", "none");
+    }
+  };
 
   const toRequest = useCallback(
     (values: FormValues): GenerationRequest => ({
       rows: values.rows,
       cols: values.cols,
       resultCount: values.resultCount,
+      generatorMode: values.generatorMode,
       dictionaryFilterId: values.dictionaryFilterId ? Number(values.dictionaryFilterId) : null,
       pictures:
         values.pictureMode === "auto"
           ? { mode: "auto", count: values.pictureCount }
-          : { mode: "manual", items: parseManualPictures(values.manualPictures) },
+          : { mode: "manual", items: parseManualPictures(values.manualPictures, t) },
       cutoutPresetId: values.cutoutPresetId,
       seed: values.seed.trim() || null,
     }),
-    [],
+    [t],
   );
 
   const runPreflight = useCallback(
@@ -216,22 +236,12 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
   useEffect(() => {
     let disposed = false;
     const restoreVersion = resultRequestVersion.current;
-    const savedJobId = window.localStorage.getItem(LAST_JOB_STORAGE_KEY);
     void (async () => {
       let restored: GenerationJob | null = null;
       try {
         restored = (await readJson(await fetch("/api/template-generator/jobs"))) as GenerationJob | null;
       } catch {
-        // A saved job can still be opened if the latest-job lookup is unavailable.
-      }
-      if (!restored && savedJobId) {
-        try {
-          const response = await fetch(`/api/template-generator/jobs/${encodeURIComponent(savedJobId)}`);
-          if (response.status === 404) window.localStorage.removeItem(LAST_JOB_STORAGE_KEY);
-          else restored = (await readJson(response)) as GenerationJob;
-        } catch {
-          // Keep the saved ID so a transient service failure does not lose the job.
-        }
+        // A transient error leaves the generator ready for a new request.
       }
       if (restored && !disposed && resultRequestVersion.current === restoreVersion) {
         const params = restored.parameters;
@@ -239,6 +249,7 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
           rows: params.rows,
           cols: params.cols,
           resultCount: params.resultCount,
+          generatorMode: params.generatorMode ?? DEFAULT_GENERATOR_MODE,
           dictionaryFilterId: params.dictionaryFilterId == null ? "" : String(params.dictionaryFilterId),
           pictureMode: params.pictures.mode,
           pictureCount: params.pictures.mode === "auto" ? params.pictures.count : 0,
@@ -253,7 +264,6 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
         currentJobId.current = restored.id;
         lastAcceptedCount.current = restored.acceptedCount;
         setJob(restored);
-        window.localStorage.setItem(LAST_JOB_STORAGE_KEY, restored.id);
         if (restored.acceptedCount > 0) await loadResults(restored.id);
       }
     })();
@@ -304,7 +314,6 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
       setSelected(new Set());
       setRejected(new Set());
       setJob(created);
-      window.localStorage.setItem(LAST_JOB_STORAGE_KEY, created.id);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -407,11 +416,34 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
                     <Input
                       id={name}
                       type="number"
-                      {...form.register(name, { valueAsNumber: true })}
+                      {...form.register(name, {
+                        valueAsNumber: true,
+                        onChange: (event) => {
+                          if (name === "rows") clearCutoutForSize(Number(event.target.value), form.getValues("cols"));
+                          if (name === "cols") clearCutoutForSize(form.getValues("rows"), Number(event.target.value));
+                        },
+                      })}
                       aria-invalid={Boolean(form.formState.errors[name])}
                     />
                   </div>
                 ))}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="generatorMode">{t("generatorMode")}</Label>
+                <select
+                  id="generatorMode"
+                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                  aria-describedby={generatorMode === "optimal" ? "optimalGeneratorHelp" : undefined}
+                  {...form.register("generatorMode")}
+                >
+                  <option value="optimal">{t("optimalGenerator")}</option>
+                  <option value="standard">{t("standardGenerator")}</option>
+                </select>
+                {generatorMode === "optimal" && (
+                  <p id="optimalGeneratorHelp" className="text-xs text-muted-foreground">
+                    {t("optimalGeneratorHelp")}
+                  </p>
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="filter">{t("dictionary")}</Label>
@@ -451,23 +483,56 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
                 {pictureMode === "auto" ? (
                   <Input type="number" {...form.register("pictureCount", { valueAsNumber: true })} />
                 ) : (
-                  <Input placeholder="4x4, 5x4" {...form.register("manualPictures")} />
+                  <Input aria-label={t("pictures")} placeholder="3×3, 4×4" {...form.register("manualPictures")} />
                 )}
               </fieldset>
               <fieldset className="space-y-2">
                 <legend className="text-sm font-medium">{t("cutout")}</legend>
+                <fieldset className="flex flex-wrap gap-1">
+                  <legend className="sr-only">{t("cutoutSizes")}</legend>
+                  {sourceSizes.map(([size, dimensions]) => {
+                    const current = rows === dimensions.rows && cols === dimensions.cols;
+                    return (
+                      <Button
+                        key={size}
+                        type="button"
+                        size="sm"
+                        variant={current ? "secondary" : "outline"}
+                        aria-pressed={current}
+                        onClick={() => {
+                          if (current) return;
+                          clearCutoutForSize(dimensions.rows, dimensions.cols);
+                          form.setValue("rows", dimensions.rows);
+                          form.setValue("cols", dimensions.cols);
+                        }}
+                      >
+                        {size}
+                      </Button>
+                    );
+                  })}
+                </fieldset>
+                {!availableCutouts.length && <p className="text-xs text-muted-foreground">{t("noCutoutsForSize")}</p>}
                 <div className="grid grid-cols-2 gap-2">
-                  {presets.map((preset) => (
+                  {[
+                    { id: "none", mask: undefined } as const,
+                    ...availableCutouts.map((mask) => ({ id: mask.id, mask })),
+                  ].map(({ id, mask }) => (
                     <button
-                      key={preset}
+                      key={id}
                       type="button"
-                      onClick={() => form.setValue("cutoutPresetId", preset)}
-                      className={`min-h-16 rounded-lg border p-2 text-left text-xs transition-colors ${cutoutPreset === preset ? "border-primary bg-primary/5" : "hover:bg-muted"}`}
+                      aria-pressed={cutoutPreset === id}
+                      onClick={() => form.setValue("cutoutPresetId", id)}
+                      className={`min-h-16 rounded-lg border p-2 text-left text-xs transition-colors ${cutoutPreset === id ? "border-primary bg-primary/5" : "hover:bg-muted"}`}
                     >
-                      <PresetMark preset={preset} />
-                      {t(`preset.${preset}`)}
+                      <PresetMark rows={rows} cols={cols} mask={mask} />
+                      {t(`preset.${id}`)}
                     </button>
                   ))}
+                  {legacyCutout && (
+                    <span className="flex items-center rounded-lg border border-primary bg-primary/5 p-2 text-xs">
+                      {t("legacyCutout", { name: t(`preset.${legacyCutout}`) })}
+                    </span>
+                  )}
                 </div>
               </fieldset>
               <div className="space-y-1.5">

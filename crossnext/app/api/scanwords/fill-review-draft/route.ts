@@ -1,9 +1,10 @@
+import { isNumberedClueNumber } from "@megacross/cross-clues";
 import { Prisma } from "@prisma/client";
 import { type NextRequest, NextResponse } from "next/server";
 import type { Session } from "next-auth";
 import { z } from "zod";
-import { Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
+import { canAccessScanwordJob, parseScanwordId } from "@/lib/scanwordAccess";
 import { getNumericUserId } from "@/lib/user";
 import { apiRoute } from "@/utils/appRoute";
 
@@ -12,6 +13,7 @@ const DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const draftRowSchema = z.object({
   templateKey: z.string().min(1).max(128),
   slotId: z.number().int().nonnegative(),
+  manualNumberedClue: z.custom<number>(isNumberedClueNumber).nullable().optional(),
   word: z.string().max(255),
   baseWord: z.string().max(255).optional(),
   definition: z.string().max(1024),
@@ -42,15 +44,6 @@ type ScanwordFillReviewDraftRecord = {
 const DRAFT_STORAGE_TABLE_FQN = "public.scanword_fill_review_drafts";
 const DRAFT_STORAGE_AVAILABILITY_TTL_MS = 30_000;
 let draftStorageAvailabilityCache: { checkedAt: number; available: boolean } | null = null;
-
-function parseJobId(raw: string | null | undefined): bigint | null {
-  if (!raw) return null;
-  try {
-    return BigInt(raw);
-  } catch {
-    return null;
-  }
-}
 
 function getUserId(user: Session["user"] | null): number | null {
   return getNumericUserId(user as { id?: string | number | null } | null);
@@ -223,10 +216,11 @@ const getHandler = async (
   if (userId == null) {
     return error(401, "Unauthorized", "UNAUTHORIZED");
   }
-  const jobId = parseJobId(_req.nextUrl.searchParams.get("jobId"));
+  const jobId = parseScanwordId(_req.nextUrl.searchParams.get("jobId"));
   if (jobId == null) {
     return error(400, "Invalid jobId", "INVALID_JOB_ID");
   }
+  if (!(await canAccessScanwordJob(user, jobId))) return error(403, "Forbidden", "FORBIDDEN");
   const now = new Date();
   const cleaned = await cleanupExpiredDrafts(now);
   if (!cleaned) {
@@ -270,10 +264,11 @@ const putHandler = async (
     return error(401, "Unauthorized", "UNAUTHORIZED");
   }
 
-  const jobId = parseJobId(body.jobId);
+  const jobId = parseScanwordId(body.jobId);
   if (jobId == null) {
     return error(400, "Invalid jobId", "INVALID_JOB_ID");
   }
+  if (!(await canAccessScanwordJob(user, jobId))) return error(403, "Forbidden", "FORBIDDEN");
   const now = new Date();
   const expiresAt = new Date(now.getTime() + DRAFT_TTL_MS);
 
@@ -306,10 +301,11 @@ const deleteHandler = async (
     return error(401, "Unauthorized", "UNAUTHORIZED");
   }
 
-  const jobId = parseJobId(req.nextUrl.searchParams.get("jobId"));
+  const jobId = parseScanwordId(req.nextUrl.searchParams.get("jobId"));
   if (jobId == null) {
     return error(400, "Invalid jobId", "INVALID_JOB_ID");
   }
+  if (!(await canAccessScanwordJob(user, jobId))) return error(403, "Forbidden", "FORBIDDEN");
   const deleted = await deleteStoredDraft(jobId, userId);
   if (!deleted) {
     return NextResponse.json({ success: true, available: false });
@@ -319,7 +315,6 @@ const deleteHandler = async (
 
 const routeOptions = {
   requireAuth: true,
-  permissions: [Permissions.DictionaryWrite],
 };
 
 export const GET = apiRoute(getHandler, routeOptions);

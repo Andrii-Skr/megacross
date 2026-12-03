@@ -1,0 +1,312 @@
+{
+  "scope": "Completed frozen primary batches016-063 only",
+  "passed": true,
+  "deviations": [],
+  "engineSha256": {
+    "baseline": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+    "candidate": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+  },
+  "currentArtifactHashes": {
+    "/tmp/megacross-grid-20261118/baseline/template_generator-fresh.node": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+    "/tmp/megacross-grid-20261118/root-final-v1/template_generator.node": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+  },
+  "commonFlags": {
+    "kind": "configuration",
+    "repeats": 2,
+    "attempts": 40,
+    "count": 4,
+    "maxCalls": 8,
+    "maxMs": 120000,
+    "engines": [
+      {
+        "label": "baseline",
+        "path": "/tmp/megacross-grid-20261118/baseline/template_generator-fresh.node",
+        "sha256": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084"
+      },
+      {
+        "label": "candidate",
+        "path": "/tmp/megacross-grid-20261118/root-final-v1/template_generator.node",
+        "sha256": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+      }
+    ],
+    "dictionaryCounts": {
+      "2": 96,
+      "3": 721,
+      "4": 1979,
+      "5": 3393,
+      "6": 3817,
+      "7": 3497,
+      "8": 2758,
+      "9": 2041,
+      "10": 1323,
+      "11": 996
+    },
+    "profile": false,
+    "ignoredDiagnostics": [],
+    "system": {
+      "platform": "darwin",
+      "arch": "arm64",
+      "node": "v24.11.1",
+      "cpu": "Apple M4 Pro"
+    },
+    "trajectoryChangesAllowed": false
+  },
+  "uniqueSeeds": 48,
+  "pairedPackages": 96,
+  "samplesPerEngine": 96,
+  "geometriesPerEngine": 384,
+  "sampleOrderCounts": {
+    "baseline/candidate": 48,
+    "candidate/baseline": 48
+  },
+  "allLogicalSignaturesAndRepeatsEqual": true,
+  "aggregateNonMsDiagnosticsEqual": true,
+  "aggregateNonMsDiagnostics": {
+    "baseline": {
+      "balanceIterationLimitStops": 676,
+      "balanceIterations": 165834,
+      "balanceRejected": 676,
+      "cacheHits": 39670,
+      "evaluations": 67580340,
+      "familyAttempts_banded": 336,
+      "familyAttempts_periodic": 512,
+      "familyAttempts_woven": 212,
+      "lastBad": 10,
+      "lastGap": -140,
+      "lastScore": 1581.8042791267542,
+      "lastUnmatched": 276,
+      "matchingBudgetExhaustions": 1700508,
+      "matchingCacheHits": 244029810,
+      "matchingSearchNodes": 192554812,
+      "regionalRepairCalls": 1804,
+      "regionalRepairMoves": 416,
+      "regionalRepairTrials": 692736
+    },
+    "candidate": {
+      "balanceIterationLimitStops": 676,
+      "balanceIterations": 165834,
+      "balanceRejected": 676,
+      "cacheHits": 39670,
+      "evaluations": 67580340,
+      "familyAttempts_banded": 336,
+      "familyAttempts_periodic": 512,
+      "familyAttempts_woven": 212,
+      "lastBad": 10,
+      "lastGap": -140,
+      "lastScore": 1581.8042791267542,
+      "lastUnmatched": 276,
+      "matchingBudgetExhaustions": 1700508,
+      "matchingCacheHits": 244029810,
+      "matchingSearchNodes": 192554812,
+      "regionalRepairCalls": 1804,
+      "regionalRepairMoves": 416,
+      "regionalRepairTrials": 692736
+    }
+  },
+  "rawTotals": {
+    "baseline": {
+      "packages": 96,
+      "requested": 384,
+      "accepted": 384,
+      "completePackages": 96,
+      "calls": 384,
+      "stopped": 0,
+      "totalMs": 3703151.69608
+    },
+    "candidate": {
+      "packages": 96,
+      "requested": 384,
+      "accepted": 384,
+      "completePackages": 96,
+      "calls": 384,
+      "stopped": 0,
+      "totalMs": 1553471.6546709999
+    }
+  },
+  "cohorts": [
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-016-023.jsonl",
+      "rawSha256": "d86b59721785c54e570daf3ad95eb0992ce2bff55c64782989439ed1250b656e",
+      "pairs": 16,
+      "seeds": 8,
+      "baselineMs": 653835.4356659999,
+      "candidateMs": 274042.351753,
+      "descriptiveAggregateRatio": 2.3858919305119497,
+      "nonMsDiagnosticsEqual": true,
+      "rawSampleTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 653835.4356659999
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 274042.351753
+        }
+      }
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-024-031.jsonl",
+      "rawSha256": "ab55e8da6fd33a279fb14b7d72ee346a14621f51c28a3e058c637a8be18a71a4",
+      "pairs": 16,
+      "seeds": 8,
+      "baselineMs": 653083.509957,
+      "candidateMs": 275673.280455,
+      "descriptiveAggregateRatio": 2.369049002061726,
+      "nonMsDiagnosticsEqual": true,
+      "rawSampleTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 653083.509957
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 275673.280455
+        }
+      }
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-032-039.jsonl",
+      "rawSha256": "5fc6f1cfded115bf705a561e53f5bf252346ab57f4922e94a37e8d318de9ed8b",
+      "pairs": 16,
+      "seeds": 8,
+      "baselineMs": 617219.9905429999,
+      "candidateMs": 254970.07066799997,
+      "descriptiveAggregateRatio": 2.4207546749543423,
+      "nonMsDiagnosticsEqual": true,
+      "rawSampleTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 617219.9905429999
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 254970.07066799997
+        }
+      }
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-040-047.jsonl",
+      "rawSha256": "fa78ad7163ece9bc10ef2b9dc2495516f4895cf93c5f1f6d7f219fda036a99d7",
+      "pairs": 16,
+      "seeds": 8,
+      "baselineMs": 444270.576748,
+      "candidateMs": 188004.097376,
+      "descriptiveAggregateRatio": 2.3630898631931316,
+      "nonMsDiagnosticsEqual": true,
+      "rawSampleTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 444270.576748
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 188004.097376
+        }
+      }
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-048-055.jsonl",
+      "rawSha256": "31e5e88dd1a534b03cd1797bbeb7873000f5d2fcf542ee6799402f3253f6796d",
+      "pairs": 16,
+      "seeds": 8,
+      "baselineMs": 807952.650666,
+      "candidateMs": 341797.165168,
+      "descriptiveAggregateRatio": 2.3638366054583146,
+      "nonMsDiagnosticsEqual": true,
+      "rawSampleTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 807952.650666
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 341797.165168
+        }
+      }
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-056-063.jsonl",
+      "rawSha256": "883fd6478e16b1a8dc65e73c0baa86db025b7b5b7b1bbc6daf06f1e78e44d353",
+      "pairs": 16,
+      "seeds": 8,
+      "baselineMs": 526789.5325,
+      "candidateMs": 218984.68925099995,
+      "descriptiveAggregateRatio": 2.405599835777535,
+      "nonMsDiagnosticsEqual": true,
+      "rawSampleTotals": {
+        "baseline": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 526789.5325
+        },
+        "candidate": {
+          "packages": 16,
+          "requested": 64,
+          "accepted": 64,
+          "completePackages": 16,
+          "calls": 64,
+          "stopped": 0,
+          "totalMs": 218984.68925099995
+        }
+      }
+    }
+  ],
+  "descriptiveAggregateRatio": 2.3837909658314738,
+  "descriptiveMedianPairedRatio": 2.379991124115329,
+  "statisticsNotice": "Ratios are descriptive only; no bootstrap or other inferential statistics performed",
+  "operations": "Read raw JSONL and artifacts, arithmetic, write this new audit JSON only; no code/harness edits, generation, build, tests or distance computation"
+}

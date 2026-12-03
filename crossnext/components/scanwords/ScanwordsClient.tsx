@@ -23,7 +23,19 @@ import { getActionErrorMeta } from "@/lib/action-error";
 import { z } from "@/lib/zodClient";
 import type { ContextTarget, DeleteTarget, Edition } from "./types";
 
-export function ScanwordsClient({ editions }: { editions: Edition[] }) {
+export function ScanwordsClient({
+  editions,
+  canManageEditions,
+  canCreateVectors,
+  canWriteDictionary,
+  selectionStorageKey,
+}: {
+  editions: Edition[];
+  canManageEditions: boolean;
+  canCreateVectors: boolean;
+  canWriteDictionary: boolean;
+  selectionStorageKey: string;
+}) {
   const t = useTranslations();
   const router = useRouter();
 
@@ -76,7 +88,6 @@ export function ScanwordsClient({ editions }: { editions: Edition[] }) {
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteTarget | null>(null);
   const [deletePending, setDeletePending] = useState(false);
   const selectionRestoredRef = useRef(false);
-  const selectionStorageKey = "scanwords:workspaceSelection";
 
   const selectedEdition =
     selectedEditionId == null ? null : (editions.find((edition) => edition.id === selectedEditionId) ?? null);
@@ -160,7 +171,7 @@ export function ScanwordsClient({ editions }: { editions: Edition[] }) {
     } finally {
       selectionRestoredRef.current = true;
     }
-  }, [editions]);
+  }, [editions, selectionStorageKey]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -173,7 +184,7 @@ export function ScanwordsClient({ editions }: { editions: Edition[] }) {
     } catch {
       // ignore persistence errors
     }
-  }, [selectedEditionId, selectedIssueId]);
+  }, [selectedEditionId, selectedIssueId, selectionStorageKey]);
 
   const handleOpenEditionDialog = () => {
     setEditionOpen(true);
@@ -345,6 +356,7 @@ export function ScanwordsClient({ editions }: { editions: Edition[] }) {
               selectedIssue={selectedIssue}
               selectedEditionId={selectedEditionId}
               selectedIssueId={selectedIssueId}
+              canManageEditions={canManageEditions}
               onSelectEdition={handleSelectEdition}
               onSelectIssue={handleSelectIssue}
               onOpenEditionDialog={handleOpenEditionDialog}
@@ -367,6 +379,8 @@ export function ScanwordsClient({ editions }: { editions: Edition[] }) {
                 dictionaryStatsLoading={dictionaryStatsLoading}
                 dictionaryStatsError={dictionaryStatsError}
                 onTemplateSelect={handleTemplateSelect}
+                canCreateVectors={canCreateVectors}
+                canWriteDictionary={canWriteDictionary}
               />
             </ScanwordsLists>
           </div>

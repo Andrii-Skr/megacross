@@ -60,6 +60,15 @@ export async function getTemplateJob(prisma: PrismaClient, id: bigint): Promise<
   return rows[0] ?? null;
 }
 
+export async function getTemplateJobForRun(prisma: PrismaClient, id: bigint): Promise<(TemplateGenerationJobRow & { ageMs: number }) | null> {
+  // The timestamp column stores the database session's wall time. Compute its age there.
+  const rows = await prisma.$queryRaw<Array<TemplateGenerationJobRow & { ageMs: number }>>(Prisma.sql`
+    SELECT *, GREATEST(0, EXTRACT(EPOCH FROM (now() - ("createdAt" AT TIME ZONE current_setting('TimeZone')))) * 1000)::float8 AS "ageMs"
+    FROM scanword_template_generation_jobs WHERE id = ${id} LIMIT 1
+  `);
+  return rows[0] ?? null;
+}
+
 export async function getLatestTemplateJobForUser(prisma: PrismaClient, userId: number): Promise<TemplateGenerationJobRow | null> {
   const rows = await prisma.$queryRaw<TemplateGenerationJobRow[]>(Prisma.sql`
     SELECT * FROM scanword_template_generation_jobs

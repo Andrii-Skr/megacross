@@ -5,6 +5,7 @@ import { loadDictionaryByTemplate, loadDictionary, type DictionaryFilterTemplate
 import { verifyClueOwnership } from "../src/templateGenerator/clueMatcher";
 import { isDiverseGeometry } from "../src/templateGenerator/diversity";
 import { normalizeGenerationRequest, SeededRandom, slotsForSolver, buildSolverRows, verifyTemplateInvariants } from "../src/templateGenerator/generator";
+import { TEMPLATE_ANSWER_LENGTHS } from "../src/templateGenerator/lengths";
 import { searchStructure } from "../src/templateGenerator/structureSearch";
 import { countDictionaryByLength, calculateLengthWeights } from "../src/templateGenerator/weights";
 import { solveCspNativeAsync } from "../src/utils/nativeDlx";
@@ -33,7 +34,7 @@ try {
   request = normalizeGenerationRequest(job.parameters);
   request.resultCount = Math.min(request.resultCount, positiveOption("--result-count", request.resultCount));
   baseline = await prisma.$queryRaw<Array<{ qualityScore: number; fingerprint: string }>>(Prisma.sql`SELECT fingerprint, (metrics->>'qualityScore')::float AS "qualityScore" FROM scanword_template_generation_results WHERE "jobId"=${BigInt(jobId)} ORDER BY ordinal`);
-  const lengths = Array.from({ length: 10 }, (_, i) => i + 2);
+  const lengths = TEMPLATE_ANSWER_LENGTHS;
   if (request.dictionaryFilterId) {
     const [filter] = await prisma.$queryRaw<DictionaryFilterTemplate[]>(Prisma.sql`SELECT * FROM dictionary_filter_templates WHERE id=${request.dictionaryFilterId} AND is_deleted=false LIMIT 1`);
     if (!filter) throw new Error("dictionary filter not found");

@@ -1,18 +1,22 @@
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowRight, CircleAlert } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
+import { getAuthStepUrl, getSignInOutcome } from "@/components/auth/twoFactorClient";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { safeAuthCallback } from "@/lib/authRedirect";
 import { z } from "@/lib/zodClient";
 
-export function SignInForm() {
+export function SignInForm({ callbackUrl: requestedCallbackUrl }: { callbackUrl?: string } = {}) {
   const t = useTranslations();
+  const tTwoFactor = useTranslations("twoFactor");
   const locale = useLocale();
   const schema = useMemo(
     () =>
@@ -24,8 +28,7 @@ export function SignInForm() {
   );
   const [pending, start] = useTransition();
   const router = useRouter();
-  const params = useSearchParams();
-  const callbackUrl = params.get("callbackUrl") ?? `/${locale}`;
+  const callbackUrl = requestedCallbackUrl ?? `/${locale}`;
   const form = useForm<z.input<typeof schema>, unknown, z.output<typeof schema>>({
     resolver: zodResolver(schema),
     defaultValues: { login: "", password: "" },
@@ -42,32 +45,31 @@ export function SignInForm() {
           callbackUrl,
         });
 
-        if (!res) {
-          toast.error(t("signInFailed"));
+        const outcome = getSignInOutcome(res);
+        if (outcome === "verify" || outcome === "enroll") {
+          form.resetField("password");
+          router.replace(getAuthStepUrl(locale, outcome, callbackUrl));
           return;
         }
 
-        const responseUrlHasError = (() => {
-          if (!res.url) return false;
-          try {
-            const parsed = new URL(res.url, window.location.origin);
-            return Boolean(parsed.searchParams.get("error"));
-          } catch {
-            return false;
-          }
-        })();
-
-        if (res.error || responseUrlHasError || !res.ok || res.status >= 400) {
-          toast.error(t("invalidCredentials"));
+        if (outcome !== "success") {
+          form.setError("root", {
+            message:
+              outcome === "INVALID_CREDENTIALS"
+                ? t("invalidCredentials")
+                : outcome === "UNAVAILABLE"
+                  ? t("signInFailed")
+                  : tTwoFactor(`errors.${outcome}`),
+          });
           return;
         }
 
-        const targetUrl = res.url ?? callbackUrl;
+        const targetUrl = safeAuthCallback(res?.url ?? callbackUrl, locale, window.location.origin);
         toast.success(t("signedIn"));
         router.replace(targetUrl);
         router.refresh();
       } catch {
-        toast.error(t("signInFailed"));
+        form.setError("root", { message: t("signInFailed") });
       }
     });
   });
@@ -75,7 +77,7 @@ export function SignInForm() {
   return (
     <Form {...form}>
       <form
-        className="grid gap-4"
+        className="grid gap-5"
         suppressHydrationWarning
         onSubmit={(e) => {
           e.preventDefault();
@@ -91,6 +93,7 @@ export function SignInForm() {
               <FormControl>
                 <Input
                   type="text"
+                  className="h-12 rounded-xl bg-background/60"
                   placeholder={t("loginPlaceholder")}
                   aria-label={t("loginLabel")}
                   autoComplete="username"
@@ -111,7 +114,7 @@ export function SignInForm() {
               <FormControl>
                 <Input
                   type="password"
-                  placeholder="••••••••"
+                  className="h-12 rounded-xl bg-background/60"
                   autoComplete="current-password"
                   disabled={pending}
                   {...field}
@@ -121,8 +124,23 @@ export function SignInForm() {
             </FormItem>
           )}
         />
-        <Button type="submit" className="w-full" disabled={pending}>
+        {form.formState.errors.root?.message && (
+          <p
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-2.5 text-sm text-destructive"
+          >
+            <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            {form.formState.errors.root.message}
+          </p>
+        )}
+        <Button type="submit" className="group mt-1 h-12 w-full justify-between rounded-xl px-4" disabled={pending}>
           {pending ? t("signingIn") : t("signIn")}
+          {!pending && (
+            <ArrowRight
+              aria-hidden="true"
+              className="motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
+            />
+          )}
         </Button>
       </form>
     </Form>

@@ -63,6 +63,8 @@ export type SolveFailInfo = {
 export type SolveOptions = {
   /** Unlisted slots are unrestricted; an explicitly empty set forbids all candidates. */
   allowedWordsBySlot?: Map<number, ReadonlySet<string>>;
+  /** Each word must occur once, in one of the listed slots. */
+  requiredWords?: ReadonlyMap<string, ReadonlySet<number>>;
   shuffle?: boolean;
   lcv?: boolean;
   lcvPrioritySlack?: number;

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { GET } from "../../app/api/pending/count/route";
-import { prisma, resetMocks } from "../mocks";
+import { prisma, resetMocks, setAuthed } from "../mocks";
 import { makeCtx, makeReq, readJson } from "./_utils";
 
 describe("/api/pending/count (GET)", () => {
@@ -22,5 +22,24 @@ describe("/api/pending/count (GET)", () => {
     expect(status).toBe(200);
     // total now represents number of cards (pending words)
     expect(json).toEqual({ total: 2, words: 2, descriptions: 3 });
+  });
+  it("counts only cards belonging to the signed-in account without moderation rights", async () => {
+    setAuthed({ id: "27", role: "USER" });
+    prisma.pendingWords.count.mockResolvedValue(1);
+    prisma.pendingDescriptions.count.mockResolvedValue(2);
+
+    const req = makeReq("GET", "http://localhost/api/pending/count");
+    expect((await GET(req, makeCtx({}))).status).toBe(200);
+    expect(prisma.pendingWords.count).toHaveBeenCalledWith({ where: { status: "PENDING", createBy: 27 } });
+    expect(prisma.pendingDescriptions.count).toHaveBeenCalledWith({
+      where: { status: "PENDING", pendingWord: { status: "PENDING", createBy: 27 } },
+    });
+  });
+
+  it("denies access to scanword authors", async () => {
+    setAuthed({ id: "27", role: "SCANWORDIST" });
+    const req = makeReq("GET", "http://localhost/api/pending/count");
+    expect((await GET(req, makeCtx({}))).status).toBe(403);
+    expect(prisma.pendingWords.count).not.toHaveBeenCalled();
   });
 });

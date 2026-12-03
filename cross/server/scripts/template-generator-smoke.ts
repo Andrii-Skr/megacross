@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { arrowCellForCode, buildFsh, CLUE_MAP, findArrowCode, markerFor, parseFshBytes, scanSlotsDetailed } from "@megacross/cross-format";
 import type { Grid } from "../src/types";
 import { assignArrows, buildCutout, buildMask, generateStructuralCandidate, recognizePictureBounds, SeededRandom, targetDoubleArrowCount, verifyTemplateInvariants } from "../src/templateGenerator/generator";
-import { calculateLengthWeights, DEFAULT_DICTIONARY_COUNTS } from "../src/templateGenerator/weights";
+import { calculateLengthWeights, countDictionaryByLength, DEFAULT_DICTIONARY_COUNTS, templateSupplyDeficit } from "../src/templateGenerator/weights";
 import { buildCrw } from "../src/utils/writeCrw";
 import { boundaryDirectionMetrics } from "../src/templateGenerator/boundary";
 import { clueAssignmentDiagnostics, verifyClueOwnership } from "../src/templateGenerator/clueMatcher";
+import { MAX_ANSWER_LENGTH, MIN_ANSWER_LENGTH } from "../src/templateGenerator/lengths";
 
 const legacy: Grid = {
   rows: 3,
@@ -71,7 +72,23 @@ assert.ok(weights[3] < weights[4]);
 assert.ok(weights[3] < weights[5]);
 assert.ok(weights[3] < weights[6]);
 assert.ok(weights[3] < weights[7]);
-assert.equal(Object.keys(weights).some((length) => Number(length) < 2 || Number(length) > 11), false);
+assert.deepEqual(Object.keys(weights).map(Number), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+const longWordCounts = countDictionaryByLength(new Map([
+  [17, ["А".repeat(17)]],
+  [18, ["Б".repeat(18), "В".repeat(18)]],
+]));
+assert.equal(longWordCounts[17], 1);
+assert.equal(longWordCounts[18], 2);
+assert.deepEqual(calculateLengthWeights({
+  ...DEFAULT_DICTIONARY_COUNTS,
+  17: longWordCounts[17],
+  18: longWordCounts[18],
+}), weights);
+assert.equal(templateSupplyDeficit({ 17: 1, 18: 2 }, 3, longWordCounts, weights), 0);
+assert.equal(templateSupplyDeficit({ 18: 3 }, 3, longWordCounts, weights), 1);
+assert.equal(templateSupplyDeficit({ 5: 1 }, 1, { ...longWordCounts, 5: 1 }, weights), 0);
+assert.equal(templateSupplyDeficit({ 3: 3 }, 10, { 3: 10, 18: 100 }, { 3: 0.01 }), 0,
+  "optional long-word supply must not tighten the existing three-letter allowance");
 assert.ok(weights[2] < weights[3] / 50, "two-letter answers must be exceptionally rare");
 assert.ok(weights[3] < 0.03, "scarce three-letter words should receive less than 3% target share");
 
@@ -125,7 +142,8 @@ for (let index = 0; index < presets.length; index += 1) {
   assert.equal(candidate.grid.marker[0], "S");
   assert.equal(candidate.metrics.pictureBounds.length, request.pictures.count);
   assert.deepEqual(recognizePictureBounds(candidate.grid), [...candidate.metrics.pictureBounds].sort((a, b) => a.row - b.row || a.col - b.col));
-  assert.ok(Object.keys(candidate.metrics.lengthDistribution).every((length) => Number(length) >= 2 && Number(length) <= 11));
+  assert.ok(Object.keys(candidate.metrics.lengthDistribution).every((length) =>
+    Number(length) >= MIN_ANSWER_LENGTH && Number(length) <= MAX_ANSWER_LENGTH));
   assert.deepEqual(verifyClueOwnership(candidate.grid, candidate.metrics.pictureBounds), []);
   console.log(`preset ${presets[index]}: ok`);
 }

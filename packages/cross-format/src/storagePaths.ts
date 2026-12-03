@@ -36,8 +36,17 @@ export function resolveStorageChild(root: string, ...names: string[]): string {
   return child;
 }
 
-/** Keep canonical legacy directories; changed names use a separate, collision-resistant namespace. */
-export function resolveIssueStorageDirectory(root: string, editionCode: string, issueLabel: string): string {
+/** Keep named storage for legacy issues and isolate newer issues by their database IDs. */
+export function resolveIssueStorageDirectory(
+  root: string,
+  editionCode: string,
+  issueLabel: string,
+  storageIssueId?: bigint,
+): string {
+  if (storageIssueId !== undefined) {
+    // Legacy names never emit "~issues", including the hashed names below.
+    return path.resolve(root, "~issues", String(storageIssueId));
+  }
   const directoryKey = (name: string) => {
     const safe = sanitizeStorageName(name);
     // The old sanitizer never emitted '~', so encoded and legacy keys cannot overlap.

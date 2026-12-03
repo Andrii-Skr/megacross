@@ -32,6 +32,7 @@ type GenerationPanelProps = {
   archiveUrl: string | null;
   latestArchiveOnly: boolean;
   fillCanStart: boolean;
+  fillCanRegenerate: boolean;
   fillStarting: boolean;
   finalizing: boolean;
   reviewAvailable: boolean;
@@ -61,6 +62,7 @@ export function GenerationPanel({
   archiveUrl,
   latestArchiveOnly,
   fillCanStart,
+  fillCanRegenerate,
   fillStarting,
   finalizing,
   reviewAvailable,
@@ -110,7 +112,7 @@ export function GenerationPanel({
             >
               {t("cancel")}
             </Button>
-            <Button type="button" onClick={handleRestartConfirm} disabled={fillStarting}>
+            <Button type="button" onClick={handleRestartConfirm} disabled={!fillCanStart || fillStarting}>
               {fillStarting ? t("scanwordsFillStarting") : t("scanwordsFillStart")}
             </Button>
           </DialogFooter>
@@ -232,7 +234,7 @@ export function GenerationPanel({
                   const errorText = templateErrorText(item.error);
                   const canRegenerate = fillStatus === "review" && Boolean(item.key);
                   const regenerating = item.key != null && regeneratingTemplateKey === item.key;
-                  const regenerateDisabled = Boolean(regeneratingTemplateKey) || finalizing;
+                  const regenerateDisabled = !fillCanRegenerate || Boolean(regeneratingTemplateKey) || finalizing;
                   return (
                     <li key={rowKey} className="rounded-md border bg-background/80 p-2 text-xs">
                       <div className="flex items-center justify-between gap-2">

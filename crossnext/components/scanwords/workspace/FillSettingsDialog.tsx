@@ -18,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { FillSettings, FillSpeedOption, FillSpeedPreset, SvgFontItem } from "./model";
 
 type FillSettingsDialogProps = {
+  canCreateVectors?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   selectedEditionName: string | null;
@@ -125,6 +126,7 @@ function NumericSettingsInput({
 }
 
 export function FillSettingsDialog({
+  canCreateVectors = true,
   open,
   onOpenChange,
   selectedEditionName,
@@ -155,11 +157,12 @@ export function FillSettingsDialog({
   const f = useFormatter();
   const [activeTab, setActiveTab] = useState<SettingsTab>("fill");
   const contentRef = useRef<HTMLDivElement>(null);
-  const tabs = [
+  const allTabs = [
     { value: "fill", label: t("scanwordsFillSettingsTabFill") },
     { value: "cells", label: t("scanwordsFillSettingsTabCells") },
     { value: "svg", label: t("scanwordsFillSettingsTabSvg") },
   ] as const;
+  const tabs = canCreateVectors ? allTabs : allTabs.slice(0, 1);
 
   useEffect(() => {
     if (open) setActiveTab("fill");
@@ -279,8 +282,8 @@ export function FillSettingsDialog({
             id="fill-settings-panel-cells"
             role="tabpanel"
             aria-labelledby="fill-settings-tab-cells"
-            hidden={activeTab !== "cells"}
-            className={activeTab === "cells" ? "grid gap-3" : "hidden"}
+            hidden={!canCreateVectors || activeTab !== "cells"}
+            className={canCreateVectors && activeTab === "cells" ? "grid gap-3" : "hidden"}
           >
             <h3 className="text-sm font-medium">{t("scanwordsFillSettingsSectionSvgCellSizes")}</h3>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -318,8 +321,8 @@ export function FillSettingsDialog({
             id="fill-settings-panel-svg"
             role="tabpanel"
             aria-labelledby="fill-settings-tab-svg"
-            hidden={activeTab !== "svg"}
-            className={activeTab === "svg" ? "grid gap-6" : "hidden"}
+            hidden={!canCreateVectors || activeTab !== "svg"}
+            className={canCreateVectors && activeTab === "svg" ? "grid gap-6" : "hidden"}
           >
             <section className="grid gap-3">
               <h3 className="text-sm font-medium">{t("scanwordsFillSettingsSectionClueText")}</h3>

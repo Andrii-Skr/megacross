@@ -79,6 +79,7 @@ import {
 import type { TemplateEntry } from "../src/services/fillJobTemplateService";
 import { buildCrw }            from "../src/utils/writeCrw";
 import { buildClueEntries } from "../src/utils/clues";
+import { orderTemplatesWithProbes } from "../src/services/fillTemplateOrder";
 import { buildCrosswordTextFiles } from "../src/utils/crosswordTextExport";
 import { Grid, Slot }    from "../src/types";
 import { buildAnswersOnlySvg } from "./answer-only-svg";
@@ -1783,7 +1784,6 @@ if (!files.length) {
     }
   }
   const orderMode = hardFirst || (unique && !keepOrder) ? "complex" : "file";
-  console.log(`🧭 order=${orderMode === "complex" ? "complexity" : "file"}`);
   if (unique) {
     const deficits = totalSlotLengths
       .map((len) => {
@@ -1800,7 +1800,7 @@ if (!files.length) {
     }
   }
 
-  const orderedEntries =
+  const initialOrder =
     orderMode === "complex"
       ? [...entries].sort((a, b) => {
           const cmp = compareByComplexity(a.stats, b.stats);
@@ -1808,6 +1808,16 @@ if (!files.length) {
           return a.name.localeCompare(b.name);
         })
       : entries;
+  const orderedEntries = orderMode === "complex" && unique && !hardFirst && solverEngine === "csp" && templateParallel === 1
+    ? await orderTemplatesWithProbes(initialOrder, masterDict, {
+        seedKey: entry => entry.name,
+        isProtected: entry => keywordSetupByEntryKey.has(entry.key),
+        wordPriority: editionUsagePriorityByWord,
+        maxNodes,
+        maxMs,
+      })
+    : initialOrder;
+  console.log(`🧭 order=${orderedEntries !== initialOrder ? "probes" : orderMode === "complex" ? "complexity" : "file"}`);
   if (orderMode === "complex") {
     console.log("\nСложность шаблонов (hard→easy):");
     for (const entry of orderedEntries) {

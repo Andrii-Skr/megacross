@@ -1,0 +1,76 @@
+{
+  "createdUtc": "2026-11-19T01:10:39.416725+00:00",
+  "source": "/tmp/megacross-grid-20261118/results/final-primary-016-023.jsonl",
+  "sourceSha256": "d86b59721785c54e570daf3ad95eb0992ce2bff55c64782989439ed1250b656e",
+  "manifestSha256": "9488f481ecbb8851a35456bfcff5f16e5eb58a23ff0bfa9fc476e364ad1ba239",
+  "lightAuditOnly": true,
+  "bootstrapRun": false,
+  "seeds": [
+    "geometry-31x23-16",
+    "geometry-31x23-17",
+    "geometry-31x23-18",
+    "geometry-31x23-19",
+    "geometry-31x23-20",
+    "geometry-31x23-21",
+    "geometry-31x23-22",
+    "geometry-31x23-23"
+  ],
+  "flags": {
+    "count": 4,
+    "attempts": 40,
+    "maxCalls": 8,
+    "maxMs": 120000,
+    "repeats": 2,
+    "profile": false,
+    "trajectoryChangesAllowed": false,
+    "ignoredDiagnostics": []
+  },
+  "artifactChecks": {
+    "baseline": {
+      "recordedSha256": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+      "currentSha256": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+      "frozenSha256": "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084",
+      "match": true
+    },
+    "candidate": {
+      "recordedSha256": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90",
+      "currentSha256": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90",
+      "frozenSha256": "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90",
+      "match": true
+    }
+  },
+  "harnessSha256": "301e28f327b10aaddb888221b810c931734d742aa7840e94a58362abc55efe69",
+  "harnessMatchesFrozen": true,
+  "engineCounts": {
+    "baseline": {
+      "samples": 16,
+      "requested": 64,
+      "accepted": 64,
+      "completePackages": 16,
+      "stopped": 0,
+      "totalMs": 653835.435666,
+      "geometryValidatedCount": 64,
+      "minimumReportedPackageDistance": 0.6867924528301886
+    },
+    "candidate": {
+      "samples": 16,
+      "requested": 64,
+      "accepted": 64,
+      "completePackages": 16,
+      "stopped": 0,
+      "totalMs": 274042.351753,
+      "geometryValidatedCount": 64,
+      "minimumReportedPackageDistance": 0.6867924528301886
+    }
+  },
+  "summaryRawCountersMatch": true,
+  "repeatDeterminismComparisons": 16,
+  "allRepeatsDeterministic": true,
+  "engineParityComparisons": 16,
+  "allEnginePairsExact": true,
+  "alternatingOrderPairs": 16,
+  "allOrdersMatch": true,
+  "descriptiveCompletePairRatio": 2.38589193051195,
+  "passed": true,
+  "problems": []
+}

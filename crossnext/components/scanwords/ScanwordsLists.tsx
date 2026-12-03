@@ -2,7 +2,7 @@
 
 import { ChevronDown, ChevronRight, ChevronUp, CirclePlus, CircleQuestionMark } from "lucide-react";
 import { useTranslations } from "next-intl";
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import type { ComponentProps, MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge } from "@/components/ui/badge";
@@ -16,12 +16,46 @@ const ISSUE_VISIBLE_LIMIT = 12;
 const ISSUE_SCROLL_THRESHOLD = 12;
 const ISSUE_SCROLL_MAX_HEIGHT = "min(36rem, 70vh)";
 
+function IssueListButton({ label, className, ...props }: ComponentProps<"button"> & { label: string }) {
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+
+  function handleTooltipOpenChange(open: boolean) {
+    const labelElement = labelRef.current;
+    setTooltipOpen(open && labelElement !== null && labelElement.scrollWidth > labelElement.clientWidth);
+  }
+
+  return (
+    <Tooltip open={tooltipOpen} onOpenChange={handleTooltipOpenChange}>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          className={cn("h-auto w-full rounded-lg border px-3 py-2 text-left transition", className)}
+          {...props}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <span ref={labelRef} className="truncate">
+              {label}
+            </span>
+            <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+          </span>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-[min(20rem,var(--radix-tooltip-content-available-width))] wrap-anywhere">
+        {label}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function ScanwordsLists({
   editions,
   selectedEdition,
   selectedIssue,
   selectedEditionId,
   selectedIssueId,
+  canManageEditions,
   onSelectEdition,
   onSelectIssue,
   onOpenEditionDialog,
@@ -35,6 +69,7 @@ export function ScanwordsLists({
   selectedIssue: Issue | null;
   selectedEditionId: number | null;
   selectedIssueId: string | null;
+  canManageEditions: boolean;
   onSelectEdition: (editionId: number | null) => void;
   onSelectIssue: (issueId: string, templateId: number | null) => void;
   onOpenEditionDialog: () => void;
@@ -66,8 +101,8 @@ export function ScanwordsLists({
   const [issuesOffset, setIssuesOffset] = useState(0);
   const [workspaceOffset, setWorkspaceOffset] = useState(0);
 
-  const visibleEditions = editions.filter((edition) => !edition.hidden);
-  const hiddenEditions = editions.filter((edition) => edition.hidden);
+  const visibleEditions = canManageEditions ? editions.filter((edition) => !edition.hidden) : editions;
+  const hiddenEditions = canManageEditions ? editions.filter((edition) => edition.hidden) : [];
   const issues = selectedEdition?.issues ?? [];
   const nonHiddenIssues = issues.filter((issue) => !issue.hidden);
   const explicitlyHiddenIssues = issues.filter((issue) => issue.hidden);
@@ -161,6 +196,7 @@ export function ScanwordsLists({
   }, [contextMenu, menuStyle]);
 
   const openContextMenu = (event: ReactMouseEvent, target: ContextTarget) => {
+    if (target.kind === "edition" && !canManageEditions) return;
     event.preventDefault();
     setContextMenu({ x: event.clientX, y: event.clientY, target });
     setMenuStyle(null);
@@ -320,7 +356,7 @@ export function ScanwordsLists({
   }, [selectedIssueId, updateWorkspaceOffset]);
 
   return (
-    <>
+    <TooltipProvider>
       <div className="-mx-4 px-4 py-2 md:-mx-6 md:px-6 lg:sticky lg:top-12 lg:z-20">
         <nav aria-label={t("breadcrumb")} className="text-sm">
           <div className="inline-flex max-w-full rounded-2xl border border-border/50 bg-background/80 px-3 py-1.5 shadow-sm backdrop-blur-sm">
@@ -373,22 +409,24 @@ export function ScanwordsLists({
                 <CardTitle className="flex items-center gap-2 text-sm">
                   <span>{t("scanwordsEditions")}</span>
                   <Badge variant="secondary">{visibleEditions.length}</Badge>
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-5 text-muted-foreground hover:text-foreground"
-                          aria-label={t("scanwordsContextHint")}
-                        >
-                          <CircleQuestionMark className="size-4" aria-hidden />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top">{t("scanwordsContextHint")}</TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
+                  {canManageEditions && (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-5 text-muted-foreground hover:text-foreground"
+                            aria-label={t("scanwordsContextHint")}
+                          >
+                            <CircleQuestionMark className="size-4" aria-hidden />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent side="top">{t("scanwordsContextHint")}</TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
                 </CardTitle>
                 <div className="flex items-center gap-1">
                   {!isDesktop && selectedEdition && (
@@ -405,22 +443,24 @@ export function ScanwordsLists({
                       </Button>
                     </>
                   )}
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          aria-label={t("scanwordsCreateEdition")}
-                          onClick={onOpenEditionDialog}
-                        >
-                          <CirclePlus className="size-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top">{t("scanwordsCreateEdition")}</TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
+                  {canManageEditions && (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            aria-label={t("scanwordsCreateEdition")}
+                            onClick={onOpenEditionDialog}
+                          >
+                            <CirclePlus className="size-4" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent side="top">{t("scanwordsCreateEdition")}</TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
                 </div>
               </div>
             </CardHeader>
@@ -524,7 +564,7 @@ export function ScanwordsLists({
         <div
           ref={issuesPanelRef}
           className={cn(
-            "w-full lg:transition-[width,opacity,transform] lg:duration-300",
+            "w-full min-w-0 lg:transition-[width,opacity,transform] lg:duration-300",
             selectedEdition
               ? "opacity-100 lg:w-50 lg:translate-x-0"
               : "hidden opacity-0 lg:block lg:w-0 lg:-translate-x-6 lg:overflow-hidden",
@@ -600,42 +640,30 @@ export function ScanwordsLists({
                   <div className="py-6 text-center text-sm text-muted-foreground">{t("scanwordsNoIssues")}</div>
                 ) : visibleIssues.length > 0 ? (
                   <div>
-                    <ul className="grid gap-2">
+                    <ul className="grid grid-cols-1 gap-2">
                       {visibleIssues.map((issue) => {
                         const active = issue.id === selectedIssueId;
                         return (
                           <li key={issue.id}>
-                            <Button
-                              type="button"
-                              asChild
-                              variant="ghost"
-                              className={cn(
-                                "h-auto w-full justify-center rounded-lg border px-3 py-2 text-left transition",
+                            <IssueListButton
+                              ref={setIssueButtonRef(issue.id)}
+                              label={issue.label}
+                              onClick={() => onSelectIssue(issue.id, issue.filterTemplateId ?? null)}
+                              onContextMenu={(event) =>
+                                openContextMenu(event, {
+                                  kind: "issue",
+                                  id: issue.id,
+                                  label: issue.label,
+                                  hidden: false,
+                                })
+                              }
+                              aria-pressed={active}
+                              className={
                                 active
                                   ? "border-emerald-400/40 bg-emerald-400/10 shadow-sm"
-                                  : "border-border/60 bg-background/60 hover:border-emerald-400/40 hover:bg-muted/60",
-                              )}
-                            >
-                              <button
-                                type="button"
-                                ref={setIssueButtonRef(issue.id)}
-                                onClick={() => onSelectIssue(issue.id, issue.filterTemplateId ?? null)}
-                                onContextMenu={(event) =>
-                                  openContextMenu(event, {
-                                    kind: "issue",
-                                    id: issue.id,
-                                    label: issue.label,
-                                    hidden: false,
-                                  })
-                                }
-                                aria-pressed={active}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-sm font-medium">{issue.label}</span>
-                                  <ChevronRight className="size-4 text-muted-foreground" />
-                                </div>
-                              </button>
-                            </Button>
+                                  : "border-border/60 bg-background/60 hover:border-emerald-400/40 hover:bg-muted/60"
+                              }
+                            />
                           </li>
                         );
                       })}
@@ -661,12 +689,11 @@ export function ScanwordsLists({
                         className={cn("mt-2", shouldScrollHiddenIssues && "overflow-y-auto pr-1")}
                         style={shouldScrollHiddenIssues ? { maxHeight: ISSUE_SCROLL_MAX_HEIGHT } : undefined}
                       >
-                        <ul className="grid gap-2">
+                        <ul className="grid grid-cols-1 gap-2">
                           {hiddenIssues.map((issue) => (
                             <li key={issue.id}>
-                              <Button
-                                type="button"
-                                variant="ghost"
+                              <IssueListButton
+                                label={issue.label}
                                 onContextMenu={(event) =>
                                   openContextMenu(event, {
                                     kind: "issue",
@@ -675,14 +702,9 @@ export function ScanwordsLists({
                                     hidden: issue.hidden,
                                   })
                                 }
-                                className="h-auto w-full justify-center rounded-lg border border-dashed px-3 py-2 text-left text-muted-foreground transition hover:border-emerald-400/40 hover:bg-muted/40"
+                                className="border-dashed text-muted-foreground hover:border-emerald-400/40 hover:bg-muted/40"
                                 aria-label={t("scanwordsHiddenIssueAria", { label: issue.label })}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-sm font-medium">{issue.label}</span>
-                                  <ChevronRight className="size-4 text-muted-foreground" />
-                                </div>
-                              </Button>
+                              />
                             </li>
                           ))}
                         </ul>
@@ -747,6 +769,6 @@ export function ScanwordsLists({
           </div>,
           document.body,
         )}
-    </>
+    </TooltipProvider>
   );
 }

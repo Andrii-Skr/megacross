@@ -26,6 +26,13 @@ describe("/api/pending/create-new (POST)", () => {
     expect(json.message).toBe("Unauthorized");
   });
 
+  it("rejects new-word submissions from scanword authors", async () => {
+    setAuthed({ id: "27", role: "SCANWORDIST" });
+    const req = makeReq("POST", "http://localhost/api/pending/create-new", { word: "abc", definition: "d" });
+    expect((await POST(req, makeCtx({}))).status).toBe(403);
+    expect(prisma.pendingWords.create).not.toHaveBeenCalled();
+  });
+
   it("validates empty/invalid word and uniqueness", async () => {
     setAuthed({ id: "u1" });
     // Empty after normalization

@@ -4,6 +4,7 @@ import {
   buildPhotoImageResolutionRecommendations,
   getPhotoAreaSize,
   isPhotoImageRatioAllowed,
+  type NumberedClueSetup,
   PHOTO_IMAGE_RATIO_TOLERANCE,
 } from "@megacross/cross-clues";
 import { ChevronLeft, ChevronRight, KeyRound, Loader2, Radar, Trash2 } from "lucide-react";
@@ -32,6 +33,7 @@ import type {
   TemplateSetupTemplate,
   WordImageOption,
 } from "./model";
+import { NumberedClueFields } from "./NumberedClueFields";
 import { formatWordImageUploadError, type WordImageUploadErrorPayload } from "./wordImageUploadError";
 
 type DictionaryWordCandidate = {
@@ -63,6 +65,7 @@ type TemplateSetupPanelProps = {
   templates: TemplateSetupPreviewTemplate[];
   templateMap: Map<string, TemplateSetupTemplate>;
   onKeywordChange: (templateKey: string, keyword: string) => void;
+  onNumberedCluesChange: (templateKey: string, setup: NumberedClueSetup) => void;
   onFixedSlotChange: (templateKey: string, fixedSlot: TemplateSetupFixedSlot) => void;
   onFixedSlotClear: (templateKey: string, slotId: number) => void;
 };
@@ -317,6 +320,7 @@ export function TemplateSetupPanel({
   templates,
   templateMap,
   onKeywordChange,
+  onNumberedCluesChange,
   onFixedSlotChange,
   onFixedSlotClear,
 }: TemplateSetupPanelProps) {
@@ -355,6 +359,24 @@ export function TemplateSetupPanel({
   );
   const hasPreview = templates.length > 0;
   const selectedSetup = selectedTemplate ? (templateMap.get(selectedTemplate.key) ?? null) : null;
+  const numberedClueQuery = useMemo(() => {
+    if (!dictionaryReady || !selectedTemplate?.numberedClueLengths?.length) return null;
+    const params = new URLSearchParams({
+      lang: dictionaryLanguage,
+      scope: "word",
+      take: "20",
+      sortField: "word",
+      sortDir: "asc",
+    });
+    appendDictionaryFilterToParams(params, dictionaryFilter);
+    if (dictionaryFilter?.lenMin != null || dictionaryFilter?.lenMax != null) {
+      params.set("lenFilterField", dictionaryFilter.lenFilterField ?? "word");
+    }
+    if (dictionaryFilter?.lenMin != null) params.set("lenMin", String(dictionaryFilter.lenMin));
+    if (dictionaryFilter?.lenMax != null) params.set("lenMax", String(dictionaryFilter.lenMax));
+    for (const length of selectedTemplate.numberedClueLengths) params.append("wordLength", String(length));
+    return params.toString();
+  }, [dictionaryFilter, dictionaryLanguage, dictionaryReady, selectedTemplate]);
 
   const fixedSlotMap = useMemo(
     () => new Map((selectedSetup?.fixedSlots ?? []).map((item) => [item.slotId, item])),
@@ -1395,7 +1417,29 @@ export function TemplateSetupPanel({
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="grid gap-4">
-                    <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr),220px]">
+                    <div className="grid gap-2">
+                      <div className="grid gap-2 rounded-md border bg-muted/20 p-3">
+                        <label className="text-xs font-medium" htmlFor={`keyword-${selectedTemplate.key}`}>
+                          Ключевое слово
+                        </label>
+                        <Input
+                          id={`keyword-${selectedTemplate.key}`}
+                          value={selectedSetup?.keyword ?? ""}
+                          onChange={(event) => {
+                            const value = event.currentTarget.value;
+                            onKeywordChange(selectedTemplate.key, value);
+                          }}
+                          placeholder="Например, КЛЮЧ"
+                          autoComplete="off"
+                        />
+                        <NumberedClueFields
+                          key={selectedTemplate.key}
+                          setup={selectedSetup?.numberedClues}
+                          queryParams={numberedClueQuery}
+                          onChange={(setup) => onNumberedCluesChange(selectedTemplate.key, setup)}
+                        />
+                      </div>
+
                       <div className="overflow-auto rounded-md border bg-background p-3">
                         <div
                           className="grid gap-px"
@@ -1533,22 +1577,6 @@ export function TemplateSetupPanel({
                             }),
                           )}
                         </div>
-                      </div>
-
-                      <div className="grid gap-2 rounded-md border bg-muted/20 p-3">
-                        <label className="text-xs font-medium" htmlFor={`keyword-${selectedTemplate.key}`}>
-                          Ключевое слово
-                        </label>
-                        <Input
-                          id={`keyword-${selectedTemplate.key}`}
-                          value={selectedSetup?.keyword ?? ""}
-                          onChange={(event) => {
-                            const value = event.currentTarget.value;
-                            onKeywordChange(selectedTemplate.key, value);
-                          }}
-                          placeholder="Например, КЛЮЧ"
-                          autoComplete="off"
-                        />
                       </div>
                     </div>
                   </CardContent>

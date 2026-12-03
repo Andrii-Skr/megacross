@@ -69,7 +69,7 @@ ENV PATH="/app/node_modules/.bin:${PATH}"
 COPY --from=runtime-deps --chown=node:node /runtime/node_modules ./node_modules
 COPY crossnext/prisma ./prisma
 COPY crossnext/prisma.config.ts crossnext/tsconfig.json ./
-COPY crossnext/lib/db.ts crossnext/lib/resolveDatabaseUrl.ts crossnext/lib/word-normalize.ts ./lib/
+COPY crossnext/lib/db.ts crossnext/lib/resolveDatabaseUrl.ts crossnext/lib/tagCatalog.ts crossnext/lib/word-normalize.ts ./lib/
 COPY --chmod=755 crossnext/entrypoint.sh ./entrypoint.sh
 ENTRYPOINT ["/app/entrypoint.sh"]
 

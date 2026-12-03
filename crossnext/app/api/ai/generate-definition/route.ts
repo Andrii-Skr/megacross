@@ -14,6 +14,7 @@ import { generateWithOpenAI } from "@/lib/ai/providers/openai";
 import { Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
 import { filterUniqueDefinitions } from "@/lib/definitionDeduplication";
+import { env } from "@/lib/env";
 import { apiRoute } from "@/utils/appRoute";
 
 const schema = z.object({
@@ -379,18 +380,19 @@ const getHandler = async (
   _params: Record<string, never>,
   _user: Session["user"] | null,
 ) => {
+  const home = new URL("/", env.NEXTAUTH_URL);
   const ref = req.headers.get("referer");
   if (ref) {
     try {
       const refUrl = new URL(ref);
-      if (refUrl.origin === req.nextUrl.origin && refUrl.pathname !== req.nextUrl.pathname) {
+      if (refUrl.origin === home.origin && refUrl.pathname !== req.nextUrl.pathname) {
         return NextResponse.redirect(refUrl);
       }
     } catch {
       // ignore invalid referrer
     }
   }
-  return NextResponse.redirect(new URL("/", req.url));
+  return NextResponse.redirect(home);
 };
 
 // Keep GET public so accidental browser navigations never get stuck on JSON 401;

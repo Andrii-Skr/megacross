@@ -21,6 +21,7 @@ model auth_users {
   roleId                      Int
   roles                       roles                         @relation(fields: [roleId], references: [id])
   dictionary_filter_templates dictionary_filter_templates[]
+  issues                      issues[]
 }
 
 model jp_img {
@@ -60,12 +61,13 @@ model log_coment {
 }
 
 model opred_tags {
-  opredId BigInt
-  tagId   Int
-  addedAt DateTime @default(now())
-  addedBy Int?
-  opred_v opred_v  @relation(fields: [opredId], references: [id], onDelete: Cascade)
-  tags    tags     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  opredId     BigInt
+  tagId       Int
+  addedAt     DateTime @default(now())
+  addedBy     Int?
+  isGenerated Boolean  @default(false)
+  opred_v     opred_v  @relation(fields: [opredId], references: [id], onDelete: Cascade)
+  tags        tags     @relation(fields: [tagId], references: [id], onDelete: Cascade)
 
   @@id([opredId, tagId])
   @@index([tagId])
@@ -231,6 +233,8 @@ model word_v {
   updateBy               Int?                     @db.SmallInt
   update_at              DateTime?                @db.Timestamp(6)
   word_text_norm         String?                  @db.VarChar(255)
+  roots                  String[]                 @default([])
+  rootSource             String?                  @map("root_source")
   edition_word_hot_state edition_word_hot_state[]
   edition_word_stat      edition_word_stat[]
   issue_word_usage       issue_word_usage[]
@@ -381,6 +385,8 @@ model issues {
   id                          BigInt                       @id @default(autoincrement())
   editionId                   Int
   issueNumberId               Int
+  createdBy                   Int?
+  storageById                 Boolean                      @default(false)
   publishedAt                 DateTime?
   createdAt                   DateTime                     @default(now())
   updatedAt                   DateTime
@@ -390,6 +396,7 @@ model issues {
   issue_opred_usage           issue_opred_usage[]
   issue_word_usage            issue_word_usage[]
   editions                    editions                     @relation(fields: [editionId], references: [id])
+  auth_users                  auth_users?                  @relation(fields: [createdBy], references: [id], onDelete: SetNull)
   dictionary_filter_templates dictionary_filter_templates? @relation(fields: [filterTemplateId], references: [id])
   issue_numbers               issue_numbers                @relation(fields: [issueNumberId], references: [id])
   scanword_fill_jobs          scanword_fill_jobs[]
@@ -398,6 +405,7 @@ model issues {
 
   @@unique([editionId, issueNumberId])
   @@index([editionId, issueNumberId])
+  @@index([createdBy])
   @@index([filterTemplateId])
 }
 
@@ -531,4 +539,5 @@ enum Role {
   CHIEF_EDITOR_PLUS
   CHIEF_EDITOR
   EDITOR
+  SCANWORDIST
 }

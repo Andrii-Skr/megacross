@@ -1,0 +1,67 @@
+{
+  "generatedUtc": "2026-11-19T02:15:54.645282+00:00",
+  "scope": "Final read-only review of topology/quality optimizations and their interaction with lazy scoring. No source/harness edits, builds, tests, generation, or performance runs.",
+  "conclusion": "No correctness defect found; reviewed changes preserve supported geometry, arrow-table semantics, score arithmetic and independent final validation.",
+  "findings": [],
+  "sourceSha256": {
+    "topology.rs": "ef9051010a46346d1fe33a9492040286dcfb440e940352baa71ef0537dbd2f18",
+    "quality.rs": "2762de0ce8d58805c53860fce0e2765c254dea814de68a3ae4e9480d78024138",
+    "model.rs": "813abcf2d68ea7b459d8eb71dcecd219cb2651b1e4cd1b6ca212dcc25a75918c",
+    "search.rs": "b7674cad22388fc9ea76225fbd0417b015d71d2b42fc658fa72a9ab42c1ba10a",
+    "matching.rs": "5fb6bf904b8a5ad02b675c81b295fdb61831754a39d5ed74dce129c1990fc919"
+  },
+  "sourceIdentityChecks": {
+    "mergedQualityExactlyMatchesPreviouslyBuiltAndTestedR6": true,
+    "independentTopologyVerifyBodyUnchangedFromOriginalBaseline": true,
+    "modelIncludingIndependentScanSlotsAndFirstCodeLookupUnchangedFromOriginalBaseline": true
+  },
+  "checks": [
+    {
+      "area": "Preloaded rendered slots",
+      "result": "pass",
+      "reason": "The producer supplies every maximal run. Existing h/v memberships select only a run whose start equals the code start. Ascending start order and each first-code arrow renderDirections list are retained, including empty lists, repeated directions and dir!=8 horizontal behavior. Immutable Arc cell buffers are reused; independent scan_slots is not replaced."
+    },
+    {
+      "area": "Duplicate-code and changed-code semantics",
+      "result": "pass",
+      "reason": "get_code retains the first duplicate entry; preload uses that same lookup as scan_slots. Double-arrow counting separately retains any-entry OR semantics. assign_unique still clears rendered_slots after changing codes and independently recounts the materialized clue resources."
+    },
+    {
+      "area": "Checked runs with invalid bases",
+      "result": "pass",
+      "reason": "All old changed-row/column counts are removed before checking new lines, so an old violation can be repaired by a later changed line. Subsequent counts are monotone nonnegative. Distinct line flags handle repeated changed cell IDs; new/commit maintain per-line and total counters. None is chained as rejection, never accepted as a completed evaluation."
+    },
+    {
+      "area": "Regional trials, rollback and commit",
+      "result": "pass",
+      "reason": "All trial flips lie in freed cells; passing the whole freed region is a safe superset. Trial rollback leaves the base index intact, and commit updates exactly the accepted Move changes. Single and paired moves also pass every changed cell. Cached mask rejections therefore remain independent of the path to that mask."
+    },
+    {
+      "area": "Compact CSR word graph",
+      "result": "pass",
+      "reason": "Membership retains the same final horizontal/vertical IDs, even with duplicated rendered slots. A straight horizontal/vertical run pair intersects at most once, so omitted contains dedup is redundant. Prefix offsets and row-major adjacency filling preserve each original neighbor order; bridge traversal and floating denominator are unchanged."
+    },
+    {
+      "area": "Row bitset repetition and isolation",
+      "result": "pass",
+      "reason": "Input dimensions 5..40 bound both arrays and u64 shifts. Active rows clear every photo/cutout before clues are added. Source clue bits bound columns; slices truncate rows, positive dc shifts target right and negative dc left, with no inter-row wrapping. Isolation unions the four neighbor masks then masks with source clues. Integer counts replace scalar counts; all float formulas and offset order remain unchanged."
+    },
+    {
+      "area": "Lazy score integration and publication gates",
+      "result": "pass",
+      "reason": "Every quality component remains nonnegative, so feasibility is a valid lower bound at the strict cutoff. A skipped score is not stored as an invalid trial; a wider later cutoff may materialize the same immutable trial score. Final verify still independently scans materialized arrows and all maximal runs, then checks coverage, intersections and connectivity; clue ownership and independent TypeScript validation remain mandatory."
+    }
+  ],
+  "existingDynamicEvidenceNotRerun": [
+    "Permanent rendered-slot cache comparison covers at least 300 valid fixture variants with empty/repeated/interleaved render directions and later duplicate-code entries; checks coordinate equality and Arc sharing.",
+    "Permanent checked-run test covers 1200 trial/rollback/commit cases plus guaranteed valid gates, invalid bases, duplicate changed IDs and 5x7/23x31/31x23/40x40 dimensions.",
+    "Permanent row tests executed 1400 masks x 8 offsets = 11200 integer pair-count comparisons over every column count 1..40, plus 800 isolation cases and the existing 600 bitwise comparisons of repetition/isolation metrics through the full with_photos path.",
+    "Root reported the merged 21 Rust tests, Clippy and native smoke passed. These checks were not repeated during this static review.",
+    "Completed primary 016..055 audit separately checked each engine: 40 seeds/160 distinct grids, 12480 cross-seed pairs, no collisions, exact repeat signatures and matching finite quality fields. See final-primary-016-055-geometry-audit.json."
+  ],
+  "assumptionsVerifiedAtCallSites": [
+    "All generated Mask dimensions originate from validated Input rows/columns in 5..40.",
+    "RunIndex trial/commit changed lists cover every actual flip; regional freed lists may conservatively include unchanged cells.",
+    "Native final publication continues through independent materialized-code and TypeScript validators."
+  ]
+}

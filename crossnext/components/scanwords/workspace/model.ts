@@ -1,3 +1,4 @@
+import { type NumberedClueSetup, normalizeNumberedClueSetup } from "@megacross/cross-clues";
 import type { DictionaryFilterInput } from "@/types/dictionary-bulk";
 import type { DictionaryTemplateItem, FilterStats } from "@/types/dictionary-templates";
 import type { Edition, Issue } from "../types";
@@ -47,6 +48,7 @@ export type FillReviewDefinitionOption = {
 export type WordImageOption = {
   id: string;
   wordId: string;
+  opredId?: string | null;
   fileName: string;
   mimeType: string;
   width: number;
@@ -72,6 +74,9 @@ export type FillReviewIntersection = {
 };
 
 export type FillReviewSlot = {
+  numberedClue?: number;
+  manualNumberedClue?: number | null;
+  numberedClueEligible?: boolean;
   slotId: number;
   r: number;
   c: number;
@@ -154,6 +159,7 @@ export type TemplateSetupTemplate = {
   templateKey: string;
   keyword: string | null;
   fixedSlots: TemplateSetupFixedSlot[];
+  numberedClues?: NumberedClueSetup;
 };
 
 export type TemplateSetupPayload = {
@@ -202,6 +208,7 @@ export type TemplateSetupPreviewTemplate = {
   startPositions: FillReviewStartPosition[];
   cells: TemplateSetupPreviewCell[];
   arrows: TemplateSetupPreviewArrow[];
+  numberedClueLengths?: number[];
   setup: TemplateSetupTemplate | null;
 };
 
@@ -235,6 +242,7 @@ export type FillFinalizePayload = {
     key: string;
     slots: Array<{
       slotId: number;
+      manualNumberedClue?: number | null;
       word: string;
       definition: string;
       wordId: string | null;
@@ -339,6 +347,7 @@ export type FillOverrides = {
   explainFail: boolean;
   noDefs: boolean;
   requireNative: boolean;
+  definitionLimits: FillDefinitionLimits;
   filterTemplateId?: number;
 };
 
@@ -374,7 +383,7 @@ function normalizeTemplateFixedSlot(value: unknown): TemplateSetupFixedSlot | nu
 
 function normalizeTemplateSetupTemplate(value: unknown): TemplateSetupTemplate | null {
   if (!value || typeof value !== "object") return null;
-  const raw = value as { templateKey?: unknown; keyword?: unknown; fixedSlots?: unknown };
+  const raw = value as { templateKey?: unknown; keyword?: unknown; fixedSlots?: unknown; numberedClues?: unknown };
   const templateKey = typeof raw.templateKey === "string" ? raw.templateKey.trim() : "";
   if (!templateKey) return null;
   const bySlotId = new Map<number, TemplateSetupFixedSlot>();
@@ -385,10 +394,12 @@ function normalizeTemplateSetupTemplate(value: unknown): TemplateSetupTemplate |
       bySlotId.set(fixedSlot.slotId, fixedSlot);
     }
   }
+  const numberedClues = normalizeNumberedClueSetup(raw.numberedClues);
   return {
     templateKey,
     keyword: normalizeTemplateKeyword(typeof raw.keyword === "string" ? raw.keyword : null),
     fixedSlots: [...bySlotId.values()].sort((a, b) => a.slotId - b.slotId),
+    ...(numberedClues && { numberedClues }),
   };
 }
 
@@ -401,7 +412,13 @@ export function normalizeTemplateSetupPayload(value: unknown): TemplateSetupPayl
   for (const item of raw.templates) {
     const template = normalizeTemplateSetupTemplate(item);
     if (!template) continue;
-    if (!template.keyword && template.fixedSlots.length === 0) continue;
+    if (
+      !template.keyword &&
+      !template.fixedSlots.length &&
+      !template.numberedClues?.enabled &&
+      !template.numberedClues?.words.length
+    )
+      continue;
     byKey.set(template.templateKey, template);
   }
   return {
@@ -428,6 +445,8 @@ export function buildTemplateSetupPayload(templates: TemplateSetupTemplate[]): T
 }
 
 export type ScanwordsWorkspaceProps = {
+  canCreateVectors: boolean;
+  canWriteDictionary: boolean;
   selectedEdition: Edition | null;
   selectedIssue: Issue | null;
   templates: DictionaryTemplateItem[];

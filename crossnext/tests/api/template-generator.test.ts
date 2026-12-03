@@ -1,7 +1,9 @@
 vi.mock("@/auth", () => ({ authOptions: {} as unknown }));
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DELETE as cancelJob, GET as readJob } from "../../app/api/template-generator/jobs/[jobId]/route";
 import { GET, POST } from "../../app/api/template-generator/jobs/route";
+import { POST as preflight } from "../../app/api/template-generator/preflight/route";
 import { prisma, resetMocks, setAuthed } from "../mocks";
 import { makeCtx, makeReq, readJson } from "./_utils";
 
@@ -92,6 +94,40 @@ describe("/api/template-generator/jobs", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["GET", readJob],
+    ["DELETE", cancelJob],
+  ] as const)("scopes a job lookup to the signed-in administrator for %s", async (method, handler) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    prisma.scanwordTemplateGenerationJob.findFirst.mockResolvedValue(null);
+    const response = await handler(
+      makeReq(method, "http://localhost/api/template-generator/jobs/91"),
+      makeCtx({ jobId: "91" }),
+    );
+    expect(response.status).toBe(404);
+    expect(prisma.scanwordTemplateGenerationJob.findFirst).toHaveBeenCalledWith({
+      where: { id: 91n, userId: 12, expiresAt: { gt: expect.any(Date) } },
+      select: { id: true },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("loads an active job that belongs to the signed-in administrator", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: "91" })));
+    vi.stubGlobal("fetch", fetchMock);
+    prisma.scanwordTemplateGenerationJob.findFirst.mockResolvedValue({ id: 91n });
+
+    const response = await readJob(
+      makeReq("GET", "http://localhost/api/template-generator/jobs/91"),
+      makeCtx({ jobId: "91" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ id: "91" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("validates and proxies the request with the numeric user id", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ id: "91", status: "queued" }), {
@@ -106,7 +142,73 @@ describe("/api/template-generator/jobs", () => {
     );
     expect(response.status).toBe(202);
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(JSON.parse(String(init.body))).toMatchObject({ ...requestBody, userId: 12 });
+    expect(JSON.parse(String(init.body))).toMatchObject({ ...requestBody, generatorMode: "optimal", userId: 12 });
+  });
+
+  it.each([
+    { path: "jobs", post: POST },
+    { path: "preflight", post: preflight },
+  ])("accepts 3×3 and existing photo sizes in $path", async ({ path, post }) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    const endpoint = `http://localhost/api/template-generator/${path}`;
+    const pictures = {
+      mode: "manual",
+      items: [
+        { width: 3, height: 3 },
+        { width: 4, height: 4 },
+        { width: 5, height: 4 },
+      ],
+    };
+
+    for (const item of [
+      { width: 3, height: 4 },
+      { width: 4, height: 3 },
+    ]) {
+      const invalid = await post(
+        makeReq("POST", endpoint, { ...requestBody, pictures: { ...pictures, items: [item] } }),
+        makeCtx({}),
+      );
+      expect(invalid.status).toBe(400);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const valid = await post(makeReq("POST", endpoint, { ...requestBody, pictures }), makeCtx({}));
+    expect(valid.status).toBe(200);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1].body))).toMatchObject({ pictures });
+  });
+
+  it.each([
+    { path: "jobs", post: POST },
+    { path: "preflight", post: preflight },
+  ])("accepts a source cutout only at its original dimensions in $path", async ({ path, post }) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    const endpoint = `http://localhost/api/template-generator/${path}`;
+    const cutoutPresetId = "source-23x31-stepped-corner";
+    const invalid = await post(makeReq("POST", endpoint, { ...requestBody, cutoutPresetId }), makeCtx({}));
+    expect(invalid.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const validBody = { ...requestBody, rows: 31, cols: 23, cutoutPresetId };
+    const valid = await post(makeReq("POST", endpoint, validBody), makeCtx({}));
+    expect(valid.status).toBe(200);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/api/template-generator/${path}`);
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1].body))).toMatchObject(validBody);
+  });
+
+  it("rejects unknown generator modes before proxying", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await POST(
+      makeReq("POST", "http://localhost/api/template-generator/jobs", {
+        ...requestBody,
+        generatorMode: "experimental",
+      }),
+      makeCtx({}),
+    );
+    expect(response.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("rejects impossible dimensions before proxying", async () => {

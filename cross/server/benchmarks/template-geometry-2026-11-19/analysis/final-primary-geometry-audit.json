@@ -1,0 +1,1012 @@
+{
+  "generatedUtc": "2026-11-19T03:00:19.483691+00:00",
+  "scope": "Final primary cohorts 016..079 only (64 seeds). Secondary080+ excluded. Each engine geometry audited independently; same-seed repeats excluded from cross-seed pairs.",
+  "inputs": [
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-016-023.jsonl",
+      "sha256": "d86b59721785c54e570daf3ad95eb0992ce2bff55c64782989439ed1250b656e",
+      "seeds": [
+        "geometry-31x23-16",
+        "geometry-31x23-17",
+        "geometry-31x23-18",
+        "geometry-31x23-19",
+        "geometry-31x23-20",
+        "geometry-31x23-21",
+        "geometry-31x23-22",
+        "geometry-31x23-23"
+      ],
+      "samples": 32,
+      "repeats": 2,
+      "exactParityRecords": 16
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-024-031.jsonl",
+      "sha256": "ab55e8da6fd33a279fb14b7d72ee346a14621f51c28a3e058c637a8be18a71a4",
+      "seeds": [
+        "geometry-31x23-24",
+        "geometry-31x23-25",
+        "geometry-31x23-26",
+        "geometry-31x23-27",
+        "geometry-31x23-28",
+        "geometry-31x23-29",
+        "geometry-31x23-30",
+        "geometry-31x23-31"
+      ],
+      "samples": 32,
+      "repeats": 2,
+      "exactParityRecords": 16
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-032-039.jsonl",
+      "sha256": "5fc6f1cfded115bf705a561e53f5bf252346ab57f4922e94a37e8d318de9ed8b",
+      "seeds": [
+        "geometry-31x23-32",
+        "geometry-31x23-33",
+        "geometry-31x23-34",
+        "geometry-31x23-35",
+        "geometry-31x23-36",
+        "geometry-31x23-37",
+        "geometry-31x23-38",
+        "geometry-31x23-39"
+      ],
+      "samples": 32,
+      "repeats": 2,
+      "exactParityRecords": 16
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-040-047.jsonl",
+      "sha256": "fa78ad7163ece9bc10ef2b9dc2495516f4895cf93c5f1f6d7f219fda036a99d7",
+      "seeds": [
+        "geometry-31x23-40",
+        "geometry-31x23-41",
+        "geometry-31x23-42",
+        "geometry-31x23-43",
+        "geometry-31x23-44",
+        "geometry-31x23-45",
+        "geometry-31x23-46",
+        "geometry-31x23-47"
+      ],
+      "samples": 32,
+      "repeats": 2,
+      "exactParityRecords": 16
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-048-055.jsonl",
+      "sha256": "31e5e88dd1a534b03cd1797bbeb7873000f5d2fcf542ee6799402f3253f6796d",
+      "seeds": [
+        "geometry-31x23-48",
+        "geometry-31x23-49",
+        "geometry-31x23-50",
+        "geometry-31x23-51",
+        "geometry-31x23-52",
+        "geometry-31x23-53",
+        "geometry-31x23-54",
+        "geometry-31x23-55"
+      ],
+      "samples": 32,
+      "repeats": 2,
+      "exactParityRecords": 16
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-056-063.jsonl",
+      "sha256": "883fd6478e16b1a8dc65e73c0baa86db025b7b5b7b1bbc6daf06f1e78e44d353",
+      "seeds": [
+        "geometry-31x23-56",
+        "geometry-31x23-57",
+        "geometry-31x23-58",
+        "geometry-31x23-59",
+        "geometry-31x23-60",
+        "geometry-31x23-61",
+        "geometry-31x23-62",
+        "geometry-31x23-63"
+      ],
+      "samples": 32,
+      "repeats": 2,
+      "exactParityRecords": 16
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-064-071.jsonl",
+      "sha256": "772c1098fcc12ab821f5360aefd038c087f45a8d368335eac75171ccfe2260e7",
+      "seeds": [
+        "geometry-31x23-64",
+        "geometry-31x23-65",
+        "geometry-31x23-66",
+        "geometry-31x23-67",
+        "geometry-31x23-68",
+        "geometry-31x23-69",
+        "geometry-31x23-70",
+        "geometry-31x23-71"
+      ],
+      "samples": 32,
+      "repeats": 2,
+      "exactParityRecords": 16
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-072-079.jsonl",
+      "sha256": "505ea1af829486a8bbc634b2aee5444bdf74f0112cd04ebe9a734d0c637ecb71",
+      "seeds": [
+        "geometry-31x23-72",
+        "geometry-31x23-73",
+        "geometry-31x23-74",
+        "geometry-31x23-75",
+        "geometry-31x23-76",
+        "geometry-31x23-77",
+        "geometry-31x23-78",
+        "geometry-31x23-79"
+      ],
+      "samples": 32,
+      "repeats": 2,
+      "exactParityRecords": 16
+    }
+  ],
+  "method": "Integer XOR/OR popcounts and cross-multiplied rational comparisons over all four rectangular reflections of ordinary 23x31 blocker masks. Ratios converted only for reporting. Canonical fingerprints independently checked. No bootstrap, generation, builds, tests, timing runs, production or harness edits.",
+  "passed": true,
+  "errors": [],
+  "engines": [
+    {
+      "engine": "baseline",
+      "addonSha256": [
+        "2946c29142c7a954e60b22c4101faf2ea38cb4bc02a5be3bd9c501918780b084"
+      ],
+      "samples": 128,
+      "distinctSeeds": 64,
+      "gridsIncludingSameSeedRepeats": 512,
+      "gridsAfterExcludingSameSeedRepeats": 256,
+      "distinctGeometryFingerprintCount": 256,
+      "distinctFshHashCount": 256,
+      "allRepeatSignaturesEqual": true,
+      "repeatChecks": [
+        {
+          "seed": "geometry-31x23-16",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-17",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-18",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-19",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-20",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-21",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-22",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-23",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-24",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-25",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-26",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-27",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-28",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-29",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-30",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-31",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-32",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-33",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-34",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-35",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-36",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-37",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-38",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-39",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-40",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-41",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-42",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-43",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-44",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-45",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-46",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-47",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-48",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-49",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-50",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-51",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-52",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-53",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-54",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-55",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-56",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-57",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-58",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-59",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-60",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-61",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-62",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-63",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-64",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-65",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-66",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-67",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-68",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-69",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-70",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-71",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-72",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-73",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-74",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-75",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-76",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-77",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-78",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-79",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        }
+      ],
+      "nonfiniteCandidateMetrics": 0,
+      "withinPackagePairsCheckedIncludingRepeats": 768,
+      "withinPackagePairsBelow012": 0,
+      "minimumWithinPackageDistance": 0.6544117647058824,
+      "minimumWithinPackageRatioIntegers": [
+        178,
+        272
+      ],
+      "crossSeedPairsCheckedExcludingSameSeedRepeats": 32256,
+      "minimumCrossSeedDistance": 0.48660714285714285,
+      "minimumCrossSeedRatioIntegers": [
+        109,
+        224
+      ],
+      "crossSeedPairsBelow012": 0,
+      "duplicateFingerprintsAcrossDifferentSeeds": [],
+      "duplicateFshHashesAcrossDifferentSeeds": [],
+      "reflectionCollisionsAcrossDifferentSeeds": [],
+      "nearestCrossSeedPairs": [
+        {
+          "left": {
+            "seed": "geometry-31x23-27",
+            "ordinal": 1
+          },
+          "right": {
+            "seed": "geometry-31x23-68",
+            "ordinal": 4
+          },
+          "distance": 0.48660714285714285,
+          "differentBlockerCells": 109,
+          "unionBlockerCells": 224
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-30",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-62",
+            "ordinal": 3
+          },
+          "distance": 0.5418326693227091,
+          "differentBlockerCells": 136,
+          "unionBlockerCells": 251
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-45",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-62",
+            "ordinal": 3
+          },
+          "distance": 0.5590551181102362,
+          "differentBlockerCells": 142,
+          "unionBlockerCells": 254
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-24",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-61",
+            "ordinal": 2
+          },
+          "distance": 0.559322033898305,
+          "differentBlockerCells": 132,
+          "unionBlockerCells": 236
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-62",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-68",
+            "ordinal": 4
+          },
+          "distance": 0.5622317596566524,
+          "differentBlockerCells": 131,
+          "unionBlockerCells": 233
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-43",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-44",
+            "ordinal": 3
+          },
+          "distance": 0.5666666666666667,
+          "differentBlockerCells": 136,
+          "unionBlockerCells": 240
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-30",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-58",
+            "ordinal": 4
+          },
+          "distance": 0.5769230769230769,
+          "differentBlockerCells": 150,
+          "unionBlockerCells": 260
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-55",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-72",
+            "ordinal": 1
+          },
+          "distance": 0.58203125,
+          "differentBlockerCells": 149,
+          "unionBlockerCells": 256
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-27",
+            "ordinal": 1
+          },
+          "right": {
+            "seed": "geometry-31x23-62",
+            "ordinal": 4
+          },
+          "distance": 0.5822784810126582,
+          "differentBlockerCells": 138,
+          "unionBlockerCells": 237
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-19",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-61",
+            "ordinal": 2
+          },
+          "distance": 0.5826446280991735,
+          "differentBlockerCells": 141,
+          "unionBlockerCells": 242
+        }
+      ]
+    },
+    {
+      "engine": "candidate",
+      "addonSha256": [
+        "15c18b6c72481951d6c6a31e98710502a8f8beea29d4c03079f2ed9628785a90"
+      ],
+      "samples": 128,
+      "distinctSeeds": 64,
+      "gridsIncludingSameSeedRepeats": 512,
+      "gridsAfterExcludingSameSeedRepeats": 256,
+      "distinctGeometryFingerprintCount": 256,
+      "distinctFshHashCount": 256,
+      "allRepeatSignaturesEqual": true,
+      "repeatChecks": [
+        {
+          "seed": "geometry-31x23-16",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-17",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-18",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-19",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-20",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-21",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-22",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-23",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-24",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-25",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-26",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-27",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-28",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-29",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-30",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-31",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-32",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-33",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-34",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-35",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-36",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-37",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-38",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-39",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-40",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-41",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-42",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-43",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-44",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-45",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-46",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-47",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-48",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-49",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-50",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-51",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-52",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-53",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-54",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-55",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-56",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-57",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-58",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-59",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-60",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-61",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-62",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-63",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-64",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-65",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-66",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-67",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-68",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-69",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-70",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-71",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-72",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-73",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-74",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-75",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-76",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-77",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-78",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-79",
+          "exactOrderedGridsQualityRngDiagnostics": true
+        }
+      ],
+      "nonfiniteCandidateMetrics": 0,
+      "withinPackagePairsCheckedIncludingRepeats": 768,
+      "withinPackagePairsBelow012": 0,
+      "minimumWithinPackageDistance": 0.6544117647058824,
+      "minimumWithinPackageRatioIntegers": [
+        178,
+        272
+      ],
+      "crossSeedPairsCheckedExcludingSameSeedRepeats": 32256,
+      "minimumCrossSeedDistance": 0.48660714285714285,
+      "minimumCrossSeedRatioIntegers": [
+        109,
+        224
+      ],
+      "crossSeedPairsBelow012": 0,
+      "duplicateFingerprintsAcrossDifferentSeeds": [],
+      "duplicateFshHashesAcrossDifferentSeeds": [],
+      "reflectionCollisionsAcrossDifferentSeeds": [],
+      "nearestCrossSeedPairs": [
+        {
+          "left": {
+            "seed": "geometry-31x23-27",
+            "ordinal": 1
+          },
+          "right": {
+            "seed": "geometry-31x23-68",
+            "ordinal": 4
+          },
+          "distance": 0.48660714285714285,
+          "differentBlockerCells": 109,
+          "unionBlockerCells": 224
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-30",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-62",
+            "ordinal": 3
+          },
+          "distance": 0.5418326693227091,
+          "differentBlockerCells": 136,
+          "unionBlockerCells": 251
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-45",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-62",
+            "ordinal": 3
+          },
+          "distance": 0.5590551181102362,
+          "differentBlockerCells": 142,
+          "unionBlockerCells": 254
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-24",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-61",
+            "ordinal": 2
+          },
+          "distance": 0.559322033898305,
+          "differentBlockerCells": 132,
+          "unionBlockerCells": 236
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-62",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-68",
+            "ordinal": 4
+          },
+          "distance": 0.5622317596566524,
+          "differentBlockerCells": 131,
+          "unionBlockerCells": 233
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-43",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-44",
+            "ordinal": 3
+          },
+          "distance": 0.5666666666666667,
+          "differentBlockerCells": 136,
+          "unionBlockerCells": 240
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-30",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-58",
+            "ordinal": 4
+          },
+          "distance": 0.5769230769230769,
+          "differentBlockerCells": 150,
+          "unionBlockerCells": 260
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-55",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-72",
+            "ordinal": 1
+          },
+          "distance": 0.58203125,
+          "differentBlockerCells": 149,
+          "unionBlockerCells": 256
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-27",
+            "ordinal": 1
+          },
+          "right": {
+            "seed": "geometry-31x23-62",
+            "ordinal": 4
+          },
+          "distance": 0.5822784810126582,
+          "differentBlockerCells": 138,
+          "unionBlockerCells": 237
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-19",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-61",
+            "ordinal": 2
+          },
+          "distance": 0.5826446280991735,
+          "differentBlockerCells": 141,
+          "unionBlockerCells": 242
+        }
+      ]
+    }
+  ],
+  "crossEngineQualityAndRng": {
+    "qualityFields": [
+      "qualityVersion",
+      "edgeDirectionPenalty",
+      "edgeDirectionDeficit",
+      "topEdgeAlongWords",
+      "leftEdgeAlongWords",
+      "lengthDeviation",
+      "isolatedClueShare",
+      "doubleArrowCount",
+      "spatialImbalance",
+      "pictureImbalance",
+      "repetition",
+      "bottleneckShare",
+      "qualityScore"
+    ],
+    "distinctGridQualityPairsChecked": 256,
+    "allQualityEqual": true,
+    "qualityMismatches": [],
+    "packageLogicalSignaturesCheckedIncludingRepeats": 128,
+    "allOrderedGridsMetricsRngDiagnosticsEqual": true,
+    "logicalSignatureMismatches": []
+  }
+}

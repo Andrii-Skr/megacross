@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PropsWithChildren, ReactNode } from "react";
 import { vi } from "vitest";
@@ -11,7 +11,8 @@ const { virtuosoScrollToIndexMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("next-intl", () => ({
-  useTranslations: () => (key: string) => key,
+  useTranslations: () => (key: string, values?: { number?: number }) =>
+    key === "scanwordsNumberedClueReviewLabel" ? `Clue ${values?.number}` : key,
 }));
 
 vi.mock("react-virtuoso", () => ({
@@ -276,6 +277,200 @@ describe("FillReviewDialog", () => {
     });
   });
 
+  it("saves review edits without exposing vector export or dictionary writes", async () => {
+    const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
+      jsonResponse({ available: true, rows: [], images: [] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const payload = makeReviewPayload();
+    const slot = payload.templates[0].slots[0];
+    slot.isPhotoDefinition = true;
+    slot.photoAreaBounds = { minRow: 0, minCol: 0, maxRow: 0, maxCol: 1 };
+
+    render(
+      <FillReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        reviewJobId="job-read-only-dictionary"
+        reviewData={payload}
+        templateSetup={null}
+        definitionLimits={{ maxPerCell: 30, maxPerHalfCell: 15 }}
+        loading={false}
+        finalizing={false}
+        canFinalize={false}
+        canWriteDictionary={false}
+        error={null}
+        onFinalize={vi.fn()}
+        onRequestCandidates={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    expect(await screen.findByRole("combobox", { name: "scanwordsReviewChooseDefinition" })).toBeInTheDocument();
+    for (const name of [
+      "new",
+      "addDefinition",
+      "editDefinition",
+      "scanwordsReviewImageUpload",
+      "scanwordsReviewImageGenerate",
+      "scanwordsReviewFinalize",
+    ]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+
+    await userEvent.click(screen.getByRole("button", { name: "scanwordsReviewTabProofreading" }));
+    expect(screen.queryByRole("button", { name: "scanwordsReviewFinalize" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "scanwordsReviewAddBookmark" }));
+    await waitFor(
+      () =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          "/api/scanwords/fill-review-draft",
+          expect.objectContaining({ method: "PUT", body: expect.stringContaining('"bookmarked":true') }),
+        ),
+      { timeout: 2000 },
+    );
+  });
+
+  it("assigns a number by template, reserves it, restores it from a draft and exports the selection", async () => {
+    const payload = makeReviewPayload();
+    const firstSlot = payload.templates[0].slots[0];
+    firstSlot.numberedClueEligible = true;
+    payload.templates[0].slots.push({
+      ...firstSlot,
+      slotId: 2,
+      word: "ЛИС",
+      wordId: "11",
+      definition: "Лис",
+      definitionOptions: [{ opredId: null, text: "Лис", difficulty: null }],
+    });
+    const onFinalize = vi.fn().mockResolvedValue(undefined);
+    const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) =>
+      jsonResponse({ available: init?.method === "DELETE", rows: [] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const dialog = (
+      <FillReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        reviewJobId="numbered-review"
+        reviewData={payload}
+        definitionLimits={{ maxPerCell: 30, maxPerHalfCell: 15 }}
+        loading={false}
+        finalizing={false}
+        error={null}
+        onFinalize={onFinalize}
+        onRequestCandidates={vi.fn().mockResolvedValue([])}
+      />
+    );
+    const user = userEvent.setup();
+    const getNumberTriggers = () => screen.findAllByRole("button", { name: "scanwordsReviewReplaceWithNumber" });
+    const openPicker = async (trigger: HTMLElement) => {
+      trigger.focus();
+      await user.keyboard("{Enter}");
+      return screen.findByRole("dialog", { name: "scanwordsReviewClueNumber" });
+    };
+    const selectNumber = async (picker: HTMLElement, name: string) => {
+      within(picker).getByRole("button", { name }).focus();
+      await user.keyboard("{Enter}");
+    };
+    const view = render(dialog);
+    const firstTrigger = (await getNumberTriggers())[0];
+    await user.hover(firstTrigger);
+    expect(await screen.findByRole("tooltip", { name: "scanwordsReviewReplaceWithNumber" })).toBeInTheDocument();
+    const firstPicker = await openPicker(firstTrigger);
+    expect(within(firstPicker).getAllByRole("button")).toHaveLength(8);
+    await selectNumber(firstPicker, "Clue 4");
+    expect(await screen.findByRole("button", { name: "Clue 4" })).toHaveTextContent("4");
+
+    const otherPicker = await openPicker((await getNumberTriggers())[0]);
+    expect(within(otherPicker).getByRole("button", { name: "Clue 4" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(window.localStorage.getItem("scanwords:fillReviewDraft:numbered-review")).toContain(
+        '"manualNumberedClue":4',
+      ),
+    );
+    view.unmount();
+    render(dialog);
+    const restoredPicker = await openPicker(await screen.findByRole("button", { name: "Clue 4" }));
+    expect(within(restoredPicker).getByRole("button", { name: "Clue 4" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(restoredPicker).getByRole("button", { name: "scanwordsReviewRestoreDefinition" }));
+    expect(await screen.findByText("Кот", { exact: true })).toBeInTheDocument();
+    await selectNumber(await openPicker((await getNumberTriggers())[0]), "Clue 6");
+
+    const finalize = screen.getAllByRole("button", { name: "scanwordsReviewFinalize" }).at(-1);
+    if (!finalize) throw new Error("Missing finalization button");
+    await user.click(finalize);
+    await waitFor(() => expect(onFinalize).toHaveBeenCalledTimes(1));
+    expect(onFinalize.mock.calls[0]?.[0].templates[0].slots[0]).toMatchObject({
+      word: "КОТ",
+      definition: "Кот",
+      manualNumberedClue: 6,
+    });
+  });
+
+  it("shows the duplicate definition error below both affected definitions until corrected", async () => {
+    const payload = makeReviewPayload();
+    const firstTemplate = payload.templates[0];
+    const secondSlot = {
+      ...firstTemplate.slots[0],
+      word: "ПЁС",
+      wordId: "11",
+      definitionOptions: [
+        ...firstTemplate.slots[0].definitionOptions,
+        { opredId: "102", text: "Собака", difficulty: null },
+      ],
+    };
+    payload.templates.push({
+      ...firstTemplate,
+      key: "tpl-2",
+      name: "9",
+      sourceName: "9.fsh",
+      order: 1,
+      slots: [secondSlot],
+    });
+    const user = userEvent.setup();
+    HTMLElement.prototype.scrollIntoView ??= vi.fn();
+
+    render(
+      <FillReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        reviewJobId={null}
+        reviewData={payload}
+        definitionLimits={{ maxPerCell: 30, maxPerHalfCell: 15 }}
+        loading={false}
+        finalizing={false}
+        error={null}
+        onFinalize={vi.fn().mockResolvedValue(undefined)}
+        onRequestCandidates={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    const definition = () => screen.getByRole("combobox", { name: "scanwordsReviewChooseDefinition" });
+    const errorMessage = "9: слот 1 — определение повторяет шаблон 8 (слот 1)";
+    await screen.findByRole("combobox", { name: "scanwordsReviewChooseDefinition" });
+    await user.click(screen.getByRole("button", { name: "scanwordsReviewTabAll" }));
+    await user.click(screen.getByRole("checkbox", { name: "scanwordsReviewShowErrorsOnlyAria" }));
+    const affectedRow = definition().closest("tr");
+    if (!affectedRow) throw new Error("Missing affected review row");
+    expect(affectedRow).toHaveTextContent("КОТ");
+    expect(definition()).toHaveAccessibleDescription(errorMessage);
+    const row = within(affectedRow);
+    expect(row.getByRole("button", { name: "editDefinition" })).toAppearBefore(row.getByText(errorMessage));
+
+    await user.click(screen.getByRole("button", { name: "word" }));
+    expect(definition().closest("tr")).toHaveTextContent("ПЁС");
+    expect(definition()).toHaveAccessibleDescription(errorMessage);
+    definition().focus();
+    await user.keyboard("{Enter}");
+    (await screen.findByRole("option", { name: /^Собака/ })).focus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.queryByText(errorMessage)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "scanwordsReviewShowErrorsOnlyAria" }));
+    expect(definition()).not.toHaveAccessibleDescription();
+  });
+
   it.each([false, true])("keeps unsaved edits when limits change with remote storage %s", async (available) => {
     const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
       jsonResponse({ available, rows: [] }),
@@ -530,6 +725,106 @@ describe("FillReviewDialog", () => {
     expect(screen.getByRole("button", { name: "scanwordsReviewImageGenerate" })).toBeEnabled();
   });
 
+  it("groups images by the selected definition and uploads and deletes in that scope", async () => {
+    const payload = makeReviewPayload();
+    const slot = payload.templates[0].slots[0];
+    slot.isPhotoDefinition = true;
+    slot.photoAreaBounds = { minRow: 0, minCol: 0, maxRow: 3, maxCol: 3 };
+    slot.opredId = "19";
+    slot.definitionOptions = [
+      { opredId: "19", text: "Кот", difficulty: null },
+      { opredId: "20", text: "Другое значение", difficulty: null },
+    ];
+    const word = {
+      id: "5",
+      wordId: "10",
+      fileName: "word.png",
+      mimeType: "image/png",
+      width: 512,
+      height: 512,
+      aspectRatio: 1,
+      url: "/api/dictionary/word-images/5",
+    };
+    const definition = {
+      ...word,
+      id: "definition:7",
+      opredId: "19",
+      fileName: "meaning.png",
+      url: "/api/dictionary/def/19/images/7",
+    };
+    const other = {
+      ...definition,
+      id: "definition:8",
+      opredId: "20",
+      fileName: "other.png",
+      url: "/api/dictionary/def/20/images/8",
+    };
+    const uploaded = {
+      ...definition,
+      id: "definition:9",
+      fileName: "uploaded.png",
+      url: "/api/dictionary/def/19/images/9",
+    };
+    slot.availableImages = [word, definition, other];
+    let library = [...slot.availableImages];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/dictionary/def/19/images" && init?.method === "POST") return jsonResponse({ image: uploaded });
+      if (url === uploaded.url && init?.method === "DELETE") return jsonResponse({ success: true });
+      if (url.includes("includeDefinitionImages=1")) return jsonResponse({ images: library });
+      return jsonResponse({ available: false, rows: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const props = {
+      onOpenChange: vi.fn(),
+      reviewJobId: "job-scoped-images",
+      reviewData: payload,
+      definitionLimits: { maxPerCell: 30, maxPerHalfCell: 15 },
+      loading: false,
+      finalizing: false,
+      error: null,
+      onFinalize: vi.fn(),
+      onRequestCandidates: vi.fn().mockResolvedValue([]),
+    };
+    const { baseElement, rerender } = render(<FillReviewDialog {...props} open />);
+
+    const first = await screen.findByRole("group", { name: "scanwordsReviewImagesOfDefinition" });
+    const second = screen.getByRole("group", { name: "scanwordsReviewImagesOfWord" });
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(first).getByAltText("meaning.png")).toBeInTheDocument();
+    expect(within(second).getByAltText("word.png")).toBeInTheDocument();
+    expect(screen.queryByAltText("other.png")).not.toBeInTheDocument();
+    expect(screen.getAllByAltText("meaning.png")).toHaveLength(2);
+
+    const input = baseElement.querySelector<HTMLInputElement>("input[type=file]");
+    if (!input) throw new Error("Missing image upload input");
+    const user = userEvent.setup();
+    await user.upload(input, new File(["png"], "uploaded.png", { type: "image/png" }));
+    await within(first).findByAltText("uploaded.png");
+    const upload = fetchMock.mock.calls.find(
+      ([url, init]) => url === "/api/dictionary/def/19/images" && init?.method === "POST",
+    );
+    expect((upload?.[1]?.body as FormData).get("targetWidth")).toBe("4");
+    await user.click(within(first).getAllByRole("button", { name: "delete" })[0]);
+    await waitFor(() => expect(screen.queryByAltText("uploaded.png")).not.toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledWith(uploaded.url, { method: "DELETE" });
+    expect(screen.getAllByAltText("meaning.png")).toHaveLength(2);
+
+    HTMLElement.prototype.scrollIntoView ??= vi.fn();
+    screen.getByRole("combobox", { name: "scanwordsReviewChooseDefinition" }).focus();
+    await user.keyboard("{Enter}");
+    (await screen.findByRole("option", { name: /^Другое значение/ })).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByAltText("other.png")).toHaveLength(2));
+    expect(screen.queryByAltText("meaning.png")).not.toBeInTheDocument();
+
+    rerender(<FillReviewDialog {...props} open={false} />);
+    library = [word, definition];
+    rerender(<FillReviewDialog {...props} open />);
+    await waitFor(() => expect(screen.getAllByAltText("word.png")).toHaveLength(2));
+    expect(screen.queryByAltText("other.png")).not.toBeInTheDocument();
+  });
+
   it("only offers square images for a 4x4 area, ignoring a stale rectangular selection", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
@@ -717,9 +1012,9 @@ describe("FillReviewDialog", () => {
     expect(screen.getByRole("button", { name: "addDefinition" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "editDefinition" })).toBeInTheDocument();
     expect(screen.getByText("difficultyFilterLabel 3")).toBeInTheDocument();
-    expect(proofreadingTab.parentElement?.parentElement).toHaveClass("sticky", "top-0");
+    expect(proofreadingTab.parentElement?.parentElement).toHaveClass("xl:sticky", "xl:top-0");
     expect(screen.queryByText("scanwordsReviewDescription")).not.toBeInTheDocument();
-    expect(screen.getByText("word").closest("table")).toHaveClass("sticky", "top-10");
+    expect(screen.getByText("word").closest("table")).toHaveClass("xl:sticky", "xl:top-10");
 
     await userEvent.click(screen.getByRole("button", { name: "scanwordsReviewAddBookmark" }));
     expect(screen.getByRole("button", { name: "scanwordsReviewRemoveBookmark" })).toHaveAttribute(
@@ -774,10 +1069,10 @@ describe("FillReviewDialog", () => {
     await waitFor(() => expect(renderedWord("АИР")).toBeInTheDocument());
     await userEvent.click(screen.getByRole("button", { name: "scanwordsReviewTabProofreading" }));
 
-    expect(screen.getByText("scanwordsReviewTemplateNumber")).toBeInTheDocument();
+    const groupByTemplateCheckbox = screen.getByRole("checkbox", { name: "scanwordsReviewGroupByTemplateAria" });
+    expect(groupByTemplateCheckbox.closest("th")).toHaveTextContent("scanwordsReviewTemplateNumber");
     expect(renderedWord("АИР").closest("tr")?.textContent).toContain("8");
 
-    const groupByTemplateCheckbox = screen.getByRole("checkbox", { name: "scanwordsReviewGroupByTemplateAria" });
     await userEvent.click(groupByTemplateCheckbox);
     expect(groupByTemplateCheckbox).toHaveAttribute("data-state", "checked");
     expect(groupByTemplateCheckbox.querySelector("svg")).toBeInTheDocument();

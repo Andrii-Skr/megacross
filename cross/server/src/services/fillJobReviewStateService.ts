@@ -15,6 +15,7 @@ export type ReviewTemplateStatusRow = {
 
 export type ReviewSlotOverrideInput = {
   slotId: number;
+  manualNumberedClue?: number | null;
   word?: string | null;
   definition?: string | null;
   wordId?: string | null;
@@ -96,9 +97,10 @@ export function applyReviewTemplateOverrides(
         ...template,
         slots: template.slots.map((slot) => {
           const override = slotOverrides.get(slot.slotId);
-          if (!override) return slot;
+          if (!override || slot.numberedClue !== undefined) return slot;
           return {
             ...slot,
+            ...(override.manualNumberedClue !== undefined && { manualNumberedClue: override.manualNumberedClue }),
             word: override.word === undefined ? slot.word : normalizeWordKey(override.word),
             definition:
               override.definition === undefined ? slot.definition : normalizeDefinitionText(override.definition),
@@ -134,7 +136,7 @@ export function collectReviewUsageState(
         usedWordsInJob.add(word);
         usedWordCountInJob.set(word, (usedWordCountInJob.get(word) ?? 0) + 1);
       }
-      const definitionKey = normalizeDefinitionKey(slot.definition);
+      const definitionKey = slot.manualNumberedClue == null ? normalizeDefinitionKey(slot.definition) : "";
       if (definitionKey) {
         usedDefinitionKeys.add(definitionKey);
       }
@@ -152,46 +154,16 @@ export function collectReviewUsageState(
   };
 }
 
-export function mergeReviewTemplate(review: FillReviewPayload, nextTemplate: ReviewTemplate): FillReviewPayload {
-  const filtered = review.templates.filter((template) => template.key !== nextTemplate.key);
-  return buildFillReviewPayload(review.issue, review.options, [...filtered, nextTemplate]);
-}
-
-export function removeReviewTemplate(review: FillReviewPayload, templateKey: string): FillReviewPayload {
-  return buildFillReviewPayload(
-    review.issue,
-    review.options,
-    review.templates.filter((template) => template.key !== templateKey),
-  );
-}
-
-export function applyTemplateReviewResult(
+export function applyRegeneratedTemplate(
   review: FillReviewPayload,
   templatesState: ReviewTemplateStatusRow[],
-  templateKey: string,
-  result:
-    | { type: "success"; template: ReviewTemplate }
-    | {
-        type: "error";
-        error: string;
-      },
+  nextTemplate: ReviewTemplate,
 ): { review: FillReviewPayload; templatesState: ReviewTemplateStatusRow[] } {
-  const nextReview =
-    result.type === "success" ? mergeReviewTemplate(review, result.template) : removeReviewTemplate(review, templateKey);
-  const nextTemplatesState = templatesState.map((row) => {
-    if (row.key !== templateKey) return row;
-    if (result.type === "success") {
-      return {
-        ...row,
-        status: "done" as const,
-        error: null,
-      };
-    }
-    return {
-      ...row,
-      status: "error" as const,
-      error: result.error,
-    };
-  });
-  return { review: nextReview, templatesState: nextTemplatesState };
+  const otherTemplates = review.templates.filter((template) => template.key !== nextTemplate.key);
+  return {
+    review: buildFillReviewPayload(review.issue, review.options, [...otherTemplates, nextTemplate]),
+    templatesState: templatesState.map((row) =>
+      row.key === nextTemplate.key ? { ...row, status: "done", error: null } : row,
+    ),
+  };
 }

@@ -3,6 +3,7 @@ import type { Session } from "next-auth";
 import { z } from "zod";
 import { Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
+import { findOrCreateCatalogTag, lockTagCatalog } from "@/lib/tagCatalog";
 import { apiRoute } from "@/utils/appRoute";
 
 const getHandler = async (
@@ -22,7 +23,7 @@ const getHandler = async (
   return NextResponse.json({ items: tags });
 };
 
-const schema = z.object({ name: z.string().min(1) });
+const schema = z.object({ name: z.string().trim().min(1).max(255) });
 type Body = z.infer<typeof schema>;
 
 const postHandler = async (
@@ -31,8 +32,11 @@ const postHandler = async (
   _params: Record<string, never>,
   _user: Session["user"] | null,
 ): Promise<NextResponse> => {
-  const created = await prisma.tag.create({ data: { name: body.name } });
-  return NextResponse.json(created);
+  const tag = await prisma.$transaction(async (tx) => {
+    await lockTagCatalog(tx);
+    return findOrCreateCatalogTag(tx, body.name);
+  });
+  return NextResponse.json(tag);
 };
 
 export const GET = apiRoute(getHandler, { requireAuth: true });

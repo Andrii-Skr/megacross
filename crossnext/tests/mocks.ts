@@ -13,6 +13,7 @@ export const prisma = {
   $transaction: vi.fn(),
   $queryRaw: vi.fn(),
   $executeRawUnsafe: vi.fn(),
+  roleDb: { findUnique: vi.fn() },
   tag: {
     findMany: vi.fn(),
     create: vi.fn(),
@@ -38,6 +39,7 @@ export const prisma = {
     count: vi.fn(),
     findUnique: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
   },
   opred_v: {
     count: vi.fn(),
@@ -72,8 +74,18 @@ export const prisma = {
     create: vi.fn(),
     delete: vi.fn(),
   },
+  scanwordDefinitionImage: {
+    findMany: vi.fn(),
+    findUnique: vi.fn(),
+    upsert: vi.fn(),
+    deleteMany: vi.fn(),
+  },
   issue: {
     count: vi.fn(),
+    findFirst: vi.fn(),
+  },
+  scanwordFillJob: {
+    findFirst: vi.fn(),
   },
   scanwordTemplateGenerationJob: {
     findFirst: vi.fn(),
@@ -98,7 +110,7 @@ export function setAuthed(user: { id?: string; role?: string } | null) {
 export function resetMocks() {
   getServerSession.mockReset();
   // default to authed admin unless tests override
-  setAuthed({ id: "u-test" });
+  setAuthed({ id: "1" });
   for (const k of Object.keys(prisma) as (keyof typeof prisma)[]) {
     const entry = prisma[k] as Record<string, unknown> & {
       mockReset?: () => void;
@@ -114,5 +126,25 @@ export function resetMocks() {
       }
     }
   }
+  const adminPermissions = [
+    "admin:access",
+    "pending:review",
+    "dictionary:write",
+    "tags:admin",
+    "tags:write",
+    "stats:admin",
+  ];
+  const permissionsByRole: Record<string, string[]> = {
+    ADMIN: adminPermissions,
+    CHIEF_EDITOR_PLUS: adminPermissions,
+    CHIEF_EDITOR: adminPermissions,
+    EDITOR: ["dictionary:write", "tags:write"],
+    MANAGER: ["pending:review"],
+    USER: [],
+  };
+  prisma.roleDb.findUnique.mockImplementation(async ({ where }: { where: { code: string } }) => ({
+    permissions: (permissionsByRole[where.code] ?? []).map((code) => ({ permission: { code } })),
+  }));
   prisma.scanwordWordImage.findMany.mockResolvedValue([]);
+  prisma.scanwordDefinitionImage.findMany.mockResolvedValue([]);
 }

@@ -1,23 +1,15 @@
 import { NextRequest } from "next/server";
-import type { JWT } from "next-auth/jwt";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next-intl/middleware", () => ({
   __esModule: true,
   default: () => () => null, // no-op intl handling for tests
 }));
 
-vi.mock("next-auth/jwt", async (orig) => {
-  const actual = await orig();
-  return {
-    __esModule: true,
-    ...actual,
-    getToken: vi.fn(),
-  };
-});
+const { validatedSession } = vi.hoisted(() => ({ validatedSession: vi.fn() }));
+vi.mock("@/lib/authSession", () => ({ getValidatedSessionToken: validatedSession }));
 
 let proxy: typeof import("@/proxy").proxy;
-let getTokenMock: ReturnType<typeof vi.fn>;
 
 describe("proxy auth status", () => {
   beforeEach(async () => {
@@ -26,27 +18,20 @@ describe("proxy auth status", () => {
     process.env.CSP_REPORT_ONLY = "0";
     process.env.CSP_REPORT_LOG = "0";
     vi.resetModules();
-    const mod = await import("@/proxy");
-    proxy = mod.proxy;
-    const { getToken } = await import("next-auth/jwt");
-    getTokenMock = getToken as unknown as ReturnType<typeof vi.fn>;
-    vi.clearAllMocks();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
+    ({ proxy } = await import("@/proxy"));
+    validatedSession.mockReset().mockResolvedValue(null);
   });
 
   const makeRequest = (path: string) => new NextRequest(`http://localhost${path}`);
 
   it("redirects unauthenticated users to sign-in", async () => {
-    getTokenMock.mockResolvedValue(null);
+    validatedSession.mockResolvedValue(null);
     const res = await proxy(makeRequest("/ru/admin"));
     expect(res.headers.get("location")).toContain("/ru/auth/sign-in");
   });
 
   it.each(["ru", "uk", "en"])("forwards the URL locale %s for missing pages", async (locale) => {
-    getTokenMock.mockResolvedValue({ role: "USER", isDeleted: false } as JWT);
+    validatedSession.mockResolvedValue({ role: "USER", isDeleted: false });
     const req = new NextRequest(`http://localhost/${locale}/dashboard/publication-issue-mappings`, {
       headers: { "X-NEXT-INTL-LOCALE": "wrong-locale" },
     });
@@ -55,40 +40,51 @@ describe("proxy auth status", () => {
     expect(res.headers.get("x-middleware-request-x-next-intl-locale")).toBe(locale);
   });
 
-  it("allows when status endpoint confirms role", async () => {
-    getTokenMock.mockResolvedValue({ id: 1, role: "USER", isDeleted: false } as JWT);
-    const fetchMock = vi
-      .spyOn(global, "fetch" as never)
-      .mockResolvedValue(new Response(JSON.stringify({ role: "USER", isDeleted: false }), { status: 200 }));
-    const res = await proxy(makeRequest("/ru/admin"));
-    expect(res.headers.get("location")).toBeNull();
-    expect(fetchMock).toHaveBeenCalled();
-  });
-
-  it("redirects when status endpoint reports deleted", async () => {
-    getTokenMock.mockResolvedValue({ id: 1, role: "USER", isDeleted: false } as JWT);
-    vi.spyOn(global, "fetch" as never).mockResolvedValue(
-      new Response(JSON.stringify({ role: "USER", isDeleted: true }), { status: 200 }),
-    );
-    const res = await proxy(makeRequest("/ru/admin"));
-    expect(res.headers.get("location")).toContain("/ru/auth/sign-in");
-  });
-
-  it("fails open with cached allow when status endpoint errors", async () => {
-    getTokenMock.mockResolvedValue({ id: 1, role: "USER", isDeleted: false } as JWT);
-    const fetchMock = vi.spyOn(global, "fetch" as never);
-    // First call seeds cache with allow
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ role: "USER", isDeleted: false }), { status: 200 }));
+  it("revalidates account security on each protected request", async () => {
+    validatedSession.mockResolvedValueOnce({ id: "1", role: "USER" });
     const first = await proxy(makeRequest("/ru/admin"));
-    expect(first.headers.get("location")).toBeNull();
-    // Second call simulates status API failure; should rely on cache and allow
-    fetchMock.mockRejectedValueOnce(new Error("unreachable"));
     const second = await proxy(makeRequest("/ru/admin"));
-    expect(second.headers.get("location")).toBeNull();
+    expect(first.headers.get("location")).toBeNull();
+    expect(second.headers.get("location")).toContain("/ru/auth/sign-in");
+    expect(validatedSession).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    "/uk/admin",
+    "/uk/admin/pending",
+    "/uk/pending",
+    "/uk/template-generator",
+  ])("redirects scanword authors from %s", async (path) => {
+    validatedSession.mockResolvedValue({ id: "41", role: "SCANWORDIST" });
+    const response = await proxy(makeRequest(path));
+    expect(new URL(response.headers.get("location") ?? "").pathname).toBe("/uk/scanwords");
+  });
+
+  it.each([
+    "/uk/scanwords",
+    "/uk/dictionary",
+    "/uk/profile/security",
+  ])("allows scanword authors to open %s", async (path) => {
+    validatedSession.mockResolvedValue({ id: "41", role: "SCANWORDIST" });
+    expect((await proxy(makeRequest(path))).headers.get("location")).toBeNull();
+  });
+
+  it("preserves the localized callback and clears invalid session cookie chunks", async () => {
+    const request = new NextRequest("http://localhost/uk/scanwords?issue=4", {
+      headers: { cookie: "crossnext.session-token.0=a; crossnext.session-token.1=b" },
+    });
+    const response = await proxy(request);
+    expect(new URL(response.headers.get("location") ?? "").searchParams.get("callbackUrl")).toBe(
+      "/uk/scanwords?issue=4",
+    );
+    expect(response.cookies.getAll().map(({ name }) => name)).toEqual([
+      "crossnext.session-token.0",
+      "crossnext.session-token.1",
+    ]);
   });
 
   it("sets per-request CSP nonce", async () => {
-    getTokenMock.mockResolvedValue(null);
+    validatedSession.mockResolvedValue(null);
     const first = await proxy(makeRequest("/ru/auth/sign-in"));
     const second = await proxy(makeRequest("/ru/auth/sign-in"));
     const firstCsp = first.headers.get("content-security-policy");
@@ -108,7 +104,7 @@ describe("proxy auth status", () => {
   });
 
   it("adds CSP reporting headers", async () => {
-    getTokenMock.mockResolvedValue(null);
+    validatedSession.mockResolvedValue(null);
     const res = await proxy(makeRequest("/ru/auth/sign-in"));
     const csp = res.headers.get("content-security-policy");
     expect(csp).toContain("report-uri http://localhost/api/security/csp-report");
@@ -122,9 +118,7 @@ describe("proxy auth status", () => {
     vi.resetModules();
     const mod = await import("@/proxy");
     proxy = mod.proxy;
-    const { getToken } = await import("next-auth/jwt");
-    getTokenMock = getToken as unknown as ReturnType<typeof vi.fn>;
-    getTokenMock.mockResolvedValue(null);
+    validatedSession.mockResolvedValue(null);
 
     const res = await proxy(makeRequest("/ru/auth/sign-in"));
     expect(res.headers.get("content-security-policy")).toBeNull();
@@ -135,7 +129,7 @@ describe("proxy auth status", () => {
   });
 
   it("does not forward next-router-state-tree request header", async () => {
-    getTokenMock.mockResolvedValue(null);
+    validatedSession.mockResolvedValue(null);
     const req = new NextRequest("http://localhost/ru/auth/sign-in", {
       headers: {
         rsc: "1",

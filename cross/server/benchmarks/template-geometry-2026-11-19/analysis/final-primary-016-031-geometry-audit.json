@@ -1,0 +1,743 @@
+{
+  "generatedUtc": "2026-11-19T01:26:38.084044+00:00",
+  "scope": "Completed primary cohorts 016–023 and 024–031; engines audited separately; same-seed repeats excluded from all cross-seed geometry comparisons. No new generation/timing/bootstrap.",
+  "inputs": [
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-016-023.jsonl",
+      "sha256": "d86b59721785c54e570daf3ad95eb0992ce2bff55c64782989439ed1250b656e",
+      "seeds": [
+        "geometry-31x23-16",
+        "geometry-31x23-17",
+        "geometry-31x23-18",
+        "geometry-31x23-19",
+        "geometry-31x23-20",
+        "geometry-31x23-21",
+        "geometry-31x23-22",
+        "geometry-31x23-23"
+      ],
+      "repeats": 2,
+      "samples": 32
+    },
+    {
+      "file": "/tmp/megacross-grid-20261118/results/final-primary-024-031.jsonl",
+      "sha256": "ab55e8da6fd33a279fb14b7d72ee346a14621f51c28a3e058c637a8be18a71a4",
+      "seeds": [
+        "geometry-31x23-24",
+        "geometry-31x23-25",
+        "geometry-31x23-26",
+        "geometry-31x23-27",
+        "geometry-31x23-28",
+        "geometry-31x23-29",
+        "geometry-31x23-30",
+        "geometry-31x23-31"
+      ],
+      "repeats": 2,
+      "samples": 32
+    }
+  ],
+  "method": "Exact integer bitset Jaccard over all four rectangular reflections of ordinary 23x31 clue masks, equivalent to geometryDistance for #/* fingerprints.",
+  "errors": [],
+  "passed": true,
+  "engines": [
+    {
+      "engine": "baseline",
+      "samples": 32,
+      "distinctSeeds": 16,
+      "gridsIncludingSameSeedRepeats": 128,
+      "gridsAfterExcludingSameSeedRepeats": 64,
+      "repeatChecks": [
+        {
+          "seed": "geometry-31x23-16",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-17",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-18",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-19",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-20",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-21",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-22",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-23",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-24",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-25",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-26",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-27",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-28",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-29",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-30",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-31",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        }
+      ],
+      "allRepeatSignaturesEqual": true,
+      "withinPackagePairsCheckedIncludingRepeats": 192,
+      "minimumWithinPackageDistance": 0.6867924528301886,
+      "crossSeedPairsCheckedExcludingSameSeedRepeats": 1920,
+      "minimumCrossSeedDistance": 0.5850622406639004,
+      "crossSeedPairsBelow012": 0,
+      "duplicateFingerprintsAcrossDifferentSeeds": [],
+      "duplicateFshHashesAcrossDifferentSeeds": [],
+      "nearestCrossSeedPairs": [
+        {
+          "left": {
+            "seed": "geometry-31x23-22",
+            "ordinal": 1
+          },
+          "right": {
+            "seed": "geometry-31x23-26",
+            "ordinal": 4
+          },
+          "distance": 0.5850622406639004
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-23",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-26",
+            "ordinal": 3
+          },
+          "distance": 0.623015873015873
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-22",
+            "ordinal": 2
+          },
+          "right": {
+            "seed": "geometry-31x23-30",
+            "ordinal": 3
+          },
+          "distance": 0.63003663003663
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-19",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-24",
+            "ordinal": 4
+          },
+          "distance": 0.6468253968253969
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-23",
+            "ordinal": 1
+          },
+          "right": {
+            "seed": "geometry-31x23-26",
+            "ordinal": 3
+          },
+          "distance": 0.6603053435114504
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-25",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-28",
+            "ordinal": 2
+          },
+          "distance": 0.6617100371747212
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-17",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-29",
+            "ordinal": 2
+          },
+          "distance": 0.6834532374100719
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-17",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-21",
+            "ordinal": 4
+          },
+          "distance": 0.6925795053003534
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-17",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-18",
+            "ordinal": 4
+          },
+          "distance": 0.704225352112676
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-19",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-31",
+            "ordinal": 2
+          },
+          "distance": 0.7049808429118773
+        }
+      ],
+      "qualityScore": {
+        "min": 0.2902332762526364,
+        "max": 0.6912635761730543,
+        "mean": 0.48956732767329375,
+        "median": 0.48153752955970264
+      },
+      "numericMetricSummary": {
+        "slotCount": {
+          "min": 166,
+          "max": 187,
+          "mean": 175.9375
+        },
+        "intersections": {
+          "min": 412,
+          "max": 454,
+          "mean": 432.640625
+        },
+        "averageIntersections": {
+          "min": 4.406417112299465,
+          "max": 5.389221556886228,
+          "mean": 4.923034229433001
+        },
+        "regionalRepairCount": {
+          "min": 0,
+          "max": 2,
+          "mean": 0.375
+        },
+        "qualityVersion": {
+          "min": 3,
+          "max": 3,
+          "mean": 3
+        },
+        "edgeDirectionPenalty": {
+          "min": 0,
+          "max": 0.3055555555555556,
+          "mean": 0.045050580206830206
+        },
+        "edgeDirectionDeficit": {
+          "min": 0,
+          "max": 0,
+          "mean": 0
+        },
+        "topEdgeAlongWords": {
+          "min": 1,
+          "max": 4,
+          "mean": 2.265625
+        },
+        "leftEdgeAlongWords": {
+          "min": 1,
+          "max": 3,
+          "mean": 1.8125
+        },
+        "lengthDeviation": {
+          "min": 0.11981398788916586,
+          "max": 0.39392210726959437,
+          "mean": 0.24762911540670174
+        },
+        "isolatedClueShare": {
+          "min": 0.15,
+          "max": 0.4147727272727273,
+          "mean": 0.23975502983151215
+        },
+        "doubleArrowCount": {
+          "min": 6,
+          "max": 7,
+          "mean": 6.0625
+        },
+        "spatialImbalance": {
+          "min": 0.026169832972077,
+          "max": 0.07941693892937926,
+          "mean": 0.04743089592274936
+        },
+        "pictureImbalance": {
+          "min": 0,
+          "max": 0,
+          "mean": 0
+        },
+        "repetition": {
+          "min": 0,
+          "max": 0.46503601440576225,
+          "mean": 0.18590303126606678
+        },
+        "bottleneckShare": {
+          "min": 0,
+          "max": 0.005714285714285714,
+          "mean": 8.928571428571429e-05
+        },
+        "qualityScore": {
+          "min": 0.2902332762526364,
+          "max": 0.6912635761730543,
+          "mean": 0.48956732767329375
+        }
+      }
+    },
+    {
+      "engine": "candidate",
+      "samples": 32,
+      "distinctSeeds": 16,
+      "gridsIncludingSameSeedRepeats": 128,
+      "gridsAfterExcludingSameSeedRepeats": 64,
+      "repeatChecks": [
+        {
+          "seed": "geometry-31x23-16",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-17",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-18",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-19",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-20",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-21",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-22",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-23",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-24",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-25",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-26",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-27",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-28",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-29",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-30",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        },
+        {
+          "seed": "geometry-31x23-31",
+          "repeats": [
+            0,
+            1
+          ],
+          "sameOrderedGridsMetricsRngDiagnostics": true
+        }
+      ],
+      "allRepeatSignaturesEqual": true,
+      "withinPackagePairsCheckedIncludingRepeats": 192,
+      "minimumWithinPackageDistance": 0.6867924528301886,
+      "crossSeedPairsCheckedExcludingSameSeedRepeats": 1920,
+      "minimumCrossSeedDistance": 0.5850622406639004,
+      "crossSeedPairsBelow012": 0,
+      "duplicateFingerprintsAcrossDifferentSeeds": [],
+      "duplicateFshHashesAcrossDifferentSeeds": [],
+      "nearestCrossSeedPairs": [
+        {
+          "left": {
+            "seed": "geometry-31x23-22",
+            "ordinal": 1
+          },
+          "right": {
+            "seed": "geometry-31x23-26",
+            "ordinal": 4
+          },
+          "distance": 0.5850622406639004
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-23",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-26",
+            "ordinal": 3
+          },
+          "distance": 0.623015873015873
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-22",
+            "ordinal": 2
+          },
+          "right": {
+            "seed": "geometry-31x23-30",
+            "ordinal": 3
+          },
+          "distance": 0.63003663003663
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-19",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-24",
+            "ordinal": 4
+          },
+          "distance": 0.6468253968253969
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-23",
+            "ordinal": 1
+          },
+          "right": {
+            "seed": "geometry-31x23-26",
+            "ordinal": 3
+          },
+          "distance": 0.6603053435114504
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-25",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-28",
+            "ordinal": 2
+          },
+          "distance": 0.6617100371747212
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-17",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-29",
+            "ordinal": 2
+          },
+          "distance": 0.6834532374100719
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-17",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-21",
+            "ordinal": 4
+          },
+          "distance": 0.6925795053003534
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-17",
+            "ordinal": 4
+          },
+          "right": {
+            "seed": "geometry-31x23-18",
+            "ordinal": 4
+          },
+          "distance": 0.704225352112676
+        },
+        {
+          "left": {
+            "seed": "geometry-31x23-19",
+            "ordinal": 3
+          },
+          "right": {
+            "seed": "geometry-31x23-31",
+            "ordinal": 2
+          },
+          "distance": 0.7049808429118773
+        }
+      ],
+      "qualityScore": {
+        "min": 0.2902332762526364,
+        "max": 0.6912635761730543,
+        "mean": 0.48956732767329375,
+        "median": 0.48153752955970264
+      },
+      "numericMetricSummary": {
+        "slotCount": {
+          "min": 166,
+          "max": 187,
+          "mean": 175.9375
+        },
+        "intersections": {
+          "min": 412,
+          "max": 454,
+          "mean": 432.640625
+        },
+        "averageIntersections": {
+          "min": 4.406417112299465,
+          "max": 5.389221556886228,
+          "mean": 4.923034229433001
+        },
+        "regionalRepairCount": {
+          "min": 0,
+          "max": 2,
+          "mean": 0.375
+        },
+        "qualityVersion": {
+          "min": 3,
+          "max": 3,
+          "mean": 3
+        },
+        "edgeDirectionPenalty": {
+          "min": 0,
+          "max": 0.3055555555555556,
+          "mean": 0.045050580206830206
+        },
+        "edgeDirectionDeficit": {
+          "min": 0,
+          "max": 0,
+          "mean": 0
+        },
+        "topEdgeAlongWords": {
+          "min": 1,
+          "max": 4,
+          "mean": 2.265625
+        },
+        "leftEdgeAlongWords": {
+          "min": 1,
+          "max": 3,
+          "mean": 1.8125
+        },
+        "lengthDeviation": {
+          "min": 0.11981398788916586,
+          "max": 0.39392210726959437,
+          "mean": 0.24762911540670174
+        },
+        "isolatedClueShare": {
+          "min": 0.15,
+          "max": 0.4147727272727273,
+          "mean": 0.23975502983151215
+        },
+        "doubleArrowCount": {
+          "min": 6,
+          "max": 7,
+          "mean": 6.0625
+        },
+        "spatialImbalance": {
+          "min": 0.026169832972077,
+          "max": 0.07941693892937926,
+          "mean": 0.04743089592274936
+        },
+        "pictureImbalance": {
+          "min": 0,
+          "max": 0,
+          "mean": 0
+        },
+        "repetition": {
+          "min": 0,
+          "max": 0.46503601440576225,
+          "mean": 0.18590303126606678
+        },
+        "bottleneckShare": {
+          "min": 0,
+          "max": 0.005714285714285714,
+          "mean": 8.928571428571429e-05
+        },
+        "qualityScore": {
+          "min": 0.2902332762526364,
+          "max": 0.6912635761730543,
+          "mean": 0.48956732767329375
+        }
+      }
+    }
+  ]
+}

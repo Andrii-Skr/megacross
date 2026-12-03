@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getToken } from "next-auth/jwt";
 import createMiddleware from "next-intl/middleware";
-import { allSessionCookieNames, sessionCookieName, useSecureCookies } from "@/lib/authCookies";
+import { allSessionCookieNames } from "@/lib/authCookies";
+import {
+  getValidatedSessionToken,
+  SessionValidationUnavailableError,
+  sessionUnavailableResponse,
+} from "@/lib/authSession";
 import { env } from "@/lib/env";
+import { isScanwordist } from "@/lib/roles";
 
 const locales = ["ru", "en", "uk"] as const;
 const defaultLocale = "ru" as const;
@@ -45,24 +50,6 @@ function buildCsp(nonce: string, reportUri: string | null): string {
   ].join("; ");
 }
 
-type StatusCacheEntry = { role: string | null; isDeleted: boolean; expiresAt: number };
-const STATUS_TTL_MS = 30_000;
-const statusCache = new Map<number, StatusCacheEntry>();
-
-const getCachedStatus = (id: number) => {
-  const entry = statusCache.get(id);
-  if (!entry) return null;
-  if (Date.now() > entry.expiresAt) {
-    statusCache.delete(id);
-    return null;
-  }
-  return entry;
-};
-
-const setCachedStatus = (id: number, role: string | null, isDeleted: boolean) => {
-  statusCache.set(id, { role, isDeleted, expiresAt: Date.now() + STATUS_TTL_MS });
-};
-
 export async function proxy(req: NextRequest) {
   const nonce = createNonce();
   const requestHeaders = new Headers(req.headers);
@@ -78,18 +65,6 @@ export async function proxy(req: NextRequest) {
   requestHeaders.delete("Content-Security-Policy-Report-Only");
   requestHeaders.set(shouldUseReportOnly ? "Content-Security-Policy-Report-Only" : "Content-Security-Policy", csp);
 
-  // Auth gating for all non-auth pages (supports locale prefix)
-  const token = await getToken({
-    req,
-    secret: env.NEXTAUTH_SECRET,
-    cookieName: sessionCookieName,
-    secureCookie: useSecureCookies,
-  });
-  const tokenObj = token as Record<string, unknown> | null;
-  const isDeleted = Boolean(tokenObj?.isDeleted);
-  const role = typeof tokenObj?.role === "string" ? (tokenObj.role as string) : null;
-  const idRaw = tokenObj?.id;
-  const userId = typeof idRaw === "string" ? Number(idRaw) : typeof idRaw === "number" ? idRaw : NaN;
   const { pathname } = req.nextUrl;
   const segments = pathname.split("/").filter(Boolean);
   const maybeLocale = segments[0];
@@ -97,64 +72,36 @@ export async function proxy(req: NextRequest) {
   if (hasLocale) requestHeaders.set("X-NEXT-INTL-LOCALE", maybeLocale);
   const restPath = hasLocale ? `/${segments.slice(1).join("/")}` : pathname;
 
-  const isAuthRoute = restPath.startsWith("/auth");
+  const isAuthRoute = restPath === "/auth" || restPath.startsWith("/auth/");
 
   const buildRedirect = () => {
     const currentLocale = hasLocale ? (maybeLocale as typeof defaultLocale) : defaultLocale;
-    const url = new URL(`/${currentLocale}/auth/sign-in`, req.url);
-    url.searchParams.set("callbackUrl", pathname);
+    const url = new URL(`/${currentLocale}/auth/sign-in`, env.NEXTAUTH_URL);
+    url.searchParams.set("callbackUrl", pathname + req.nextUrl.search);
     const res = NextResponse.redirect(url);
-    for (const name of allSessionCookieNames) {
-      res.cookies.delete(name);
+    for (const { name } of req.cookies.getAll()) {
+      if (allSessionCookieNames.some((base) => name === base || name.startsWith(`${base}.`))) {
+        res.cookies.set(name, "", { httpOnly: true, maxAge: 0, path: "/", secure: name.startsWith("__Secure-") });
+      }
     }
+    res.headers.set("Cache-Control", "private, no-store");
     return res;
   };
 
-  // If not authenticated and trying to access any non-auth page, redirect to sign-in
-  if (!token && !isAuthRoute) {
-    return buildRedirect();
-  }
-
-  // If token помечен как удалённым/без роли — принудительный редирект на вход
-  if (!isAuthRoute && (isDeleted || !role)) {
-    return buildRedirect();
-  }
-
-  // Дополнительная проверка статуса по БД (быстрая ревокация при смене роли/бане)
-  if (!isAuthRoute && role && Number.isFinite(userId)) {
-    const cached = getCachedStatus(userId);
-    if (cached) {
-      if (cached.isDeleted || cached.role !== role) return buildRedirect();
-    }
-
+  if (!isAuthRoute) {
     try {
-      const origin = req.nextUrl.origin;
-      const url = `${origin}/api/auth/status`;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2_000);
-      const res = await fetch(url, {
-        headers: { cookie: req.headers.get("cookie") ?? "" },
-        cache: "no-store",
-        credentials: "include",
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (!res.ok) {
-        if (cached) {
-          if (cached.isDeleted || cached.role !== role) return buildRedirect();
-        }
-      } else {
-        const data = (await res.json()) as { isDeleted?: boolean; role?: string | null };
-        setCachedStatus(userId, data.role ?? null, Boolean(data.isDeleted));
-        if (data.isDeleted || !data.role || data.role !== role) {
-          return buildRedirect();
-        }
+      const session = await getValidatedSessionToken(req);
+      if (!session) return buildRedirect();
+      const section = segments[hasLocale ? 1 : 0];
+      if (isScanwordist(session.role) && ["admin", "pending", "template-generator"].includes(section)) {
+        const locale = hasLocale ? maybeLocale : defaultLocale;
+        const res = NextResponse.redirect(new URL(`/${locale}/scanwords`, env.NEXTAUTH_URL));
+        res.headers.set("Cache-Control", "private, no-store");
+        return res;
       }
-    } catch {
-      if (cached) {
-        if (cached.isDeleted || cached.role !== role) return buildRedirect();
-      }
-      // Fail-open on transient errors to avoid redirect loops
+    } catch (error) {
+      if (error instanceof SessionValidationUnavailableError) return sessionUnavailableResponse();
+      throw error;
     }
   }
 

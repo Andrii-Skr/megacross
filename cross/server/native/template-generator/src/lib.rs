@@ -2,6 +2,7 @@ mod geometry;
 mod matching;
 mod model;
 mod quality;
+mod refine;
 mod repair;
 mod search;
 mod topology;
@@ -49,18 +50,39 @@ mod bindings {
             }
         }
     }
+    fn generation_flag(control_id: u32) -> napi::Result<Arc<AtomicBool>> {
+        controls()
+            .lock()
+            .map_err(|_| napi::Error::from_reason("generation control lock poisoned"))?
+            .get(&control_id)
+            .cloned()
+            .ok_or_else(|| napi::Error::from_reason("generation cancelled"))
+    }
+    #[napi]
+    pub fn refine_template(
+        input_json: String,
+        control_id: u32,
+        max_ms: f64,
+    ) -> napi::Result<String> {
+        if !max_ms.is_finite() || max_ms <= 0.0 {
+            return Err(napi::Error::from_reason("invalid refinement deadline"));
+        }
+        let input = serde_json::from_str(&input_json)
+            .map_err(|e| napi::Error::from_reason(format!("invalid refinement input: {e}")))?;
+        let flag = generation_flag(control_id)?;
+        if flag.load(Ordering::Relaxed) {
+            return Err(napi::Error::from_reason("generation cancelled"));
+        }
+        let control = model::Control::new(flag, Some(max_ms));
+        let output = refine::refine(input, &control).map_err(napi::Error::from_reason)?;
+        serde_json::to_string(&output).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
     #[napi]
     pub fn generate_template(input_json: String, control_id: u32) -> napi::Result<String> {
         let input: model::Input = serde_json::from_str(&input_json)
             .map_err(|e| napi::Error::from_reason(format!("invalid template input: {e}")))?;
         input.validate().map_err(napi::Error::from_reason)?;
-        let flag = controls()
-            .lock()
-            .map_err(|_| napi::Error::from_reason("generation control lock poisoned"))?
-            .get(&control_id)
-            .cloned()
-            .ok_or_else(|| napi::Error::from_reason("generation cancelled"))?;
-        let control = model::Control::new(flag, input.max_ms);
+        let control = model::Control::new(generation_flag(control_id)?, input.max_ms);
         let output = search::generate(&input, &control);
         serde_json::to_string(&output).map_err(|e| napi::Error::from_reason(e.to_string()))
     }

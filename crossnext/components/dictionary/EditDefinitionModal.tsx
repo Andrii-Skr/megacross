@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
+import { DefinitionImageGallery } from "@/components/dictionary/DefinitionImageGallery";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EndDateSelect } from "@/components/ui/end-date-select";
@@ -167,7 +168,10 @@ export function EditDefinitionModal({
         onOpenChange(v);
       }}
     >
-      <DialogContent className="sm:max-w-[600px]" aria-describedby={undefined}>
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[600px]"
+        aria-describedby={undefined}
+      >
         <DialogHeader>
           <DialogTitle>{t("editDefinition")}</DialogTitle>
         </DialogHeader>
@@ -235,6 +239,7 @@ export function EditDefinitionModal({
             </div>
           )}
         </div>
+        {open && !pendingOnly && defId && <DefinitionImageGallery key={defId} definitionId={defId} />}
         <DialogFooter className="hidden sm:flex">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t("cancel")}

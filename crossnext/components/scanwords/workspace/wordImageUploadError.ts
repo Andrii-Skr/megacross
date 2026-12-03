@@ -2,6 +2,19 @@ type TranslationValues = Record<string, string | number>;
 
 type Translate = (key: string, values?: TranslationValues) => string;
 
+const generationErrorKeys: Record<string, string> = {
+  AI_NOT_CONFIGURED: "scanwordsReviewImageAiNotConfigured",
+  AI_RATE_LIMITED: "scanwordsReviewImageRateLimited",
+  AI_IMAGE_TIMEOUT: "scanwordsReviewImageTimeout",
+  AI_IMAGE_REJECTED: "scanwordsReviewImageRejected",
+};
+
+export function formatWordImageGenerationError(status: number, errorCode: string | undefined, t: Translate) {
+  if (status === 403) return t("forbidden");
+  if (errorCode === "DEFINITION_NOT_FOUND") return t("scanwordsReviewImageDefinitionUnavailable");
+  return t(generationErrorKeys[errorCode ?? ""] ?? "scanwordsReviewImageGenerateError");
+}
+
 export type WordImageUploadErrorPayload = {
   errorCode?: string;
   details?: {
@@ -23,6 +36,8 @@ export function formatWordImageUploadError(
   fallbackKey: string,
 ): string {
   const details = payload.details;
+  if (payload.errorCode === "FORBIDDEN" || payload.errorCode === "UNAUTHORIZED") return t("forbidden");
+  if (payload.errorCode === "DEFINITION_NOT_FOUND") return t("scanwordsReviewImageDefinitionUnavailable");
   if (
     payload.errorCode === "UPLOAD_IMAGE_BAD_RATIO" &&
     isPositiveNumber(details?.imageWidth) &&

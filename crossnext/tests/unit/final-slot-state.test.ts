@@ -24,7 +24,7 @@ const template = { key: "t", name: "1", grid: { rows: 1, cols: 3, data: ["***"] 
 describe("final slot image selection", () => {
   it("preserves the reviewed image when an override omits imageId", () => {
     const result = buildFinalSlotState(template, slot, { slotId: 1, definition: "Кошка" });
-    expect(result.state.imageId).toBe(30n);
+    expect(result.state.imageId).toBe("30");
     expect(result.errors).toEqual([]);
   });
   it("honors explicit image removal", () => {

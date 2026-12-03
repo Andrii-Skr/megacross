@@ -30,7 +30,7 @@ type Page = {
   totalDefs: number;
 };
 
-export function WordList() {
+export function WordList({ readOnly }: { readOnly: boolean }) {
   const t = useTranslations();
   const f = useFormatter();
   const { data: session } = useSession();
@@ -65,7 +65,7 @@ export function WordList() {
   const [selectAllAcrossFilter, setSelectAllAcrossFilter] = useState(false);
   const [applyingTags, setApplyingTags] = useState(false);
   const role = (session?.user as { role?: string | null } | undefined)?.role ?? null;
-  const canUseBulkTags = canAdminTags(role);
+  const canUseBulkTags = !readOnly && canAdminTags(role);
   const key = useMemo(
     () => ["dictionary", filters, dictLang, bulkTagging ? "bulk-tags" : "default"] as const,
     [filters, dictLang, bulkTagging],
@@ -355,6 +355,7 @@ export function WordList() {
             bulkApplyDisabled={!bulkTags.length || totalSelectedForBulk === 0 || applyingTags}
             bulkApplyPending={applyingTags}
             canUseBulkTags={canUseBulkTags}
+            canCreateTags={!readOnly}
           />
         </div>
 
@@ -387,7 +388,7 @@ export function WordList() {
                   defSortDir={filters.defSortDir}
                   onToggleWordSort={toggleWordSort}
                   onToggleDefSort={toggleDefSort}
-                  onOpenNewWord={() => setOpenNewWord(true)}
+                  onOpenNewWord={readOnly ? undefined : () => setOpenNewWord(true)}
                   bulkMode={bulkTagging}
                   allSelected={allVisibleChecked}
                   someSelected={someVisibleChecked}
@@ -438,6 +439,7 @@ export function WordList() {
                     <WordRow
                       key={w.id}
                       word={w}
+                      readOnly={readOnly}
                       onEditWordStart={(current) => startEditWord(w.id, current)}
                       onEditDefStart={(defId, current, difficulty, endDate) =>
                         startEditDef(defId, current, difficulty ?? null, endDate ?? null)
@@ -472,43 +474,47 @@ export function WordList() {
         </div>
       </div>
 
-      <NewWordModal open={openNewWord} onOpenChange={setOpenNewWord} />
-      <EditWordModal
-        open={!!editWord}
-        onOpenChange={(v) => !v && setEditWord(null)}
-        wordId={editWord?.id ?? ""}
-        initialValue={editWord?.text ?? ""}
-        initialIsImageable={items.find((word) => word.id === editWord?.id)?.isImageable ?? false}
-        onSaved={async () => {
-          incrementPending({ words: 1, descriptions: 0 });
-          toast.success(t("wordChangeQueued"));
-          await query.refetch({ cancelRefetch: true });
-        }}
-      />
-      <EditDefinitionModal
-        open={!!editDef}
-        onOpenChange={(v) => !v && setEditDef(null)}
-        defId={editDef?.id ?? ""}
-        initialValue={editDef?.text ?? ""}
-        initialDifficulty={editDef?.difficulty ?? null}
-        initialEndDate={editDef?.endDate ?? null}
-        onSaved={async ({ pendingCreated }) => {
-          if (pendingCreated) {
-            incrementPending({ words: 1, descriptions: 1 });
-            toast.success(t("definitionChangeQueued"));
-          } else {
-            toast.success(t("definitionUpdated"));
-          }
-          await query.refetch({ cancelRefetch: true });
-        }}
-      />
-      <ConfirmDeleteDialog
-        open={!!confirm}
-        type={confirm?.type}
-        onOpenChange={(v) => !v && setConfirm(null)}
-        onConfirm={confirmDelete}
-        deleting={deleting}
-      />
+      {!readOnly && (
+        <>
+          <NewWordModal open={openNewWord} onOpenChange={setOpenNewWord} />
+          <EditWordModal
+            open={!!editWord}
+            onOpenChange={(v) => !v && setEditWord(null)}
+            wordId={editWord?.id ?? ""}
+            initialValue={editWord?.text ?? ""}
+            initialIsImageable={items.find((word) => word.id === editWord?.id)?.isImageable ?? false}
+            onSaved={async () => {
+              incrementPending({ words: 1, descriptions: 0 });
+              toast.success(t("wordChangeQueued"));
+              await query.refetch({ cancelRefetch: true });
+            }}
+          />
+          <EditDefinitionModal
+            open={!!editDef}
+            onOpenChange={(v) => !v && setEditDef(null)}
+            defId={editDef?.id ?? ""}
+            initialValue={editDef?.text ?? ""}
+            initialDifficulty={editDef?.difficulty ?? null}
+            initialEndDate={editDef?.endDate ?? null}
+            onSaved={async ({ pendingCreated }) => {
+              if (pendingCreated) {
+                incrementPending({ words: 1, descriptions: 1 });
+                toast.success(t("definitionChangeQueued"));
+              } else {
+                toast.success(t("definitionUpdated"));
+              }
+              await query.refetch({ cancelRefetch: true });
+            }}
+          />
+          <ConfirmDeleteDialog
+            open={!!confirm}
+            type={confirm?.type}
+            onOpenChange={(v) => !v && setConfirm(null)}
+            onConfirm={confirmDelete}
+            deleting={deleting}
+          />
+        </>
+      )}
       <FilterTemplatesModal
         open={templatesOpen}
         onOpenChange={setTemplatesOpen}

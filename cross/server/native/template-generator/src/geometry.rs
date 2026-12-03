@@ -10,12 +10,14 @@ pub fn weighted_length(rng: &mut Rng, weights: Option<&BTreeMap<usize, f64>>) ->
     if weights.is_none() {
         return 3 + rng.int(5);
     }
-    let total: f64 = (3..=11).map(|n| weight(weights, n).max(0.0)).sum();
+    let total: f64 = (3..=MAX_ANSWER_LENGTH)
+        .map(|n| weight(weights, n).max(0.0))
+        .sum();
     if total <= 0.0 {
         return 3 + rng.int(5);
     }
     let mut cursor = rng.next() * total;
-    for n in 3..=11 {
+    for n in 3..=MAX_ANSWER_LENGTH {
         cursor -= weight(weights, n).max(0.0);
         if cursor <= 0.0 {
             return n;
@@ -25,6 +27,13 @@ pub fn weighted_length(rng: &mut Rng, weights: Option<&BTreeMap<usize, f64>>) ->
 }
 pub fn cutout(req: &Request, rng: &mut Rng) -> (Vec<bool>, String) {
     let (rows, cols) = (req.rows, req.cols);
+    let mut cells = vec![false; rows * cols];
+    if let Some(source_cells) = &req.cutout_cells {
+        for &[row, col] in source_cells {
+            cells[row * cols + col] = true;
+        }
+        return (cells, "fixed".into());
+    }
     let base = ((rows.min(cols) as f64 * 0.25).round() as usize).clamp(2, 6);
     let orient = rng.int(4);
     let preset = req.cutout_preset_id.as_str();
@@ -79,7 +88,6 @@ pub fn cutout(req: &Request, rng: &mut Rng) -> (Vec<bool>, String) {
             }
         }
     }
-    let mut cells = vec![false; rows * cols];
     for (r, c) in raw {
         let (rr, cc) =
             if ["center-window", "none", "edge-bite", "opposite-edge-bites"].contains(&preset) {
@@ -379,12 +387,28 @@ pub fn build(
     } else {
         back_slope
     };
-    let phase = rng.int(period);
+    // The separated clue cells produce long runs separated by orthogonal
+    // singletons. Each periodic interior has a connected crossing graph and
+    // admits distinct clue ownership before trimming the edges.
+    const STENCILS: &[(usize, usize, &[usize])] = &[
+        (8, 5, &[0, 2]),
+        (17, 13, &[0, 2, 8, 10]),
+        (19, 15, &[0, 2, 8, 10]),
+        (21, 16, &[0, 2, 4, 11, 13]),
+        (23, 17, &[0, 2, 4, 12, 14]),
+    ];
+    let stencil = matches!(
+        family,
+        "separated-pairs" | "photo-ranked" | "ranked-stencil"
+    )
+    .then(|| STENCILS[rng.int(STENCILS.len())]);
+    let phase = rng.int(stencil.map_or(period, |rule| rule.0));
+    let transpose = stencil.is_some() && rng.int(2) == 1;
     let top = boundary(req.cols, rng, w);
     let left = boundary(req.rows, rng, w);
     let rb: Vec<isize> = (0..req.rows.div_ceil(5))
         .map(|_| {
-            if family == "periodic" {
+            if family == "periodic" || stencil.is_some() {
                 0
             } else {
                 rng.int(3) as isize - 1
@@ -413,6 +437,13 @@ pub fn build(
                 top[c]
             } else if c == 0 {
                 left[r]
+            } else if let Some((period, slope, clues)) = stencil {
+                let (r, c) = if transpose { (c, r) } else { (r, c) };
+                if clues.contains(&((r + slope * c + phase) % period)) {
+                    CLUE
+                } else {
+                    LETTER
+                }
             } else if ((r + slope * c + phase) as isize + rb[r / 5] + cb[c / 5])
                 .rem_euclid(period as isize)
                 == 0
@@ -461,7 +492,7 @@ pub fn build(
     for r in 1..req.rows - 1 {
         for c in 1..req.cols - 1 {
             let i = r * req.cols + c;
-            if mask.cells[i] == CLUE && !photos[i] {
+            if stencil.is_none() && mask.cells[i] == CLUE && !photos[i] {
                 seeds.push(i);
             }
         }
@@ -526,7 +557,7 @@ pub fn build(
         orientation,
     })
 }
-pub fn recognize(mask: &Mask) -> Vec<Picture> {
+fn recognize(mask: &Mask, expected: &[Picture]) -> Vec<Picture> {
     let mut seen = vec![false; mask.cells.len()];
     let mut result = Vec::new();
     for root in 0..mask.cells.len() {
@@ -553,13 +584,19 @@ pub fn recognize(mask: &Mask) -> Vec<Picture> {
         let minc = cells.iter().map(|i| i % mask.cols).min().unwrap();
         let maxc = cells.iter().map(|i| i % mask.cols).max().unwrap();
         let (height, width) = (maxr - minr + 1, maxc - minc + 1);
-        if height >= 4 && width >= 4 && cells.len() == height * width {
-            result.push(Picture {
-                row: minr,
-                col: minc,
-                width,
-                height,
-            });
+        if cells.len() != height * width {
+            continue;
+        }
+        let picture = Picture {
+            row: minr,
+            col: minc,
+            width,
+            height,
+        };
+        // A 3×3 component only represents a photo at a requested location.
+        if (height >= 4 && width >= 4) || ((height, width) == (3, 3) && expected.contains(&picture))
+        {
+            result.push(picture);
         }
     }
     result.sort_by_key(|p| (p.row, p.col, p.width, p.height));
@@ -568,5 +605,5 @@ pub fn recognize(mask: &Mask) -> Vec<Picture> {
 pub fn same_pictures(mask: &Mask, pictures: &[Picture]) -> bool {
     let mut expected = pictures.to_vec();
     expected.sort_by_key(|p| (p.row, p.col, p.width, p.height));
-    recognize(mask) == expected
+    recognize(mask, &expected) == expected
 }

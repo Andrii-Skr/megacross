@@ -1,6 +1,11 @@
+import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { ScanwordsClient } from "@/components/scanwords/ScanwordsClient";
+import { hasPermissionAsync, Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
+import { requirePageSession } from "@/lib/requirePageSession";
+import { isScanwordist } from "@/lib/roles";
+import { canAccessScanwordWorkspace, scanwordIssueScope } from "@/lib/scanwordAccess";
 
 export const dynamic = "force-dynamic";
 
@@ -10,17 +15,23 @@ export async function generateMetadata() {
 }
 
 export default async function ScanwordsPage() {
-  const editions = await prisma.edition.findMany({
-    where: { deletedAt: null },
-    orderBy: { createdAt: "desc" },
-    include: {
-      issues: {
-        where: { deletedAt: null },
-        orderBy: { createdAt: "desc" },
-        include: { issueNumber: { select: { label: true } } },
+  const session = await requirePageSession("/scanwords");
+  if (!(await canAccessScanwordWorkspace(session.user.role))) notFound();
+  const isEditionAdmin = !isScanwordist(session.user.role);
+  const [editions, canWriteDictionary] = await Promise.all([
+    prisma.edition.findMany({
+      where: { deletedAt: null },
+      orderBy: { createdAt: "desc" },
+      include: {
+        issues: {
+          where: { ...scanwordIssueScope(session.user), deletedAt: null },
+          orderBy: { createdAt: "desc" },
+          include: { issueNumber: { select: { label: true } } },
+        },
       },
-    },
-  });
+    }),
+    isEditionAdmin && hasPermissionAsync(session.user.role, Permissions.DictionaryWrite),
+  ]);
 
   const mapped = editions.map((edition) => ({
     id: edition.id,
@@ -35,5 +46,14 @@ export default async function ScanwordsPage() {
     })),
   }));
 
-  return <ScanwordsClient editions={mapped} />;
+  return (
+    <ScanwordsClient
+      key={`${session.user.id}:${session.user.role}`}
+      editions={mapped}
+      canManageEditions={isEditionAdmin}
+      canCreateVectors={isEditionAdmin}
+      canWriteDictionary={canWriteDictionary}
+      selectionStorageKey={`scanwords:workspaceSelection:${session.user.id}`}
+    />
+  );
 }

@@ -10,9 +10,10 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/auth";
-import { hasPermissionAsync, Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
 import { replaceDirectory } from "@/lib/replaceDirectory";
+import { isScanwordist } from "@/lib/roles";
+import { canAccessScanwordIssue, canAccessScanwordWorkspace, parseScanwordId } from "@/lib/scanwordAccess";
 
 function error(status: number, message: string, errorCode: string) {
   return NextResponse.json({ success: false, message, errorCode }, { status });
@@ -73,21 +74,20 @@ async function getUploadBlocker(issueId: bigint): Promise<"running" | "review" |
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
-    const role = (session?.user as { role?: string | null } | null)?.role ?? null;
-    const allowed = await hasPermissionAsync(role, Permissions.DictionaryWrite);
-    if (!session || !allowed) {
+    if (!session?.user || !(await canAccessScanwordWorkspace(session.user.role))) {
       return error(session ? 403 : 401, "Unauthorized", "UPLOAD_UNAUTHORIZED");
     }
 
     const form = await req.formData();
     const issueIdRaw = form.get("issueId");
-    let issueId: bigint | null = null;
-    if (typeof issueIdRaw === "string" && issueIdRaw.trim().length > 0) {
-      try {
-        issueId = BigInt(issueIdRaw.trim());
-      } catch {
-        return error(400, "Invalid issueId", "UPLOAD_INVALID_ISSUE_ID");
-      }
+    const issueId = parseScanwordId(issueIdRaw);
+    const ownerOnly = isScanwordist(session.user.role);
+    const hasIssueId = typeof issueIdRaw === "string" && issueIdRaw.trim().length > 0;
+    if (issueId === null && (ownerOnly || hasIssueId)) {
+      return error(400, "Invalid issueId", "UPLOAD_INVALID_ISSUE_ID");
+    }
+    if (ownerOnly && issueId !== null && !(await canAccessScanwordIssue(session.user, issueId))) {
+      return error(403, "Forbidden", "UPLOAD_UNAUTHORIZED");
     }
     const incoming = form.getAll("files");
     const files = incoming.filter((f): f is File => f instanceof File);
@@ -133,6 +133,7 @@ export async function POST(req: Request) {
       const issue = await prisma.issue.findUnique({
         where: { id: issueId },
         select: {
+          storageById: true,
           edition: { select: { code: true } },
           issueNumber: { select: { label: true } },
         },
@@ -147,7 +148,12 @@ export async function POST(req: Request) {
       if (blocker === "review") {
         return error(409, "Complete the current review before replacing templates", "UPLOAD_REVIEW_PENDING");
       }
-      dest = resolveIssueStorageDirectory(baseDir, issue.edition.code, issue.issueNumber.label);
+      dest = resolveIssueStorageDirectory(
+        baseDir,
+        issue.edition.code,
+        issue.issueNumber.label,
+        issue.storageById ? issueId : undefined,
+      );
     }
     const writeFiles = async (directory: string) => {
       const usedNames = new Set<string>();

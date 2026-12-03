@@ -2,8 +2,9 @@ import fs from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/auth";
-import { hasPermissionAsync, Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
+import { canReadDictionaryImages } from "@/lib/definitionImages";
+import { isScanwordist } from "@/lib/roles";
 import {
   buildWordImageAbsolutePath,
   isMissingWordImagesRelationError,
@@ -25,7 +26,7 @@ function parseBigIntSafe(raw: string): bigint | null {
 export async function GET(_req: Request, context: { params: Promise<{ imageId: string }> }) {
   const session = await getServerSession(authOptions);
   const role = (session?.user as { role?: string | null } | null)?.role ?? null;
-  const allowed = await hasPermissionAsync(role, Permissions.DictionaryWrite);
+  const allowed = await canReadDictionaryImages(role);
   if (!session || !allowed) {
     return error(session ? 403 : 401, "Unauthorized", "UNAUTHORIZED");
   }
@@ -39,7 +40,7 @@ export async function GET(_req: Request, context: { params: Promise<{ imageId: s
   let image: { mimeType: string; storageRelPath: string } | null = null;
   try {
     image = await prisma.scanwordWordImage.findUnique({
-      where: { id: parsedImageId },
+      where: { id: parsedImageId, ...(isScanwordist(role) ? { word: { is_deleted: false } } : {}) },
       select: {
         mimeType: true,
         storageRelPath: true,

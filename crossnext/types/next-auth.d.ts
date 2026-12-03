@@ -11,5 +11,8 @@ declare module "next-auth" {
 
   interface User {
     role?: Role | string | null;
+    sessionVersion?: number;
+    policyGeneration?: number;
+    assurance?: "password" | "totp" | "recovery";
   }
 }

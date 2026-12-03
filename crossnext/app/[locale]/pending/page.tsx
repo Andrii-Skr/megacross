@@ -31,23 +31,12 @@ export default async function PendingWordsPage({
 }) {
   const t = await getTranslations();
   const locale = await getLocale();
-  const { scope, currentLabel, userId } = await ensurePendingAccess();
+  const { scope, userId, canEdit } = await ensurePendingAccess();
   const sp = await searchParams;
-  const editParam = getSearchParamValue(sp, "edit");
-  const ownerOr: Array<Record<string, unknown>> = [];
-  if (userId != null) {
-    ownerOr.push({ createBy: userId }, { descriptions: { some: { createBy: userId } } });
-  }
-  ownerOr.push({ note: { contains: `"createdBy":"${currentLabel.replace(/"/g, '\\"')}"` } });
+  const editParam = canEdit ? getSearchParamValue(sp, "edit") : undefined;
   const [pending, languages, difficultyRows] = await Promise.all([
     prisma.pendingWords.findMany({
-      where:
-        scope === "all"
-          ? { status: "PENDING" }
-          : {
-              status: "PENDING",
-              OR: ownerOr,
-            },
+      where: { status: "PENDING", ...(scope === "own" ? { createBy: userId } : {}) },
       orderBy: { createdAt: "desc" },
       take: 50,
       include: {
@@ -352,48 +341,50 @@ export default async function PendingWordsPage({
                   </div>
                 )}
               </CardContent>
-              <CardFooter className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  {String(p.id) === String(editParam ?? "") ? (
-                    <>
-                      {/* Cancel first (secondary) */}
+              {canEdit && (
+                <CardFooter className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    {String(p.id) === String(editParam ?? "") ? (
+                      <>
+                        {/* Cancel first (secondary) */}
 
-                      <Button asChild variant="outline" size="sm">
-                        <a href={`/${locale}/pending`}>{t("cancel")}</a>
-                      </Button>
-                      {/* Save button moved inside the form for proper typing */}
-                      <ServerActionSubmit
-                        action={savePending}
-                        variant="default"
-                        labelKey="save"
-                        successKey="pendingSaved"
-                        size="sm"
-                        formId={`edit-${String(p.id)}`}
-                      />
-                    </>
-                  ) : (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
                         <Button asChild variant="outline" size="sm">
-                          <a href={`?edit=${String(p.id)}`} aria-label={t("edit")}>
-                            <SquarePen className="size-4" />
-                          </a>
+                          <a href={`/${locale}/pending`}>{t("cancel")}</a>
                         </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>{t("edit")}</TooltipContent>
-                    </Tooltip>
+                        {/* Save button moved inside the form for proper typing */}
+                        <ServerActionSubmit
+                          action={savePending}
+                          variant="default"
+                          labelKey="save"
+                          successKey="pendingSaved"
+                          size="sm"
+                          formId={`edit-${String(p.id)}`}
+                        />
+                      </>
+                    ) : (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button asChild variant="outline" size="sm">
+                            <a href={`?edit=${String(p.id)}`} aria-label={t("edit")}>
+                              <SquarePen className="size-4" />
+                            </a>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("edit")}</TooltipContent>
+                      </Tooltip>
+                    )}
+                  </div>
+                  {String(p.id) !== String(editParam ?? "") && (
+                    <PendingActions
+                      id={String(p.id)}
+                      descriptionCount={p.descriptions.length}
+                      approveAction={approveAction}
+                      rejectAction={rejectAction}
+                      canApprove={canApprove}
+                    />
                   )}
-                </div>
-                {String(p.id) !== String(editParam ?? "") && (
-                  <PendingActions
-                    id={String(p.id)}
-                    descriptionCount={p.descriptions.length}
-                    approveAction={approveAction}
-                    rejectAction={rejectAction}
-                    canApprove={canApprove}
-                  />
-                )}
-              </CardFooter>
+                </CardFooter>
+              )}
             </Card>
           ))}
         </div>

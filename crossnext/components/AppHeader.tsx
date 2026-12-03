@@ -12,7 +12,7 @@ import { UserMenu } from "@/components/UserMenu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { canSeeAdmin, canSeePending } from "@/lib/roles";
+import { canSeeAdmin, canSeePending, canSeeScanwords } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { usePendingStore } from "@/store/pending";
 
@@ -32,7 +32,7 @@ export function AppHeader() {
   const role = (session?.user as { role?: string | null } | undefined)?.role ?? null;
   const canSeePendingNav = canSeePending(role);
   const canSeeAdminNav = canSeeAdmin(role);
-  const canSeeScanwords = canSeeAdminNav;
+  const canSeeScanwordsNav = canSeeScanwords(role);
   const canSeeTemplateGenerator = role === "ADMIN";
 
   if (hide) return null;
@@ -77,7 +77,7 @@ export function AppHeader() {
                     {t("adminPanel")}
                   </Link>
                 )}
-                {canSeeScanwords && (
+                {canSeeScanwordsNav && (
                   <Link
                     href={`/${locale}/scanwords`}
                     className="px-2 py-1 rounded hover:bg-accent"
@@ -114,7 +114,7 @@ export function AppHeader() {
               {t("adminPanel")}
             </Link>
           )}
-          {canSeeScanwords && (
+          {canSeeScanwordsNav && (
             <Link href={`/${locale}/scanwords`} className="underline-offset-4 hover:underline">
               {t("scanwords")}
             </Link>
@@ -127,7 +127,7 @@ export function AppHeader() {
         </nav>
 
         {/* Actions */}
-        <div className="ml-auto flex gap-2 sm:gap-4 items-center">
+        <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-4">
           <LanguageSwitcher />
           <ThemeSwitcher />
           <UserMenu />

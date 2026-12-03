@@ -30,6 +30,7 @@ export async function generateWordImage(input: {
   definition: string;
   targetWidth: number;
   targetHeight: number;
+  includeGalleryCrops?: boolean;
 }) {
   const apiKey = (process.env.OPENAI_API_KEY || process.env.AI_API_KEY)?.trim();
   if (!apiKey) throw new ImageGenerationError(503, "AI_NOT_CONFIGURED");
@@ -50,8 +51,8 @@ export async function generateWordImage(input: {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: process.env.OPENAI_IMAGE_MODEL || "gpt-image-1.5",
-        prompt: buildWordImagePrompt(input.word, input.definition, ratio),
+        model: process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-flare",
+        prompt: buildWordImagePrompt(input.word, input.definition, ratio, input.includeGalleryCrops),
         n: 1,
         size,
         quality: "medium",
@@ -68,7 +69,6 @@ export async function generateWordImage(input: {
     const payload = responseSchema.safeParse(await response.json());
     if (!payload.success) throw new ImageGenerationError(502, "AI_IMAGE_FAILED");
     const bytes = Buffer.from(payload.data.data[0].b64_json, "base64");
-    // Pad rather than cut away identifying parts. Output always matches the photo slot's ratio.
     const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
     const divisor = gcd(input.targetWidth, input.targetHeight);
     const unitWidth = input.targetWidth / divisor;
@@ -78,7 +78,7 @@ export async function generateWordImage(input: {
     const height = unitHeight * scale;
     const output = await sharp(bytes, { failOn: "error", limitInputPixels: 20_000_000 })
       .rotate()
-      .resize(width, height, { fit: "contain", background: "#ffffff" })
+      .resize(width, height, { fit: "cover", position: "centre" })
       .png()
       .toBuffer();
     if (output.byteLength > SCANWORD_WORD_IMAGE_MAX_BYTES) throw new ImageGenerationError(502, "AI_IMAGE_FAILED");

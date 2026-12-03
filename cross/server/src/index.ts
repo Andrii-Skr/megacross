@@ -12,6 +12,7 @@ import {
   getFillWordCandidates,
   getJobArchivePath,
   getLatestFillJob,
+  parseDefinitionLengthLimits,
   regenerateFillJobTemplate,
   startFillJob,
   subscribeFillJob,
@@ -35,6 +36,7 @@ import {
 import type { TemplateGenerationRequest } from "./templateGenerator/types";
 
 const app = express();
+app.set("json replacer", (_key: string, value: unknown) => (typeof value === "bigint" ? value.toString() : value));
 const port = process.env.PORT || 3001;
 const requestBodyLimit = process.env.CROSS_BODY_LIMIT || "10mb";
 const requestBodyParameterLimitRaw = Number(process.env.CROSS_BODY_PARAMETER_LIMIT);
@@ -75,6 +77,7 @@ function parseFillOverrides(input: unknown) {
     editionHotBan?: boolean;
     filterTemplateId?: number;
     templateSetup?: FillJobOptions["templateSetup"];
+    definitionLimits?: FillJobOptions["definitionLimits"];
   } = {};
   if (raw.engine === "dlx" || raw.engine === "csp") overrides.engine = raw.engine;
   const maxNodes = Number(raw.maxNodes);
@@ -111,6 +114,8 @@ function parseFillOverrides(input: unknown) {
   if (raw.templateSetup !== undefined) {
     overrides.templateSetup = parseTemplateSetupPayload(raw.templateSetup);
   }
+  const definitionLimits = parseDefinitionLengthLimits(raw.definitionLimits);
+  if (definitionLimits) overrides.definitionLimits = definitionLimits;
   return overrides;
 }
 

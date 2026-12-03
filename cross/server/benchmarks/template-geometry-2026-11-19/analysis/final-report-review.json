@@ -1,0 +1,13 @@
+{
+  "createdUtc": "2026-11-19T04:24:32.637963+00:00",
+  "readOnlyIndependentReportReviews": {
+    "matching": "all counts, timings, geometry-only scope, primary/secondary separation and final source hashes agree",
+    "geometry": "448distinct/896instances perengine,99,456crossseedpairs, symmetry/distance minima and separate engine uniqueness agree",
+    "statistics": "64pairedseedclusters withrepeat averaging,20,000bootstrapresamples,CI and separate descriptive secondary agree"
+  },
+  "minorDocumentationCorrectionsApplied": [
+    "attribute dictionary counts and runtime to raw configurations, not the manifest",
+    "state Python3.10+ for int.bit_count in archived analysis"
+  ],
+  "knownUnresolvedFindings": []
+}

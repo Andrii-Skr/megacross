@@ -40,6 +40,15 @@ function makeProps() {
 }
 
 describe("FillSettingsDialog tabs", () => {
+  it("shows only fill settings when vector export is unavailable", () => {
+    render(<FillSettingsDialog {...makeProps()} canCreateVectors={false} />);
+
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(screen.getByLabelText("scanwordsFillDefinitionMaxPerCellLabel")).toBeVisible();
+    expect(screen.getByLabelText("scanwordsSvgTemplateCellSizeMmLabel")).not.toBeVisible();
+    expect(screen.getByLabelText("scanwordsSvgClueFontBasePtLabel")).not.toBeVisible();
+  });
+
   it("groups settings and supports keyboard navigation while keeping Save available", async () => {
     const user = userEvent.setup();
     const props = makeProps();

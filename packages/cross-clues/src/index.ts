@@ -3,6 +3,31 @@ import type { Grid, Slot } from "./types";
 export { CLUE_MAP } from "@megacross/cross-format";
 
 import { CLUE_MAP } from "@megacross/cross-format";
+export {
+  getMissingNumberedClueNumbers,
+  hasDuplicateNumberedClueWords,
+  isNumberedClueNumber,
+  normalizeNumberedClueSetup,
+  NUMBERED_CLUE_NUMBERS,
+  type NumberedClueSetup,
+  type NumberedClueWord,
+} from "./numberedClues";
+
+export function buildNumberedClueCells(grid: Grid, slots: Slot[]): Map<number, ClueLayout> {
+  const result = new Map<number, ClueLayout>();
+  if (grid.templateType !== "scanword") return result;
+  const definitions = new Map<string, string>();
+  const photoAreas = buildPhotoAreaBoundsBySlotId(grid, slots, grid.data, definitions);
+  for (const layout of buildClueLayouts(grid, slots, grid.data, definitions)) {
+    const { row, col } = layout;
+    if (row === 0 || col === 0 || row === grid.rows - 1 || col === grid.cols - 1) continue;
+    const [slotId] = layout.slotIds;
+    if (slotId === undefined || layout.slotIds.length !== 1 || layout.areaCells.length !== 1 ||
+        layout.clusterCells?.length || photoAreas.has(slotId)) continue;
+    result.set(slotId, layout);
+  }
+  return result;
+}
 export type ClueEntry = {
   arrowR: number;
   arrowC: number;

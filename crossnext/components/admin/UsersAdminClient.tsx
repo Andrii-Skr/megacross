@@ -8,6 +8,12 @@ import { useFormatter, useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { useForm, useFormContext } from "react-hook-form";
 import { toast } from "sonner";
+import {
+  type AdminSecurityAction,
+  AdminTwoFactorDialog,
+  TwoFactorPolicyControl,
+} from "@/components/admin/AdminTwoFactor";
+import type { TwoFactorMode } from "@/components/auth/twoFactorClient";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getActionErrorMeta } from "@/lib/action-error";
+import { baseRoles as roleValues } from "@/lib/admin/roles";
 import { useClientTimeZone } from "@/lib/date";
 import { z } from "@/lib/zodClient";
 import { RHFProvider } from "@/providers/RHFProvider";
@@ -29,11 +36,9 @@ type AdminUser = {
   createdAtIso: string;
   isDeleted: boolean;
   createdByLabel: string | null;
+  security: { enabled: boolean; enabledAtIso: string | null; resetRequired: boolean; lastResetAtIso: string | null };
 };
 
-// Roles, которые могут фигурировать в форме создания пользователя.
-// ADMIN не выдаём из UI, но он остаётся в union для типов.
-const roleValues = ["ADMIN", "CHIEF_EDITOR_PLUS", "CHIEF_EDITOR", "EDITOR", "MANAGER", "USER"] as const;
 type CreateUserFormValues = {
   login: string;
   email: string;
@@ -47,19 +52,27 @@ const isStrongPassword = (value: string) => strongPasswordRegex.test(value);
 export function UsersAdminClient({
   users,
   createUserAction,
-  toggleUserDeletionAction,
+  setUserDeletionAction,
   updateUserAction,
   roles,
+  twoFactorMode,
+  canChangePolicy,
+  hasActorTwoFactor,
 }: {
   users: AdminUser[];
   createUserAction: (formData: FormData) => Promise<void>;
-  toggleUserDeletionAction: (formData: FormData) => Promise<void>;
+  setUserDeletionAction: (formData: FormData) => Promise<void>;
   updateUserAction: (formData: FormData) => Promise<void>;
   roles: Role[];
+  twoFactorMode: TwoFactorMode;
+  canChangePolicy: boolean;
+  hasActorTwoFactor: boolean;
 }) {
   const t = useTranslations();
+  const tSecurity = useTranslations("twoFactor");
   const f = useFormatter();
   const timeZone = useClientTimeZone();
+  const [securityAction, setSecurityAction] = useState<AdminSecurityAction | null>(null);
   const createUserSchema = useMemo(
     () =>
       z.object({
@@ -76,6 +89,7 @@ export function UsersAdminClient({
     CHIEF_EDITOR_PLUS: "roleChiefEditorPlus",
     CHIEF_EDITOR: "roleChiefEditor",
     EDITOR: "roleEditor",
+    SCANWORDIST: "roleScanwordist",
     MANAGER: "roleManager",
     USER: "roleUser",
   };
@@ -91,6 +105,10 @@ export function UsersAdminClient({
   return (
     <TooltipProvider>
       <div className="space-y-6">
+        {canChangePolicy && (
+          <TwoFactorPolicyControl mode={twoFactorMode} canChange={hasActorTwoFactor} onAction={setSecurityAction} />
+        )}
+        {!hasActorTwoFactor && <p className="text-sm text-muted-foreground">{tSecurity("admin.needsFactor")}</p>}
         <div>
           <h3 className="text-lg font-semibold mb-2">{t("createUser")}</h3>
           <RHFProvider schema={createUserSchema} defaultValues={{ login: "", email: "", password: "", role: "USER" }}>
@@ -106,6 +124,9 @@ export function UsersAdminClient({
             <div className="space-y-2">
               {users.map((u) => {
                 const isAdmin = u.role === "ADMIN";
+                const userLabel = u.login || u.email || `#${u.id}`;
+                const canManageSecurity =
+                  hasActorTwoFactor && !u.isDeleted && !!u.role && roles.some((role) => role === u.role);
                 const permissionLabels = u.permissions.map((code) => {
                   const key = permLabelKey[code] ?? null;
                   return key ? t(key as never) : code;
@@ -115,7 +136,7 @@ export function UsersAdminClient({
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-2 sm:space-y-1 flex-1 min-w-0">
                         <div className="font-medium">
-                          {u.login || u.email || `#${u.id}`}
+                          {userLabel}
                           {u.email ? (
                             <span className="text-muted-foreground text-xs ml-2">&lt;{u.email}&gt;</span>
                           ) : null}
@@ -146,7 +167,7 @@ export function UsersAdminClient({
                             roleLabelKey={roleLabelKey}
                             updateUserAction={updateUserAction}
                           />
-                          <UserToggleButton id={u.id} isDeleted={u.isDeleted} action={toggleUserDeletionAction} />
+                          <UserDeletionButton id={u.id} isDeleted={u.isDeleted} action={setUserDeletionAction} />
                         </div>
                       )}
                     </div>
@@ -178,12 +199,78 @@ export function UsersAdminClient({
                         )}
                       </div>
                     </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold">{tSecurity("title")}</span>
+                      <Badge variant={u.security.enabled ? "default" : "secondary"}>
+                        {tSecurity(
+                          u.security.enabled ? "enabled" : u.security.resetRequired ? "resetRequired" : "notConfigured",
+                        )}
+                      </Badge>
+                      {u.security.enabledAtIso && (
+                        <span className="text-muted-foreground">
+                          {tSecurity("enabledOn", {
+                            date: f.dateTime(new Date(u.security.enabledAtIso), { dateStyle: "short", timeZone }),
+                          })}
+                        </span>
+                      )}
+                      {u.security.lastResetAtIso && (
+                        <span className="text-muted-foreground">
+                          {tSecurity("resetOn", {
+                            date: f.dateTime(new Date(u.security.lastResetAtIso), { dateStyle: "short", timeZone }),
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    {canManageSecurity && (
+                      <div className="flex flex-wrap gap-2">
+                        {u.security.enabled ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setSecurityAction({ operation: "reset", targetId: Number(u.id), targetLabel: userLabel })
+                            }
+                          >
+                            {tSecurity("admin.reset")}
+                          </Button>
+                        ) : (
+                          (u.role !== "USER" || u.security.resetRequired) && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setSecurityAction({
+                                  operation: "issue",
+                                  targetId: Number(u.id),
+                                  targetLabel: userLabel,
+                                })
+                              }
+                            >
+                              {tSecurity("admin.issue")}
+                            </Button>
+                          )
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setSecurityAction({ operation: "revoke", targetId: Number(u.id), targetLabel: userLabel })
+                          }
+                        >
+                          {tSecurity("admin.revoke")}
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
         </div>
+        {securityAction && <AdminTwoFactorDialog action={securityAction} onClose={() => setSecurityAction(null)} />}
       </div>
     </TooltipProvider>
   );
@@ -367,7 +454,7 @@ function EditUserDialog({
   );
 }
 
-function UserToggleButton({
+function UserDeletionButton({
   id,
   isDeleted,
   action,
@@ -397,6 +484,7 @@ function UserToggleButton({
             startTransition(async () => {
               const fd = new FormData();
               fd.set("id", id);
+              fd.set("isDeleted", String(!isDeleted));
               try {
                 await action(fd);
                 toast.success(t("userStatusUpdated" as never));

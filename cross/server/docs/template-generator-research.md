@@ -554,3 +554,439 @@ reproducibility, small TS/Rust parity and active cancellation; a 23×31 one-mask
 TS/Rust trajectory comparison; server TypeScript/lint and Clippy. The full
 no-photo worker replay above independently verified every filled word, uniqueness,
 clue ownership and all geometric invariants.
+
+## Geometry-only package benchmark (2026-11-19)
+
+This investigation targets ordinary **31 columns × 23 rows** templates, with no
+photos or cutouts. The timed work constructs geometry and independently validates
+it; it does not run the word solver, dictionary propagation, database or job API.
+The captured dictionary length counts retain the same supply constraint on both
+sides. These timings must not be presented as complete filled-job latency.
+
+`pnpm test:template-geometry` benchmarks packages of **at least four** templates.
+Within a package it continues the RNG state and passes every accepted fingerprint
+to subsequent searches. Independent TypeScript checks cover mandatory runs,
+coverage, crossings, clue ownership, length supply, all quality components and
+the existing symmetry-aware minimum geometry distance of 0.12. The benchmark
+also records exact FSH hashes, materialized grids, arrow codes and quality.
+
+For example, using separately built and saved release addons:
+
+```sh
+pnpm test:template-geometry \
+  --baseline=/tmp/baseline/template_generator.node \
+  --candidate=/tmp/candidate/template_generator.node \
+  --count=4 --repeats=3 --seed-count=8 \
+  --max-ms=120000 --max-calls=8 --out=/tmp/template-geometry.jsonl
+```
+
+Each sample runs in a fresh Node process. Baseline/candidate order alternates;
+request parameters and attempt/deadline budgets are identical. Process bootstrap
+is outside the measured package time; independent validation is included. The
+configuration records addon SHA-256, platform/CPU, Node version, seeds and flags.
+Use a **separate Cargo target directory for each source snapshot**: sharing one
+target with copied source timestamps can silently reuse a different binary.
+
+The default comparison requires identical candidate content, per-call RNG states
+and non-timing diagnostics. Experiments that intentionally change cache hit counts
+can explicitly use `--ignore-diagnostics=matchingCacheHits`; candidate content and
+other diagnostics remain checked. `--allow-trajectory-change` is reserved for
+algorithm experiments and must be reported as such. Native stage timers are
+optional (`--profile`) and cover only parts of the complete package time.
+
+`--max-ms` applies to **each native call**, rather than the whole package. Every
+summary reports requested/accepted counts, complete packages and deadline stops.
+Incomplete packages make the command fail unless `--report-only` was explicitly
+selected for an exploratory run. `completePairSpeedup` covers completed paired
+packages without deadline stops; a ratio over incomplete searches is not evidence
+of faster successful generation. Repeated/empty seeds are rejected.
+
+The selected implementation preserves the search trajectory rather than changing
+its acceptance criteria. Matching uses inline option storage, bounded reusable
+scratch buffers and a boolean memo for repeated single-clue matching under the
+same reserved resources. The memo retains branch order, budget accounting and
+the existing best assignment. Topology reuses immutable run coordinates and
+rejects impossible word lengths before copying unaffected runs. Quality builds a
+compact word graph and counts clue patterns with row bitsets; its formulas and
+floating-point operation order are unchanged. A feasibility lower bound delays
+full quality evaluation for moves that cannot beat the current strict cutoff;
+the complete trial remains cached for later, wider cutoffs.
+
+The independent materialized-grid verifier, final clue-ownership recount,
+mandatory-run rules, dictionary length-supply limits, acceptance thresholds and
+symmetry-aware diversity rule are unchanged. The two stale TypeScript topology
+reference tests were updated to the already-established mandatory-run rules;
+production TypeScript topology behavior was not changed in this investigation.
+
+The frozen primary corpus uses seeds 16–79: 64 seeds, four templates per
+package, two repeats, 40 attempts per native call, at most eight calls per
+package and a 120-second deadline per call. Both binaries were rebuilt with the
+same Rust 1.93.0 toolchain and unchanged release flags. No family override,
+trajectory-change allowance, ignored diagnostics or stage profiling was used.
+Measurements ran serially on Apple M4 Pro (darwin/arm64, Node v24.11.1), alternating
+baseline/candidate order and reversing it for the second repeat.
+
+All 128 paired four-template packages completed without deadline stops. The
+512 successful creation instances per engine represent **256 distinct grids**,
+because each seed was repeated twice. Baseline package time averaged **41.131 s**;
+the selected implementation averaged **17.208 s**, a **2.390× speedup** and **58.16%**
+latency reduction. The paired 64-seed cluster bootstrap (20,000 resamples,
+repeats averaged within seed) gave a 95% speedup interval of **2.374–2.406×**.
+This interval describes uncertainty within the tested corpus on this machine.
+
+Every paired FSH/grid/arrow-code/quality signature, RNG position and non-timing
+search diagnostic matched exactly. Repeated runs were deterministic. All 256
+primary geometries were distinct, including rectangular reflections; the
+minimum cross-seed blocker distance was 0.486607 and the minimum within-package
+distance was 0.654412, both above the existing 0.12 threshold. Additional seeds
+80–127 followed the predeclared order and are reported separately from the
+primary estimate. Near the measurement deadline, only the number of seeds per
+batch decreased; each geometry package still requested four templates.
+
+The implementation passed 21 Rust release tests, Clippy for all targets with
+warnings denied, rustfmt, 13 shared mandatory-run fixtures, 33 selected TypeScript
+unit tests and native reproducibility, cutout/photo, deadline and cancellation
+smokes before the source was frozen. Final source SHA checks tied those checks
+to the measured addon. TypeScript and lint checks passed in both projects after
+measurement. The two old topology reference tests were aligned with the existing
+mandatory-run rule; production TypeScript topology was unchanged.
+
+The investigation is recorded in `benchmarks/template-geometry-2026-11-19.json`.
+The adjacent `template-geometry-2026-11-19/` evidence directory contains raw
+compressed measurements, the frozen manifest, audits and a reproducible analysis.
+Development experiments and single-grid pilots are excluded from the primary
+performance claim. The measured code and local native addon were updated; running
+backend processes were not restarted during the investigation.
+
+## Full generation cycle with dictionary and fill verification (2026-11-19)
+
+The benchmark starts with the saved parameters and seeds from jobs 45 and 37.
+Each request asks for four ordinary 31-column × 23-row grids without photos or
+cutouts. The timed replay uses the production geometry search, dictionary
+precheck and native fill-verification calls on one frozen dictionary in the same
+order and the same two native addons. Each accepted grid is round-tripped
+through FSH and checked against the mandatory structural rules, the 0.12
+minimum geometry distance and a complete fill with distinct dictionary words.
+The cap is 20 minutes per package. The runs were serial with opposite testing
+order on the two seeds. Other local jobs were active during part of the
+measurement. This measures the worker's search work outside the job API and
+database writes.
+
+| Seed from job | Baseline (s) | Fresh candidates first (s) | Elapsed reduction | Accepted |
+| --- | ---: | ---: | ---: | ---: |
+| 45 | 1,040.468 | 453.871 | 56.4% | 4/4 in both |
+| 37 | 490.623 | 395.408 | 19.4% | 4/4 in both |
+| Total | 1,531.091 | 849.279 | 44.5% | 8/8 in both |
+
+The number of long retries fell from 42 to 15. Fill-verification time fell
+from 1,182.783 s to 456.959 s. Geometry time grew from 347.218 s to 391.257 s.
+The smallest distance within an accepted package was 0.747331 with the
+new order and 0.795918 with the baseline. The average geometry penalty
+(lower is better) rose from 0.434420 to 0.476476 on job 45 and fell from
+0.443919 to 0.402166 on job 37. These are two seed replays and the native
+solver can return different fills for identical FSH files.
+
+The release-fill check starts from blank copies of the four generated FSH files
+using issue 88's saved fill profile (job 148). It uses the production
+per-template fill, order by complexity and issue context with read-only database
+access. Times exclude job writes and export. The source issue, files and fill
+job were verified unchanged. A terminal node-limit result means the configured
+search ran out of nodes.
+
+| Package | Baseline issue fill | Fresh candidates first, issue fill |
+| --- | ---: | ---: |
+| 45 | 3/4 in 141.211 s | 3/4 in 82.992 s |
+| 37 | 3/4 in 118.246 s | 2/4 in 152.421 s |
+
+Keeping quality-bounded alternatives from the same geometry batch produced
+4/4 on job 45 in 553.820 s. Its mean geometry penalty was 0.439944 and the
+separate issue fill reached 3/4 in 93.103 s. It took 99.949 s more than changing the retry order alone and filled the same
+number of grids under the saved issue profile.
+
+The additional job 42 challenge used an equal eight-minute cap. The baseline
+accepted 2/4 and the fresh-first order accepted 3/4. The baseline found its first
+grid at 233.727 s versus 331.616 s with the new order. The five accepted results
+all passed structural and word checks. These observations compare the number
+of valid accepted grids by the deadline.
+
+### Selected retry policy
+
+The new order activates only for an ordinary job that reaches its first long
+retry before accepting a grid. It tries three fresh geometry batches between
+long retries. The oldest candidate is retried if the deferred queue reaches 32
+or if the job reaches its fresh attempt limit. The queue lives in memory and a
+server restart discards deferred candidates. Recovery starts from the saved
+attempts, RNG position and accepted results. A resumed job with a saved grid
+uses the baseline order.
+
+The gate reproduced the queue decisions in the baseline job 37 trace (first
+grid accepted from the first batch) and the fresh-first job 45 and 42 traces
+(both activated after the third batch). In the separate direct replay of the
+selected gate, job 45 produced **4/4** grids in **663.213 s**, 36.3% below the
+baseline's 1,040.468 s. The runs were capped at 720 s and 1,200 s respectively
+and both finished within their caps. Individual solver calls kept the same
+2.5 s or 27.5 s allowance.
+The direct run used 12 long retries versus 29 and found its first result
+in 478.994 s versus 749.587 s. Its mean geometry penalty was 0.422694 and its
+smallest within-package distance was 0.797297. All four saved fills passed
+an independent word check. The direct replay matched the first 19 fill
+checks of the earlier fresh-first run. The 20th checked the same candidate
+and reached the time limit in the direct replay after succeeding earlier.
+
+With the selected package, the saved issue profile filled **4/4 in 46.607 s**
+for **709.820 s** of creation plus issue fill. Two repeats with identical FSH
+files, options and processing order each filled **3/4**, in 54.600 s and
+92.041 s. In both repeats the fourth processed grid reached the node limit.
+The original issue and fill job passed the unchanged-state checks in every
+completed replay. The first baseline issue replay filled 3/4. A repeat
+reached its 175 s outer cutoff after one success and one node-limit result.
+Its other two grids had no terminal result.
+
+Server and CrossNext TypeScript and lint checks passed. The 68 tests in the
+seven targeted suites cover ordinary and photo layouts, cutouts, recovery,
+queue capacity, geometry selection and dictionary verification.
+
+## Fewer crossings and long answers (2026-11-19)
+
+The Rust geometry repair score adds two soft penalties for ordinary 31-column
+× 23-row requests. The penalties scale with the excess above 57% of grid area
+for intersections and 5% of grid area for answers of length 7–11. The
+feasibility term and its lower bound still govern the repair search. The
+penalties start at 407 intersections and 36 long answers on this grid size.
+
+Each replay requested four grids using the seed and options from job 37 or
+45, the same ordered dictionary, the same fill solver and the current retry
+policy. The total cap was 20 minutes per package. The timed interval covered
+geometry, dictionary propagation and full native fill verification. Runs
+were serial, with the baseline first on 37 and the candidate first on 45.
+
+| Seed from job | Baseline (s) | With the preference (s) | Mean intersections | Mean long answers |
+| --- | ---: | ---: | ---: | ---: |
+| 37 | 261.729 | 185.324 | 431.75 → 413.25 | 51.50 → 31.50 |
+| 45 | 526.881 | 120.182 | 425.50 → 413.75 | 40.50 → 34.00 |
+| Total | 788.610 | 305.506 | 428.63 → 413.50 | 46.00 → 32.75 |
+
+All four packages reached 4/4. Total elapsed time fell by 61.3% across
+these two seeds, including 508.954 → 115.600 s in fill verification and
+18 → 5 long retries. On 37 geometry took 24.189 s longer while fill
+verification saved 100.752 s. The existing style penalty, where lower is
+better, moved from 0.3861 to 0.4526 on 37 and from 0.4454 to 0.4585 on 45.
+Independent checks verified all 16 FSH files, all 2,845 dictionary answers
+and distinct answers within each grid. Minimum distances for the new
+packages were 0.797342 and 0.832797 against the 0.12 threshold.
+
+A distinct package refill started from the saved FSH files, used the
+production complexity order, and removed every previously used answer from
+the next grid's frozen dictionary. The native CSP used two serial restarts
+with 200,000 nodes and 12 seconds per restart. The result was 2/4 in 59.295 s
+versus 4/4 in 2.525 s on 37, and 3/4 in 34.216 s versus 4/4 in 19.830 s on
+45. This check covers the common dictionary and package-wide word uniqueness.
+Production issue history and definitions were outside this replay.
+
+## Crossing and answer-length targets (2026-11-20)
+
+The structure worker prefers 63–65% of letter cells to participate in two
+answers. It compares the change in the package's answer-length distribution
+against the same dictionary weights shown in the forecast. Excess answers
+of lengths two and four carry additional penalties. The distribution counts
+saved grids, including results recovered on resume. The worker compares up to
+three batches and can use the best valid candidate outside either target.
+
+For ordinary grids with 31 columns and 23 rows, native search tries two
+initial patterns with separated clues and then uses the existing mask
+rotation. These attempts share the existing search budget and validation.
+They use the same topology, clue ownership, geometric diversity,
+dictionary propagation, and full fill checks as the other patterns.
+
+Each serial replay asked for four grids with the same dictionary filter,
+seed and solver budget within a pair. The elapsed time includes geometry,
+dictionary propagation and complete fill verification before acceptance.
+The crossing percentage divides intersections by distinct letter cells.
+
+| Layout | Old → new time (s) | Old → new crossings | Two-letter answers | Four-letter answers |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary 31×23, seed from job 45 | 89.60 → 52.70 | 77.12% → 72.73% | 4 → 4 | 235 → 172 |
+| Ordinary 31×23, seed from job 37 | 129.64 → 149.50 | 77.23% → 73.77% | 4 → 4 | 248 → 175 |
+| 16×22 with one photo and a stepped cutout | 129.14 → 130.41 | 74.55% → 74.55% | 4 → 4 | 99 → 99 |
+
+Each run accepted four grids. The forecast for this dictionary allocates
+0.008% of answers to length two and 12.35% to length four. The revised ordinary
+packages had 24.47% and 24.93% four-letter answers. Their minimum within-package
+geometry distances were 0.687 and 0.810 against the 0.12 minimum. The smallest
+individual crossing share was 70.59%. The photo and cutout replays selected
+the same four grids. Each successful structure batch had one candidate
+after propagation, so ranking could not change the result.
+
+An independent refill of each four-grid package used the saved FSH files,
+production complexity order, two restarts with a 12-second and 200,000-node
+allowance each, and a shared dictionary with words removed after first use.
+All six packages refilled 4/4 with no repeated answers within a package.
+Refill time on the ordinary pairs was 0.470 → 0.336 s and 2.673 → 0.396 s.
+The separate photo replay enforced imageable answers and took
+0.131 → 0.134 s. These replays used the frozen dictionary and package contents.
+
+## Matched 26-48 release (2026-11-20)
+
+The test release has 96 templates matched to the dimensions, photo sizes
+and counts, and cutout shapes of the hand-made release. Four historic classic
+grids have arrow-clue equivalents at the original dimensions. An early
+package has 13,830 crossings among 21,305 letter cells (64.91%) and 6,439
+answers. It uses six two-letter and 966 four-letter answers. The hand-made
+release uses 32 and 1,403, and the previous R2 generated release uses 93 and
+2,121. The saved dictionary contains 96 two-letter and 1,966 four-letter
+answers. All 96 new grids pass the generator's structural and clue rules.
+The smallest geometry distance is 0.1584 against the existing 0.12 threshold.
+
+The release replay uses the saved 26-48 fill options, the same dictionary
+filter and ordered word lists for each answer length, and the existing fill
+solver. It times context loading and processing all templates. Each run starts
+with unfilled FSH files and a fresh issue word history. Acceptance is measured
+from complete fills, photo-answer verification, and the resulting word counts.
+
+| Package | First fill (s) | Second fill (s) | Filled | Within-release repeats, summed over both runs |
+| --- | ---: | ---: | ---: | ---: |
+| Hand-made 26-48 | 10.170 | 13.420 | 96/96 both times | 0 |
+| Earlier generated package, 65.10% | 19.116 | 32.158 | 96/96 both times | 3 |
+| Selected generated package, 64.91% | 13.257 | 29.514 | 96/96 both times | 0 |
+
+The runs were serial in hand-made, earlier, selected, selected, earlier,
+hand-made order. The second selected run spent 16.257 s across two grids that
+needed a strict retry. A separate 64.4% package exhausted the photo-constrained
+search on two grids and filled 18 of 20 before the replay stopped at the next
+template boundary. A crossing target alone gave no assurance of a fast issue
+fill. The selected replacements passed short probes at the projected position
+in the release, using distinct real dictionaries with previously used words
+removed. Actual issue replays used freshly chosen answers each time.
+
+A second serial comparison used the hand-made release, the selected package,
+and a package with three targeted substitutions. The hand-made times were
+10.175 and 13.628 s. The selected package took 25.073 and 14.855 s. The three
+substitutions brought the crossing share to 64.91%, with 78 grids in the
+63–65% band and 958 four-letter answers. This package took 19.591 and 15.222 s.
+All six replays filled 96 grids. The four generated replays had no repeated
+answers. One hand-made replay reused three answers outside neighboring pages.
+
+A new 32×12 alternative replaced one grid in that package. Its worst short
+probe across six real residual-dictionary trials fell from 786 to 42 ms.
+The resulting 64.91% package filled all 96 grids in 14.067 and 13.922 s.
+Both runs used 6,432 distinct words and completed all 96 short probes.
+The hand-made controls in that serial comparison took 10.272 and 10.387 s.
+Two further runs of the same generated package took 37.756 and 23.008 s.
+Both filled all 96 grids without repeats. One grid took 25.610 s in the
+slower run. The corresponding hand-made controls took 9.769 and 11.263 s.
+Across eight normal runs, this package filled every grid without repeated
+answers. Its median was 15.234 s, with seven runs at or below 30 s. Its
+most recent direct comparison took 12.167 and 14.493 s for the generated
+package, and 10.249 and 12.048 s for the hand-made controls.
+
+Five further shape-matched substitutions produced a 64.88% package with
+6,424 answers, five of length two and 947 of length four. All eight normal
+replays filled all 96 grids in 12.075–26.902 s, with a median of 13.380 s.
+The eight hand-made controls took 10.121–25.168 s, with a median of 11.150 s.
+Seven generated runs had no repeats. One run used the adaptive fallback
+for template 26 and repeated five answers. Every hand-made control in these
+two windows had distinct answers throughout the release.
+
+Replacing template 26 at the same dimensions, photo size and cutout shape
+produced a 64.88% package with a minimum geometry distance of 0.1818. It
+needed five two-letter and 949 four-letter answers. In eight normal runs,
+all 96 grids filled without repeats in 11.645–22.395 s, median 15.567 s.
+Its eight hand-made controls took 10.052–17.138 s, median 12.388 s. Each run
+included all templates and used the same saved fill settings and dictionary.
+In a direct comparison of the two packages with no observed repeats, the
+earlier package took 13.621 and 12.377 s. The package with template 26
+replaced took 30.256 and 20.020 s. The hand-made controls took 14.242 and
+13.789 s. Both generated packages had ten complete runs without
+repeats. The earlier package's maximum was 37.756 s and the replacement
+package's maximum was 30.256 s.
+
+Six further pairs confirmed the package with template 26 replaced. Across
+all 16 normal runs it filled every grid and used 6,423 distinct words per
+run. Its time ranged from 11.425 to 30.256 s, median 15.567 s. Fifteen runs
+finished within 30 s. The corresponding 16 hand-made controls took 9.827
+to 17.138 s, median 12.388 s. This package is the local test deliverable.
+
+The last comparison also included a shape-matched alternative for template
+43. The alternative's two replays took 12.178 and 27.928 s. The delivered
+package's two replays took 21.115 and 12.472 s. All four generated runs
+filled every grid without repeats.
+
+The delivered package solved 565 of 576 short probes on sampled residual
+dictionaries, and the earlier package solved 567. Both solved every probe
+on the separately sampled first-half contexts of the independent release
+(88 and 90 trials respectively). In the first 14 normal runs, nine of the ten
+grids that took over two seconds appeared in the second half of the release.
+All ten had 63–65% crossings.
+
+A separately generated 96-grid package had 64.45% crossings, with 95 grids
+in the 63–65% band. A selection pass improved its results on held-out short
+probes from 208 to 264 successes out of 285. The normal issue replay filled
+78 of 79 attempted grids in 156.613 s before the benchmark stopped at a
+template boundary. One photo-constrained grid exhausted the node budget.
+Two other grids used the neighbor fallback and reused 26 words in total.
+The hand-made control filled all 96 in 9.545 s. This package confirms the
+importance of testing the full sequence with earlier words removed.
+After five shape-matched substitutions, the independent package filled all
+96 grids in 26.543 s with 6,469 distinct answers. Two grids needed a strict
+retry, and every photo answer passed review-bound and dictionary checks.
+Two further normal runs filled all 96 without repeats in 28.646 and
+48.566 s. Template 139 took more than seven seconds in all three runs.
+
+A third independent seed generated 95 matched layouts and 475 reserves in
+1,180 s of active geometry work. The selected 96-grid package, including
+the separately generated 33×33 layout, had 64.50% crossings. The selection
+improved short probes on held-out dictionaries from 209 to 273 of 285.
+The normal replay filled 64 of 65 attempted grids before the boundary cap
+at 150.012 s. The template with three held-out misses exhausted the photo
+search, and a second template repeated one word on adaptive fallback.
+Replacing those two templates preserved the shape of every grid. Both new
+grids passed the short probe in the subsequent full replay. The resulting
+package filled all 96 grids in 33.488 s with 6,417 distinct answers.
+Two further normal replays filled all 96 without repeats in 100.632 and
+60.121 s. The two replacement grids took under 120 ms in both repeats.
+Other grids accounted for the longer strict retries.
+
+For 12×22, 16×16 and 16×22 layouts without cutouts and with one supported
+photo, the normal generator starts with two dedicated seed attempts and keeps
+the existing search budget and pattern rotation. The 16×22 generator also
+compares a bounded local refinement for a 4×4 or explicitly requested 4×5
+photo. Each alternative goes through the same geometry and full dictionary
+fill checks, with time reserved for the original candidate. In two four-grid
+pairs, generation including fill verification took 60.20 → 31.31 s and
+77.36 → 18.94 s with 4×4 photos. The two 4×5 pairs took 61.78 → 27.57 s and
+42.23 → 13.74 s. Both versions completed all four grids in every pair.
+
+A third seed for each photo size used the installed addon and worker source.
+The 4×4 pair took 36.41 → 39.50 s and reduced crossings from 70.67% to 65.85%.
+The 4×5 pair took 88.58 → 61.79 s and reduced crossings from 71.74% to 64.17%.
+Both versions completed four valid grids in each pair. All twelve refined
+4×5 grids from the three pairs fell in the crossing band.
+
+Separate seed-only comparisons isolate the initial pattern change. Each arm
+created and verified four grids with the same request, dictionary and solver
+limits. The alternate photo dimensions in the second series also exercise the
+geometry before local refinement.
+
+| Layout | First pair, before → after (s) | Second pair, before → after (s) |
+| --- | ---: | ---: |
+| 12×22 | 148.972 → 14.901 | 113.733 → 5.580 |
+| 16×16 | 95.463 → 36.316 | 131.181 → 6.040 |
+| 16×22 | 390.741 → 62.220 | 201.882 → 25.601 |
+
+The fresh installed-refinement pairs were also replayed as four-grid issues.
+All four grids filled without repeats in every arm. Each total adds the
+measured creation and verification time to the separately measured issue
+fill using the same four FSH files.
+
+| Photo in 16×22 layout | Seed-only creation / fill / total (s) | Refined creation / fill / total (s) |
+| --- | ---: | ---: |
+| 4×4 | 36.407 / 1.652 / 38.059 | 39.499 / 0.833 / 40.332 |
+| 4×5 | 88.583 / 2.197 / 90.780 | 61.787 / 0.782 / 62.569 |
+
+Two additional seeds compared the original native addon with the complete
+installed change. In the 4×5 case both arms created and filled all four grids
+without repeats. Creation and verification took 198.897 → 18.465 s, and the
+separate issue fill took 30.013 → 0.759 s. Their sum fell from 228.910 to
+19.224 s. In the 4×4 case the original addon produced three grids by the
+360 s creation limit. The installed version produced all four in 20.418 s
+and filled them without repeats in 1.497 s.

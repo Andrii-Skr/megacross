@@ -3,6 +3,7 @@ import { performance } from "node:perf_hooks";
 import { prisma } from "../src/db/prisma";
 import { loadDictionaryByTemplate } from "../src/services/dictionary";
 import { buildSolverRows, slotsForSolver } from "../src/templateGenerator/generator";
+import { TEMPLATE_ANSWER_LENGTHS } from "../src/templateGenerator/lengths";
 import type { Grid } from "../src/types";
 import { solveCspNativeAsync } from "../src/utils/nativeDlx";
 
@@ -10,7 +11,7 @@ try {
   const job = await prisma.scanword_template_generation_jobs.findUniqueOrThrow({ where: { id: BigInt(process.argv[2] ?? "9") }, include: { results: true } });
   const params = job.parameters as { dictionaryFilterId: number };
   const filter = await prisma.dictionary_filter_templates.findUniqueOrThrow({ where: { id: params.dictionaryFilterId } });
-  const dictionary = await loadDictionaryByTemplate(filter, { lengths: Array.from({ length: 10 }, (_, id) => id + 2) });
+  const dictionary = await loadDictionaryByTemplate(filter, { lengths: TEMPLATE_ANSWER_LENGTHS });
   const totals = { classic: 0, mac: 0, portfolio: 0 };
   for (const result of job.results) {
     const grid = result.grid as unknown as Grid;
