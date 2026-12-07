@@ -10,6 +10,7 @@ import {
   type WordImageUploadErrorPayload,
 } from "@/components/scanwords/workspace/wordImageUploadError";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 type ImagePayload = WordImageUploadErrorPayload & { images?: WordImageOption[] };
 
@@ -97,7 +98,7 @@ export function DefinitionImageGallery({ definitionId }: { definitionId: string 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">{t("scanwordsReviewImagesOfDefinition")}</h3>
         <div className="flex flex-wrap gap-2">
-          <input
+          <Input
             ref={inputRef}
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"

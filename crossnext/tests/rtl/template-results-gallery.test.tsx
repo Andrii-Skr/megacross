@@ -19,7 +19,7 @@ describe("template result gallery", () => {
       id: "result",
       jobId: "job",
       ordinal: 1,
-      grid: { rows: 1, cols: 3, data: ["↘↘↘"], codes: [[0x07, 0x0a, 0x11]] },
+      grid: { rows: 1, cols: 3, data: ["↓↘↘"], codes: [[0x07, 0x0a, 0x2a]] },
       metrics: {
         slotCount: 3,
         intersections: 0,

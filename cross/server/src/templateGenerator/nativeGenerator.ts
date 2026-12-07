@@ -5,7 +5,7 @@ import { getSourceCutout, sourceCutoutCells } from "@megacross/cross-format/temp
 import { boundaryDirectionMetrics } from "./boundary";
 import { verifyClueOwnership } from "./clueMatcher";
 import { geometryFingerprint, isDiverseGeometry } from "./diversity";
-import { buildCutout, normalizeGenerationRequest, picturesMatchFillSlots, recognizePictureBounds, samePictureBounds, verifyTemplateInvariants } from "./generator";
+import { buildCutout, normalizeGenerationRequest, picturesMatchFillSlots, samePictureBounds, verifyPictureGeometry, verifyTemplateInvariants, withPhotoAreas } from "./generator";
 import { evaluateTemplateQuality } from "./quality";
 import { ANSWER_LENGTH_CROSSING_TOLERANCE, hasTargetCrossingShare, improvesAnswerLengths, templateCrossingGap, templateCrossingShare } from "./selection";
 import { templateSupplyDeficit } from "./weights";
@@ -47,6 +47,7 @@ export const TEMPLATE_NATIVE_ARROWS = Object.entries(CLUE_MAP).map(([key, entrie
 export type NativeSearchInput = {
   request: TemplateGenerationRequest;
   rngPosition: number;
+  transposeSourceCutout?: boolean;
   fingerprints: string[];
   diversityFingerprints?: string[];
   weights?: Readonly<Record<number, number>>;
@@ -66,11 +67,21 @@ type NativeCandidate = {
 };
 export type NativeSearchResult = { candidate: GeneratedTemplate | null; rngPosition: number; diagnostics: Record<string, number>; stopped: boolean };
 
-function nativeSearchInput(input: NativeSearchInput, request: TemplateGenerationRequest) {
-  const source = getSourceCutout(request.cutoutPresetId);
+function nativeSearchInput(input: NativeSearchInput) {
+  const { request: requested, transposeSourceCutout, ...options } = input;
+  const source = getSourceCutout(requested.cutoutPresetId);
+  // Validate the catalogue ID in its original frame before sending the exact
+  // transposed coordinates to the private native search.
+  const transposed = source !== undefined && transposeSourceCutout;
+  const normalized = normalizeGenerationRequest(transposed
+    ? { ...requested, rows: requested.cols, cols: requested.rows }
+    : requested);
+  const request = transposed ? { ...normalized, rows: normalized.cols, cols: normalized.rows } : normalized;
+  const sourceCells = source && sourceCutoutCells(source);
+  const catalogCells = transposed ? sourceCells?.map(([row, col]): [number, number] => [col, row]) : sourceCells;
   return {
-    ...input,
-    request: { ...request, cutoutCells: source && sourceCutoutCells(source) },
+    ...options,
+    request: { ...request, cutoutCells: request.fixedGeometry?.cutoutCells ?? catalogCells },
     optimalGeometry: request.generatorMode === "optimal",
     diversityFingerprints: input.diversityFingerprints ?? input.fingerprints,
     arrows: TEMPLATE_NATIVE_ARROWS,
@@ -78,46 +89,63 @@ function nativeSearchInput(input: NativeSearchInput, request: TemplateGeneration
 }
 
 export function generateNativeCandidate(input: NativeSearchInput, control: number): NativeSearchResult {
-  const request = normalizeGenerationRequest(input.request);
-  const output = JSON.parse(addon().generateTemplate(JSON.stringify(nativeSearchInput(input, request)), control)) as {
+  const nativeInput = nativeSearchInput(input);
+  const output = JSON.parse(addon().generateTemplate(JSON.stringify(nativeWireInput(nativeInput)), control)) as {
     candidate: NativeCandidate | null; rngPosition: number; diagnostics: Record<string, number>; stopped: boolean;
   };
   if (!output.candidate) return { ...output, candidate: null };
-  const candidate = materializeNativeCandidate(output.candidate, request, input);
+  const candidate = materializeNativeCandidate(output.candidate, nativeInput);
   const pictures = candidate.metrics.pictureBounds;
-  if (pictures.some(p => p.width === 3 && p.height === 3) && !picturesMatchFillSlots(candidate.fsh, pictures)) {
+  if (pictures.length && !picturesMatchFillSlots(candidate.fsh, pictures)) {
     return { ...output, candidate: null };
   }
   return { ...output, candidate };
 }
 
-function materializeNativeCandidate(c: NativeCandidate, request: TemplateGenerationRequest, input: NativeSearchInput): GeneratedTemplate {
+function nativeWireInput(input: ReturnType<typeof nativeSearchInput>) {
+  const { request } = input;
+  const pictures = request.fixedGeometry
+    ? { mode: "fixed", items: request.fixedGeometry.pictures }
+    : request.pictures;
+  return { ...input, request: { ...request, pictures } };
+}
+
+function materializeNativeCandidate(c: NativeCandidate, input: ReturnType<typeof nativeSearchInput>): GeneratedTemplate {
+  const { request } = input;
   const fail = (reason: string): never => { throw new Error(`Rust template failed independent validation: ${reason}`); };
   if (c.rows !== request.rows || c.cols !== request.cols || c.mask.length !== c.rows || c.codes.length !== c.rows || c.mask.some((r) => r.length !== c.cols || !/^[*#%]+$/u.test(r)) || c.codes.some((r) => r.length !== c.cols)) fail("dimensions or mask");
-  const grid: Grid = {
+  const geometry: Grid = {
     rows: c.rows, cols: c.cols, marker: markerFor(c.rows, c.cols, 2), formatVersion: 2,
     templateTypeCode: "S", templateType: "scanword", codes: c.codes,
     data: c.mask.map((row, r) => [...row].map((cell, col) => cell === "*" && c.codes[r][col] ? arrowCellForCode(c.codes[r][col]) : cell).join("")),
   };
-  const orientationNames = getSourceCutout(request.cutoutPresetId) ? ["fixed"]
+  const orientationNames = request.cutoutCells ? ["fixed"]
     : request.cutoutPresetId === "edge-bite" ? ["left", "right", "top", "bottom"]
     : request.cutoutPresetId === "opposite-edge-bites" ? ["left-right", "top-bottom"]
     : request.cutoutPresetId === "none" ? ["none"] : request.cutoutPresetId === "center-window" ? ["center"]
     : ["top-left", "top-right", "bottom-right", "bottom-left"];
   const orientation = orientationNames.indexOf(c.orientation);
   if (orientation < 0) fail("cutout orientation");
-  const expectedCutout = buildCutout(request, { int: () => orientation }).cells;
-  for (let r = 0; r < grid.rows; r += 1) for (let col = 0; col < grid.cols; col += 1) {
-    if ((grid.data[r][col] === "%") !== expectedCutout.has(`${r},${col}`)) fail("cutout cells");
+  const expectedCutout = request.cutoutCells
+    ? new Set(request.cutoutCells.map(([row, col]) => `${row},${col}`))
+    : buildCutout(request, { int: () => orientation }).cells;
+  for (let r = 0; r < geometry.rows; r += 1) for (let col = 0; col < geometry.cols; col += 1) {
+    if ((geometry.data[r][col] === "%") !== expectedCutout.has(`${r},${col}`)) fail("cutout cells");
   }
-  if (c.pictures.some((p) => !Number.isInteger(p.row) || !Number.isInteger(p.col) || p.row < 0 || p.col < 0 || !isSupportedTemplatePictureSize(p.width, p.height) || p.row + p.height > grid.rows || p.col + p.width > grid.cols)) fail("photo dimensions");
+  const fixed = request.fixedGeometry;
+  if (fixed) {
+    if (!samePictureBounds(c.pictures, fixed.pictures)) fail("fixed photo bounds");
+  } else {
+    if (c.pictures.some((p) => !Number.isInteger(p.row) || !Number.isInteger(p.col) || p.row < 0 || p.col < 0 || !isSupportedTemplatePictureSize(p.width, p.height) || p.row + p.height > geometry.rows || p.col + p.width > geometry.cols)) fail("photo dimensions");
+    const expectedPictures = request.pictures.mode === "auto" ? request.pictures.count : request.pictures.items.length;
+    if (c.pictures.length !== expectedPictures || request.pictures.mode === "manual" && request.pictures.items.some((size, i) => size.width !== c.pictures[i].width || size.height !== c.pictures[i].height)) fail("requested photos");
+  }
+  const grid = withPhotoAreas(geometry, c.pictures);
   const report = verifyTemplateInvariants(grid);
   if (!report.valid) fail(report.errors.join(", "));
   if (report.slotCount !== c.slotCount || report.intersections !== c.intersections) fail("topology counters");
   if (verifyClueOwnership(grid, c.pictures).length) fail("clue ownership");
-  if (!samePictureBounds(recognizePictureBounds(grid, c.pictures), c.pictures)) fail("photo bounds");
-  const expectedPictures = request.pictures.mode === "auto" ? request.pictures.count : request.pictures.items.length;
-  if (c.pictures.length !== expectedPictures || request.pictures.mode === "manual" && request.pictures.items.some((size, i) => size.width !== c.pictures[i].width || size.height !== c.pictures[i].height)) fail("requested photos");
+  if (!verifyPictureGeometry(grid, c.pictures, fixed !== undefined)) fail("photo bounds");
   const fingerprint = geometryFingerprint(grid);
   if (fingerprint !== c.fingerprint || input.fingerprints.includes(fingerprint) || !isDiverseGeometry(fingerprint, input.diversityFingerprints ?? input.fingerprints)) fail("diversity");
   if (templateSupplyDeficit(report.lengthDistribution, report.slotCount, input.dictionaryCounts, input.weights)) fail("dictionary length supply");
@@ -157,6 +185,7 @@ export function optimalRefinementBudget(request: TemplateGenerationRequest): num
 }
 
 export function requiresTargetCrossingShare(request: TemplateGenerationRequest): boolean {
+  if (request.fixedGeometry || request.puzzleType === "crossword") return false;
   const noPictures = request.pictures.mode === "auto" ? request.pictures.count === 0 : request.pictures.items.length === 0;
   return noPictures && request.cutoutPresetId === "none"
     && ((request.cols === 23 && request.rows === 31) || (request.cols === 31 && request.rows === 23));
@@ -192,13 +221,14 @@ function runNativeRefinement(
   base: GeneratedTemplate, input: NativeSearchInput, control: number, maxMs: number,
   refine: NonNullable<NativeModule["refineTemplate"]>, options: RefinementOptions,
 ): GeneratedTemplate | null {
-  const request = normalizeGenerationRequest(input.request);
+  const nativeInput = nativeSearchInput(input);
+  const { request } = nativeInput;
   const pictures = base.metrics.pictureBounds;
   const { orderSalt, ...plan } = options;
   const raw = JSON.parse(refine(JSON.stringify({
-    input: nativeSearchInput(input, request),
+    input: nativeWireInput(nativeInput),
     mask: base.grid.data.map(row => row.replace(/[^#%]/gu, "*")),
-    codes: base.grid.codes,
+    codes: base.grid.codes.map((codes, row) => codes.map((code, col) => base.grid.data[row][col] === "#" ? 0 : code)),
     pictures,
     maxFlips: 4,
     twoWeight: 12,
@@ -210,7 +240,7 @@ function runNativeRefinement(
     ...raw, slotCount: raw.metrics.slots, intersections: raw.metrics.crossings,
     rows: request.rows, cols: request.cols, pictures, orientation: base.metrics.cutoutOrientation,
     regionalRepairCount: base.metrics.regionalRepairCount ?? 0, maskFamily: base.metrics.maskFamily ?? "",
-  }, request, input);
+  }, nativeInput);
   if (pictures.length && !picturesMatchFillSlots(option.fsh, pictures)) return null;
   return option;
 }

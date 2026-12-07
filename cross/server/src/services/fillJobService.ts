@@ -53,7 +53,7 @@ import {
   normalizeWordKey,
   sortDictionaryByUsagePriority,
 } from "../utils/fillShared";
-import { buildCrw } from "../utils/writeCrw";
+import { buildCrw, validateCrwLayout } from "../utils/writeCrw";
 import { buildCrosswordTextFiles } from "../utils/crosswordTextExport";
 import { type Grid, type Slot } from "../types";
 import { loadDefinitions, loadDictionaryByTemplate, loadDictionaryWithDefinitionLengthsByTemplate, loadDictionaryWordIdsByTemplate, type DictionaryFilterTemplate } from "./dictionary";
@@ -3370,6 +3370,7 @@ export async function finalizeFillJob(jobId: bigint, payloadRaw: unknown): Promi
     let solvedRows: string[] | null = null;
     if (!errors.length) {
       try {
+        if (options.writeCrw && template.path) validateCrwLayout(template.grid, slots);
         solvedRows = buildSolvedGridFromSlots(template, states);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

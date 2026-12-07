@@ -7,10 +7,11 @@ vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
 vi.mock("@/components/dictionary/AddDefinitionModal", () => ({ AddDefinitionModal: () => null }));
 vi.mock("@/components/dictionary/DefTagsModal", () => ({ DefTagsModal: () => null }));
 
-function renderRow(isImageable: boolean, hasImage: boolean, roots: string[] = []) {
+function renderRow(isImageable: boolean, hasImage: boolean, roots: string[] = [], wordText = "cat") {
   return render(
     <WordRow
-      word={{ id: "1", word_text: "cat", roots, isImageable, hasImage, opred_v: [] }}
+      word={{ id: "1", word_text: wordText, roots, isImageable, hasImage, opred_v: [] }}
+      language="ru"
       onEditWordStart={vi.fn()}
       onEditDefStart={vi.fn()}
       onRequestDeleteWord={vi.fn()}
@@ -25,15 +26,30 @@ function renderRow(isImageable: boolean, hasImage: boolean, roots: string[] = []
 }
 
 describe("word roots", () => {
-  it("displays all verified roots in order", () => {
-    renderRow(false, false, ["лес", "степь"]);
-    expect(screen.getByText("wordRoot")).toBeInTheDocument();
-    expect(screen.getByText("лес, степь")).toBeVisible();
+  it("highlights matching roots within the word and preserves its spelling", () => {
+    renderRow(false, false, ["лес", "СТЕПЬ"], "Лесостепь");
+    const firstRoot = screen.getByText("Лес");
+    expect(firstRoot).toHaveClass("underline");
+    expect(screen.getByText("степь")).toHaveClass("underline");
+    expect(firstRoot.parentElement).toHaveTextContent("Лесостепь");
+    expect(screen.queryByText("wordRoot")).not.toBeInTheDocument();
   });
 
-  it("labels the empty value as unverified", () => {
-    renderRow(false, false);
-    expect(screen.getByText("wordRootUnknown")).toBeInTheDocument();
+  it("highlights a root with legacy Russian spelling without changing the displayed word", () => {
+    renderRow(false, false, ["ёж"], "Ежик");
+    const root = screen.getByText("Еж");
+    expect(root).toHaveClass("underline");
+    expect(root.parentElement).toHaveTextContent("Ежик");
+  });
+
+  it.each([
+    { label: "missing roots", roots: [] },
+    { label: "an unmatched root", roots: ["dog"] },
+  ])("leaves the word unhighlighted with $label", ({ roots }) => {
+    const { container } = renderRow(false, false, roots);
+    expect(screen.getByText("cat")).toBeVisible();
+    expect(container.querySelector(".underline")).not.toBeInTheDocument();
+    expect(screen.queryByText("wordRootUnknown")).not.toBeInTheDocument();
   });
 });
 
@@ -42,7 +58,7 @@ describe("word image status", () => {
     renderRow(false, hasImage);
     expect(screen.queryByLabelText("wordIsImageable")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("wordHasImage")).not.toBeInTheDocument();
-    expect(screen.getByText("cat").firstElementChild).toHaveClass("controls-hover-visible");
+    expect(screen.getByRole("button", { name: "addDefinition" }).parentElement).toHaveClass("controls-hover-visible");
   });
 
   it("shows only the imageability indicator when no image is saved", () => {

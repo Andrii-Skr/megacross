@@ -43,7 +43,7 @@ const crw = buildCrw(parsedModern, modernSlots, ["#######", "#АБВ%ГД", "###
 assert.equal(crw.subarray(9, 12).toString("ascii"), parsedModern.marker);
 assert.ok(crw.includes(0x25));
 
-for (const code of [...Object.keys(CLUE_MAP).map(Number), 0x2f]) {
+for (const code of Object.keys(CLUE_MAP).map(Number)) {
   const arrowGrid: Grid = {
     rows: 1,
     cols: 1,

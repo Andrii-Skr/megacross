@@ -99,7 +99,6 @@ export function buildLenCounts(slots: Slot[]): Map<number, number> {
 }
 
 function analyzeTemplate(slots: Slot[]): TemplateStats {
-  const cellUse = new Map<string, number>();
   const cellSlots = new Map<string, number[]>();
   const adjacency = new Map<number, Set<number>>();
   for (const slot of slots) {
@@ -110,10 +109,9 @@ function analyzeTemplate(slots: Slot[]): TemplateStats {
     letters += slot.len;
     for (const [r, c] of slot.cells) {
       const key = `${r},${c}`;
-      cellUse.set(key, (cellUse.get(key) ?? 0) + 1);
       const list = cellSlots.get(key);
       if (list) {
-        list.push(slot.id);
+        if (list.at(-1) !== slot.id) list.push(slot.id);
       } else {
         cellSlots.set(key, [slot.id]);
       }
@@ -131,7 +129,7 @@ function analyzeTemplate(slots: Slot[]): TemplateStats {
       }
     }
   }
-  const uniqueCells = cellUse.size;
+  const uniqueCells = cellSlots.size;
   const density = uniqueCells ? intersections / uniqueCells : 0;
   const degrees = slots.map((slot) => adjacency.get(slot.id)?.size ?? 0);
   const maxDegree = degrees.length ? Math.max(...degrees) : 0;

@@ -2,10 +2,20 @@
 
 import { X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { type ComponentProps, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  type ComponentProps,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { fetcher } from "@/lib/fetcher";
 import { cn } from "@/lib/utils";
 
@@ -53,6 +63,9 @@ export function TagSelector({
   const t = useTranslations();
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<TagOption[]>([]);
+  const generatedInputId = useId();
+  const fieldId = inputId ?? generatedInputId;
+  const inputRef = useRef<HTMLInputElement>(null);
   const inputLabel = t(labelKey);
 
   useEffect(() => {
@@ -108,13 +121,26 @@ export function TagSelector({
   }
 
   const inputClass = inputSize === "sm" ? "h-9 text-xs" : undefined;
+  const suggestionButtons = suggestions.map((suggestion) => (
+    <Badge key={suggestion.id} asChild variant="outline" className="cursor-pointer">
+      <button
+        type="button"
+        onClick={() => {
+          addTag(suggestion);
+          inputRef.current?.focus();
+        }}
+      >
+        <span className="mb-1 h-3">{suggestion.name}</span>
+      </button>
+    </Badge>
+  ));
 
   return (
     <div className={cn("grid gap-1 w-full min-w-0", className)}>
       {showLabel && (
-        <span className="text-sm text-muted-foreground" id={inputId ? `${inputId}-label` : undefined}>
+        <Label htmlFor={fieldId} className="font-normal leading-5 text-muted-foreground">
           {inputLabel}
-        </span>
+        </Label>
       )}
       <div className="space-y-2">
         {compact ? (
@@ -149,8 +175,8 @@ export function TagSelector({
                 ))}
                 <div className={cn("relative min-w-[7rem] flex-1", inputTrailing && "pr-6")}>
                   <Input
-                    id={inputId}
-                    aria-labelledby={showLabel && inputId ? `${inputId}-label` : undefined}
+                    id={fieldId}
+                    ref={inputRef}
                     aria-label={!showLabel ? inputLabel : undefined}
                     className={cn(
                       "h-8 min-w-[7rem] flex-1 border-none bg-transparent px-0 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0",
@@ -176,15 +202,7 @@ export function TagSelector({
             </div>
             {(suggestions.length > 0 || canCreate) && (
               <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-md border bg-popover p-2 shadow-lg space-y-2">
-                {suggestions.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {suggestions.map((s) => (
-                      <Badge key={s.id} variant="outline" className="cursor-pointer" onClick={() => addTag(s)}>
-                        <span className="mb-1 h-3">{s.name}</span>
-                      </Badge>
-                    ))}
-                  </div>
-                )}
+                {suggestions.length > 0 && <div className="flex flex-wrap gap-1">{suggestionButtons}</div>}
                 {canCreate && (
                   <div>
                     <Button
@@ -205,8 +223,8 @@ export function TagSelector({
           <>
             <div className="relative">
               <Input
-                id={inputId}
-                aria-labelledby={showLabel && inputId ? `${inputId}-label` : undefined}
+                id={fieldId}
+                ref={inputRef}
                 aria-label={!showLabel ? inputLabel : undefined}
                 className={cn("w-full", inputClass, inputTrailing ? "pr-8" : undefined, inputClassName)}
                 placeholder={t(placeholderKey)}
@@ -224,15 +242,7 @@ export function TagSelector({
                 <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center">{inputTrailing}</div>
               )}
             </div>
-            {suggestions.length > 0 && (
-              <div className="mt-1 flex flex-wrap gap-1">
-                {suggestions.map((s) => (
-                  <Badge key={s.id} variant="outline" className="cursor-pointer" onClick={() => addTag(s)}>
-                    <span className="mb-1 h-3">{s.name}</span>
-                  </Badge>
-                ))}
-              </div>
-            )}
+            {suggestions.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{suggestionButtons}</div>}
             {canCreate && (
               <div className="mt-2">
                 <Button

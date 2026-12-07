@@ -1,5 +1,6 @@
 use crate::model::*;
-use crate::topology::{fits, matching_arrows};
+#[cfg(test)]
+use crate::topology::matching_arrows;
 use std::collections::{HashMap, VecDeque};
 use std::ops::Deref;
 
@@ -60,6 +61,7 @@ impl Directions {
         };
         self.len += 1;
     }
+    #[cfg(test)]
     fn as_slice(&self) -> &[u8] {
         match self.bits {
             1 => &[2],
@@ -101,7 +103,7 @@ pub struct Problem {
 #[derive(Default)]
 struct ProblemScratch {
     by_cell: Vec<usize>,
-    starts: Vec<usize>,
+
     resources: Vec<Option<usize>>,
     groups: Vec<Group>,
 }
@@ -126,33 +128,41 @@ fn problem_into<'a>(
 ) -> ProblemView<'a> {
     let mask = &e.mask;
     scratch.by_cell.resize(mask.cells.len(), NONE);
-    scratch.by_cell.fill(NONE);
+
     scratch.resources.clear();
     scratch.resources.resize(pictures.len(), None);
+    // Each current clue cell is assigned below. The neighborhood lookup only
+    // emits offsets that lead to a clue, so stale IDs on other cells are unused.
     let by_cell = &mut scratch.by_cell;
     let resources = &mut scratch.resources;
+    let mut photo_rows = [0u64; 40];
     for (id, p) in pictures.iter().enumerate() {
+        let span = ((1u64 << p.width) - 1) << p.col;
         for r in p.row..p.row + p.height {
+            photo_rows[r] |= span;
             for c in p.col..p.col + p.width {
                 by_cell[r * mask.cols + c] = id;
             }
         }
     }
-    for (i, &cell) in mask.cells.iter().enumerate() {
-        if cell == CLUE && by_cell[i] == NONE {
+    let clues = ClueRows::new(mask);
+    for (r, &photos) in photo_rows.iter().take(mask.rows).enumerate() {
+        let bits = clues.row(r);
+        let mut ordinary = bits & !photos;
+        while ordinary != 0 {
+            let c = ordinary.trailing_zeros() as usize;
+            let i = r * mask.cols + c;
             by_cell[i] = resources.len();
             resources.push(Some(i));
+            ordinary &= ordinary - 1;
         }
     }
-    scratch.starts.resize(mask.cells.len(), NONE);
-    scratch.starts.fill(NONE);
-    let starts = &mut scratch.starts;
     let groups = &mut scratch.groups;
     let mut active_groups = 0;
+    // Both rendered-slot scans visit starts in row-major order.
     for slot in e.slots(arrows) {
         let i = slot.start;
-        if starts[i] == NONE {
-            starts[i] = active_groups;
+        if active_groups == 0 || groups[active_groups - 1].start != i {
             if active_groups == groups.len() {
                 groups.push(Group {
                     start: i,
@@ -167,24 +177,48 @@ fn problem_into<'a>(
             }
             active_groups += 1;
         }
-        groups[starts[i]].dirs.push(if slot.down { 8 } else { 6 });
+        groups[active_groups - 1]
+            .dirs
+            .push(if slot.down { 8 } else { 6 });
     }
+    let lookup = arrows.neighbors();
+    let width = mask.cols as isize;
+    let deltas = [
+        -width - 1,
+        -width,
+        -width + 1,
+        -1,
+        0,
+        1,
+        width - 1,
+        width,
+        width + 1,
+    ];
     for group in &mut groups[..active_groups] {
-        for arrow in matching_arrows(arrows, group.dirs.as_slice()) {
-            if !fits(mask, group.start, arrow) {
-                continue;
-            }
-            let ids: ResourceIds = arrow
-                .offsets
-                .iter()
-                .map(|p| by_cell[mask.offset(group.start, p[0], p[1]).unwrap()])
-                .collect();
-            if ids.contains(&NONE) || (ids.len() == 2 && ids[0] == ids[1]) {
-                continue;
-            }
+        let (r, c) = (group.start / mask.cols, group.start % mask.cols);
+        let clue_bits = clues.neighborhood(r, c);
+        for arrow in lookup.get(group.dirs.bits, clue_bits) {
+            let first = by_cell[group
+                .start
+                .wrapping_add_signed(deltas[arrow.first as usize])];
+            let resources = if let Some(second) = arrow.second {
+                let second = by_cell[group.start.wrapping_add_signed(deltas[second as usize])];
+                if first == second {
+                    continue;
+                }
+                ResourceIds {
+                    ids: [first, second],
+                    len: 2,
+                }
+            } else {
+                ResourceIds {
+                    ids: [first, 0],
+                    len: 1,
+                }
+            };
             group.options.push(OptionClue {
                 code: arrow.code,
-                resources: ids,
+                resources,
             });
         }
     }
@@ -225,22 +259,103 @@ fn augment(
 }
 fn relaxed_augment(
     id: usize,
-    answers: &[Vec<usize>],
+    answers: &[(usize, usize)],
+    groups: &[Group],
     seen: &mut [usize],
     stamp: usize,
     claimed: &mut [usize],
 ) -> bool {
-    for &r in &answers[id] {
+    let (group, dir) = answers[id];
+    for option in &groups[group].options {
+        let r = option.resources[dir];
         if seen[r] == stamp {
             continue;
         }
         seen[r] = stamp;
-        if claimed[r] == NONE || relaxed_augment(claimed[r], answers, seen, stamp, claimed) {
+        if claimed[r] == NONE || relaxed_augment(claimed[r], answers, groups, seen, stamp, claimed)
+        {
             claimed[r] = id;
             return true;
         }
     }
     false
+}
+#[cfg(test)]
+fn single_capacity(
+    groups: &[Group],
+    singles: &[usize],
+    resource_count: usize,
+) -> (usize, Vec<usize>) {
+    let mut claimed = vec![NONE; resource_count];
+    let mut selected = vec![None; groups.len()];
+    let mut seen = vec![NONE; resource_count];
+    single_capacity_from(groups, singles, &mut claimed, &mut selected, &mut seen)
+}
+// A matched resource is dispensable exactly when an alternating path from a
+// free resource reaches it. Every other matched resource is used in every
+// maximum matching of the single starts. Blocking k such resources lowers
+// the maximum by at least k, even when additional resources are blocked.
+// Entries already matched by the earlier greedy pass remain valid when the
+// reservations are lifted. Augment only those starts that are still unmatched.
+fn single_capacity_from(
+    groups: &[Group],
+    singles: &[usize],
+    claimed: &mut [usize],
+    selected: &mut [Option<usize>],
+    seen: &mut [usize],
+) -> (usize, Vec<usize>) {
+    let resource_count = claimed.len();
+    let reserved = vec![false; resource_count];
+    seen.fill(NONE);
+    let mut maximum = 0;
+    for &g in singles {
+        if selected[g].is_some() || augment(g, groups, &reserved, seen, g, claimed, selected) {
+            maximum += 1;
+        }
+    }
+    if maximum == 0 {
+        return (0, Vec::new());
+    }
+    if maximum == resource_count {
+        return (maximum, (0..resource_count).collect());
+    }
+    let mut heads = vec![NONE; resource_count];
+    let mut edges = Vec::new();
+    for &g in singles {
+        let Some(o) = selected[g] else { continue };
+        let matched = groups[g].options[o].resources[0];
+        for option in &groups[g].options {
+            let r = option.resources[0];
+            if r != matched {
+                let next = heads[r];
+                heads[r] = edges.len();
+                edges.push((matched, next));
+            }
+        }
+    }
+    let mut stack = Vec::new();
+    let mut reachable = vec![false; resource_count];
+    for (r, &g) in claimed.iter().enumerate() {
+        if g == NONE && heads[r] != NONE {
+            stack.push(r);
+            reachable[r] = true;
+        }
+    }
+    while let Some(r) = stack.pop() {
+        let mut edge = heads[r];
+        while edge != NONE {
+            let (to, next) = edges[edge];
+            if !reachable[to] {
+                reachable[to] = true;
+                stack.push(to);
+            }
+            edge = next;
+        }
+    }
+    let essential = (0..resource_count)
+        .filter(|&r| claimed[r] != NONE && !reachable[r])
+        .collect();
+    (maximum, essential)
 }
 struct Component<'a> {
     groups: &'a [Group],
@@ -250,6 +365,8 @@ struct Component<'a> {
     reserved_count: usize,
     claimed: Vec<usize>,
     single_selected: Vec<Option<usize>>,
+    single_capacity: Option<(usize, Vec<usize>)>,
+    tail_gain: Option<Vec<usize>>,
     singles_memo_enabled: bool,
     singles_memo: HashMap<Vec<bool>, bool>,
     seen: Vec<usize>,
@@ -271,6 +388,27 @@ impl Component<'_> {
                 // best_count never decreases while this memo is alive, a seen
                 // mask cannot improve best again or replace its double prefix.
                 return success;
+            }
+            let (unrestricted, essential) = self.single_capacity.get_or_insert_with(|| {
+                single_capacity_from(
+                    self.groups,
+                    &self.singles,
+                    &mut self.claimed,
+                    &mut self.single_selected,
+                    &mut self.seen,
+                )
+            });
+            let lost = essential.iter().filter(|&&r| self.reserved[r]).count();
+            let possible = *unrestricted - lost;
+            let cannot_cover = self.require_all && possible < self.singles.len();
+            let cannot_improve =
+                !self.require_all && (self.reserved_count + possible) as isize <= self.best_count;
+            if cannot_cover || cannot_improve {
+                if self.singles_memo.len() < 64 {
+                    self.singles_memo
+                        .insert(self.reserved.clone(), cannot_improve);
+                }
+                return cannot_improve;
             }
         }
         self.claimed.fill(NONE);
@@ -307,7 +445,38 @@ impl Component<'_> {
         }
         true
     }
+    // A double start contributes at most two resources. Each essential single
+    // resource it takes costs one attainable single match. The suffix sum uses
+    // the best such gain for each remaining double; conflicts can only lower it.
+    fn cannot_improve(&mut self, index: usize) -> bool {
+        let Some((maximum, essential)) = &self.single_capacity else {
+            return false;
+        };
+        let tail = self.tail_gain.get_or_insert_with(|| {
+            let mut needed = vec![false; self.reserved.len()];
+            for &r in essential {
+                needed[r] = true;
+            }
+            let mut tail = vec![0; self.doubles.len() + 1];
+            for (d, &g) in self.doubles.iter().enumerate().rev() {
+                let gain = self.groups[g]
+                    .options
+                    .iter()
+                    .map(|o| 2 - o.resources.iter().filter(|&&r| needed[r]).count())
+                    .max()
+                    .unwrap_or(0);
+                tail[d] = tail[d + 1] + gain;
+            }
+            tail
+        });
+        let lost = essential.iter().filter(|&&r| self.reserved[r]).count();
+        let possible = self.reserved_count + maximum - lost + tail[index];
+        possible as isize <= self.best_count
+    }
     fn search(&mut self, index: usize) {
+        self.search_with_proof(index, false);
+    }
+    fn search_with_proof(&mut self, index: usize, no_improvement: bool) {
         let reserved = self.reserved_count;
         if self.best_count == self.upper as isize
             || (reserved + 2 * (self.doubles.len() - index) + self.singles.len()) as isize
@@ -320,7 +489,9 @@ impl Component<'_> {
             return;
         }
         if index == self.doubles.len() {
-            self.singles();
+            if !no_improvement {
+                self.singles();
+            }
             return;
         }
         if *self.choices >= self.max_choices {
@@ -329,6 +500,13 @@ impl Component<'_> {
         }
         *self.choices += 1;
         if self.require_all && reserved > 0 && !self.singles() {
+            return;
+        }
+        // A branch cannot displace an incumbent if even its upper bound is
+        // too low. Keep walking the original bounded decision nodes so later
+        // components receive exactly the same number of choices.
+        let no_improvement = no_improvement || !self.require_all && self.cannot_improve(index);
+        if no_improvement && index + 1 == self.doubles.len() {
             return;
         }
         let group = self.doubles[index];
@@ -342,7 +520,7 @@ impl Component<'_> {
                 self.reserved[r] = true;
                 self.reserved_count += 1;
             }
-            self.search(index + 1);
+            self.search_with_proof(index + 1, no_improvement);
             self.chosen[group] = None;
             for &r in &self.groups[group].options[option].resources {
                 self.reserved[r] = false;
@@ -353,31 +531,37 @@ impl Component<'_> {
             }
         }
         if !self.require_all {
-            self.search(index + 1);
+            self.search_with_proof(index + 1, no_improvement);
         }
     }
 }
 #[derive(Clone)]
 struct CachedComponent {
+    budget: usize,
+    truncated: bool,
     selected: Vec<Option<usize>>,
     choices: usize,
     exhaustive: bool,
 }
 #[derive(Default)]
 pub struct MatchingCache {
-    entries: HashMap<Vec<usize>, CachedComponent>,
-    order: VecDeque<Vec<usize>>,
+    entries: HashMap<Vec<u16>, CachedComponent>,
+    order: VecDeque<Vec<u16>>,
     key_words: usize,
     problem_scratch: ProblemScratch,
     owners_scratch: Vec<Vec<usize>>,
     owner_seen_scratch: Vec<usize>,
     component_scratch: Vec<usize>,
     resource_ids_scratch: Vec<usize>,
-    key_scratch: Vec<usize>,
+    key_scratch: Vec<u16>,
     pub hits: usize,
 }
 impl MatchingCache {
-    fn insert(&mut self, key: Vec<usize>, value: CachedComponent) {
+    fn insert(&mut self, key: Vec<u16>, value: CachedComponent) {
+        if let Some(entry) = self.entries.get_mut(&key) {
+            *entry = value;
+            return;
+        }
         const MAX_WORDS: usize = 262144;
         if key.len() > MAX_WORDS {
             return;
@@ -416,8 +600,28 @@ pub(crate) fn match_groups_cached(
     max_choices: usize,
     require_all: bool,
     control: &Control,
-    mut cache: Option<&mut MatchingCache>,
+    cache: Option<&mut MatchingCache>,
 ) -> Match {
+    match_groups_below(
+        groups,
+        resource_count,
+        max_choices,
+        require_all,
+        control,
+        cache,
+        usize::MAX,
+    )
+    .unwrap()
+}
+fn match_groups_below(
+    groups: &[Group],
+    resource_count: usize,
+    max_choices: usize,
+    require_all: bool,
+    control: &Control,
+    mut cache: Option<&mut MatchingCache>,
+    unmatched_limit: usize,
+) -> Option<Match> {
     // Reuse each resource's adjacency vector across evaluations. Clearing every
     // retained row and stamp also handles changing picture/clue resource counts.
     let (mut owners, mut seen, mut component, mut resource_ids, mut key) = cache
@@ -452,8 +656,12 @@ pub(crate) fn match_groups_cached(
     let mut visited = vec![false; groups.len()];
     let mut choices = 0;
     let mut exhaustive = true;
+    let mut unmatched = 0;
     let mut resource_marks = vec![NONE; resource_count];
     let mut resource_local = vec![NONE; resource_count];
+    let mut single_claims = vec![NONE; resource_count];
+    let mut single_seen = vec![NONE; resource_count];
+    let none_reserved = vec![false; resource_count];
     for root in 0..groups.len() {
         if visited[root] {
             continue;
@@ -482,6 +690,52 @@ pub(crate) fn match_groups_cached(
                 }
             }
         }
+        // An isolated start owns every resource in its choices exclusively.
+        // Greedy matching selects its first option without consuming any branch budget.
+        if component.len() == 1 {
+            selected[root] = ((1..=2).contains(&groups[root].dirs.len)
+                && !groups[root].options.is_empty())
+            .then_some(0);
+            unmatched += usize::from(selected[root].is_none());
+            if unmatched >= unmatched_limit {
+                break;
+            }
+            continue;
+        }
+        // Single-direction starts form an ordinary bipartite graph. Running the
+        // same stable augmentation once already obtains its maximum matching.
+        if component.iter().all(|&g| groups[g].dirs.len == 1) {
+            component.sort_by_key(|&g| groups[g].options.len());
+            for &g in &component {
+                if !augment(
+                    g,
+                    groups,
+                    &none_reserved,
+                    &mut single_seen,
+                    g,
+                    &mut single_claims,
+                    &mut selected,
+                ) && require_all
+                {
+                    // The general matcher reports no partial solution when all
+                    // starts in this component are required and any one fails.
+                    for &g in &component {
+                        selected[g] = None;
+                    }
+                    break;
+                }
+            }
+            if unmatched_limit != usize::MAX {
+                unmatched += component
+                    .iter()
+                    .filter(|&&group| selected[group].is_none())
+                    .count();
+                if unmatched >= unmatched_limit {
+                    break;
+                }
+            }
+            continue;
+        }
         // Solve each conflict component in its own compact index space. Most components
         // contain one or two starts; global-sized work arrays made those quadratic.
         resource_ids.sort_unstable();
@@ -489,31 +743,52 @@ pub(crate) fn match_groups_cached(
             resource_local[global] = local;
         }
         // Resource ranks and component order fully describe this subproblem.
-        // Include the remaining shared branch budget: a truncated result is not
-        // interchangeable with an exact result or a result from a larger budget.
-        let cacheable = component.len() <= 8;
+        // An untruncated traversal can be replayed under any remaining budget
+        // that covers its visited nodes. A truncated traversal needs the same budget.
+        let cacheable = component.len() <= 128
+            && resource_ids.len() <= 32768
+            && component.iter().all(|&g| {
+                groups[g].options.len() <= u16::MAX as usize
+                    && groups[g].dirs.len <= u16::MAX as usize
+            });
         if let Some(cache) = cache.as_deref_mut().filter(|_| cacheable) {
             key.clear();
             key.extend([
-                max_choices.saturating_sub(choices),
-                usize::from(require_all),
-                resource_ids.len(),
-                component.len(),
+                u16::from(require_all),
+                resource_ids.len() as u16,
+                component.len() as u16,
             ]);
             for &g in &component {
-                key.extend([groups[g].dirs.len, groups[g].options.len()]);
+                key.extend([groups[g].dirs.len as u16, groups[g].options.len() as u16]);
                 for option in &groups[g].options {
-                    key.push(option.resources.len());
-                    key.extend(option.resources.iter().map(|&r| resource_local[r]));
+                    let first = resource_local[option.resources[0]] as u16;
+                    if option.resources.len() == 2 {
+                        key.extend([first | 0x8000, resource_local[option.resources[1]] as u16]);
+                    } else {
+                        key.push(first);
+                    }
                 }
             }
-            if let Some(saved) = cache.entries.get(key.as_slice()) {
+            let budget = max_choices.saturating_sub(choices);
+            if let Some(saved) = cache.entries.get(key.as_slice()).filter(|saved| {
+                saved.budget == budget || !saved.truncated && saved.choices <= budget
+            }) {
                 for (&global, &choice) in component.iter().zip(&saved.selected) {
                     selected[global] = choice;
                 }
                 choices += saved.choices;
                 exhaustive &= saved.exhaustive;
                 cache.hits += 1;
+                if unmatched_limit != usize::MAX {
+                    unmatched += saved
+                        .selected
+                        .iter()
+                        .filter(|choice| choice.is_none())
+                        .count();
+                    if unmatched >= unmatched_limit {
+                        break;
+                    }
+                }
                 continue;
             }
         }
@@ -570,6 +845,8 @@ pub(crate) fn match_groups_cached(
             reserved_count: 0,
             claimed: vec![NONE; resource_count],
             single_selected: vec![None; groups.len()],
+            single_capacity: None,
+            tail_gain: None,
             singles_memo_enabled: false,
             singles_memo: HashMap::new(),
             seen: vec![NONE; resource_count],
@@ -602,25 +879,30 @@ pub(crate) fn match_groups_cached(
         state.reserved.fill(false);
         state.reserved_count = 0;
         if state.best_count < state.upper as isize {
-            let mut answers = Vec::new();
+            // The grouped greedy assignment is a valid matching in the relaxed
+            // graph. Start from it and augment just the remaining answers.
+            let mut answers = Vec::with_capacity(state.singles.len() + 2 * state.doubles.len());
+            let mut free = Vec::new();
+            let mut claimed = vec![NONE; resource_count];
             for &g in &local_ids {
                 for dir in 0..groups[g].dirs.len {
-                    let mut ids = Vec::new();
-                    for o in &groups[g].options {
-                        let r = o.resources[dir];
-                        if !ids.contains(&r) {
-                            ids.push(r);
-                        }
+                    let id = answers.len();
+                    answers.push((g, dir));
+                    if let Some(o) = state.best[g] {
+                        claimed[groups[g].options[o].resources[dir]] = id;
+                    } else {
+                        free.push(id);
                     }
-                    answers.push(ids);
                 }
             }
-            let mut claimed = vec![NONE; resource_count];
             let mut seen = vec![NONE; resource_count];
-            for id in 0..answers.len() {
-                relaxed_augment(id, &answers, &mut seen, id, &mut claimed);
+            let mut size = answers.len() - free.len();
+            for id in free {
+                if relaxed_augment(id, &answers, groups, &mut seen, id, &mut claimed) {
+                    size += 1;
+                }
             }
-            state.upper = claimed.iter().filter(|&&g| g != NONE).count();
+            state.upper = size;
         }
         if !require_all || state.upper == state.singles.len() + 2 * state.doubles.len() {
             // The initial greedy/single-only path allocates no memo. Enable it
@@ -636,6 +918,8 @@ pub(crate) fn match_groups_cached(
                 cache.insert(
                     key.clone(),
                     CachedComponent {
+                        budget: max_choices.saturating_sub(choices_before),
+                        truncated: state.truncated,
                         selected: local_ids.iter().map(|&id| state.best[id]).collect(),
                         choices: *state.choices - choices_before,
                         exhaustive: !state.truncated || state.best_count == state.upper as isize,
@@ -645,6 +929,10 @@ pub(crate) fn match_groups_cached(
         }
         for (&local, &global) in local_ids.iter().zip(&component) {
             selected[global] = state.best[local];
+            unmatched += usize::from(selected[global].is_none());
+        }
+        if unmatched >= unmatched_limit {
+            break;
         }
     }
     // All normal exits, including cache-hit paths, return through this point.
@@ -665,11 +953,11 @@ pub(crate) fn match_groups_cached(
             cache.key_scratch = key;
         }
     }
-    Match {
+    (unmatched < unmatched_limit).then_some(Match {
         selected,
         exhaustive,
         choices,
-    }
+    })
 }
 #[derive(Clone)]
 pub struct Diagnostic {
@@ -687,41 +975,120 @@ pub fn diagnose(
     pictures: &[Picture],
     arrows: &ArrowTable,
     control: &Control,
-    mut cache: Option<&mut MatchingCache>,
+    cache: Option<&mut MatchingCache>,
 ) -> Diagnostic {
+    diagnose_below(e, pictures, arrows, control, cache, f64::INFINITY).unwrap()
+}
+pub(crate) fn diagnose_below(
+    e: &Evaluation,
+    pictures: &[Picture],
+    arrows: &ArrowTable,
+    control: &Control,
+    mut cache: Option<&mut MatchingCache>,
+    cutoff: f64,
+) -> Option<Diagnostic> {
     let mut scratch = cache
         .as_deref_mut()
         .map(|cache| std::mem::take(&mut cache.problem_scratch))
         .unwrap_or_default();
     let p = problem_into(e, pictures, arrows, &mut scratch);
-    let matched = match_groups_cached(
+    let result = diagnose_problem_below(p, control, cache.as_deref_mut(), cutoff);
+    // Groups beyond the active view retain only owned allocations, never an
+    // Evaluation reference. Bound all retained buffers for synthetic inputs.
+    if let Some(cache) = cache {
+        if scratch.by_cell.capacity() <= 4096
+            && scratch.resources.capacity() <= 4096
+            && scratch.groups.capacity() <= 4096
+            && scratch
+                .groups
+                .iter()
+                .map(|g| g.options.capacity())
+                .sum::<usize>()
+                <= 65536
+        {
+            cache.problem_scratch = scratch;
+        }
+    }
+    result
+}
+fn diagnose_problem_below(
+    p: ProblemView<'_>,
+    control: &Control,
+    cache: Option<&mut MatchingCache>,
+    cutoff: f64,
+) -> Option<Diagnostic> {
+    let mut possible = vec![false; p.resources.len()];
+    let mut no_option = Vec::new();
+    // A group whose every option uses r competes for r with every other
+    // such group. Count each group in at most one bucket, even for double
+    // arrows, so collisions are a lower bound on unmatched groups.
+    let mut mandatory = vec![
+        0u16;
+        if cutoff.is_finite() {
+            p.resources.len()
+        } else {
+            0
+        }
+    ];
+    let mut collisions = 0;
+    for group in p.groups {
+        if group.options.is_empty() {
+            no_option.push(group.start);
+            continue;
+        }
+        let mut forced = 0;
+        let first = &group.options[0].resources;
+        if cutoff.is_finite() {
+            forced = (1 << first.len()) - 1;
+        }
+        for o in &group.options {
+            for &r in &o.resources {
+                possible[r] = true;
+            }
+            if forced != 0 {
+                for (i, r) in first.iter().enumerate() {
+                    if !o.resources.contains(r) {
+                        forced &= !(1 << i);
+                    }
+                }
+            }
+        }
+        if forced != 0 {
+            let r = if forced == 2 || forced == 3 && mandatory[first[1]] > mandatory[first[0]] {
+                first[1]
+            } else {
+                first[0]
+            };
+            collisions += usize::from(mandatory[r] != 0);
+            mandatory[r] += 1;
+        }
+    }
+    let bad = no_option.len() + possible.iter().filter(|&&v| !v).count();
+    let unmatched_limit = if cutoff.is_finite() {
+        (cutoff.ceil() as usize).saturating_sub(5 * bad).div_ceil(3)
+    } else {
+        usize::MAX
+    };
+    if collisions + no_option.len() >= unmatched_limit {
+        return None;
+    }
+    let matched = match_groups_below(
         p.groups,
         p.resources.len(),
         16,
         false,
         control,
-        cache.as_deref_mut(),
-    );
-    let mut possible = vec![false; p.resources.len()];
-    let mut used = possible.clone();
+        cache,
+        unmatched_limit,
+    )?;
+    let mut used = vec![false; p.resources.len()];
     for (g, group) in p.groups.iter().enumerate() {
-        for o in &group.options {
-            for &r in &o.resources {
-                possible[r] = true;
-            }
-        }
         if let Some(o) = matched.selected[g] {
             for &r in &group.options[o].resources {
                 used[r] = true;
             }
         }
     }
-    let no_option: Vec<_> = p
-        .groups
-        .iter()
-        .filter(|g| g.options.is_empty())
-        .map(|g| g.start)
-        .collect();
     let mut focus = no_option.clone();
     for (g, group) in p.groups.iter().enumerate() {
         if matched.selected[g].is_none() {
@@ -742,34 +1109,16 @@ pub fn diagnose(
             }
         }
     }
-    let result = Diagnostic {
+    Some(Diagnostic {
         answers: p.groups.iter().map(|g| g.dirs.len).sum(),
         resources: p.resources.len(),
         doubles: p.groups.iter().filter(|g| g.dirs.len == 2).count(),
-        bad: no_option.len() + possible.iter().filter(|&&v| !v).count(),
+        bad,
         unmatched: matched.selected.iter().filter(|o| o.is_none()).count(),
         focus,
         exhaustive: matched.exhaustive,
         choices: matched.choices,
-    };
-    // Groups beyond the active view retain only owned allocations, never an
-    // Evaluation reference. Bound all retained buffers for synthetic inputs.
-    if let Some(cache) = cache {
-        if scratch.by_cell.capacity() <= 4096
-            && scratch.starts.capacity() <= 4096
-            && scratch.resources.capacity() <= 4096
-            && scratch.groups.capacity() <= 4096
-            && scratch
-                .groups
-                .iter()
-                .map(|g| g.options.capacity())
-                .sum::<usize>()
-                <= 65536
-        {
-            cache.problem_scratch = scratch;
-        }
-    }
-    result
+    })
 }
 pub fn assign_unique(
     e: &Evaluation,
@@ -920,6 +1269,8 @@ mod singles_memo_tests {
             reserved_count: 0,
             claimed: vec![NONE; 6],
             single_selected: vec![None; groups.len()],
+            single_capacity: None,
+            tail_gain: None,
             singles_memo_enabled: false,
             singles_memo: HashMap::new(),
             seen: vec![NONE; 6],
@@ -1106,6 +1457,135 @@ mod problem_scratch_reset_tests {
         assert!(
             cache.hits > 0,
             "repeat calls must exercise the component cache too"
+        );
+    }
+}
+
+#[cfg(test)]
+mod cutoff_tests {
+    use super::*;
+    use std::sync::{atomic::AtomicBool, Arc};
+
+    #[test]
+    fn bounded_diagnostics_match_unbounded_on_both_sides_of_each_score() {
+        let control = Control::new(Arc::new(AtomicBool::new(false)), None);
+        let mut rng = Rng(273784);
+        let mut cache = MatchingCache::default();
+        for _ in 0..180 {
+            let resources = (0..2 + rng.int(12)).map(Some).collect::<Vec<_>>();
+            let groups = (0..1 + rng.int(18))
+                .map(|start| {
+                    let pair = rng.int(4) == 0;
+                    let options = (0..rng.int(5))
+                        .map(|index| {
+                            let first = rng.int(resources.len());
+                            let mut ids = vec![first];
+                            if pair {
+                                ids.push(
+                                    (first + 1 + rng.int(resources.len() - 1)) % resources.len(),
+                                );
+                            }
+                            OptionClue {
+                                code: index as u16 + 1,
+                                resources: ids.into(),
+                            }
+                        })
+                        .collect();
+                    Group {
+                        start,
+                        dirs: if pair { vec![6, 8] } else { vec![6] }.into(),
+                        options,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let view = || ProblemView {
+                groups: &groups,
+                resources: &resources,
+            };
+            let full =
+                diagnose_problem_below(view(), &control, Some(&mut cache), f64::INFINITY).unwrap();
+            let score = (5 * full.bad + 3 * full.unmatched) as f64;
+            for cutoff in [0.0, score / 2.0, score, score + 0.01, score + 1.0] {
+                let limited = diagnose_problem_below(view(), &control, Some(&mut cache), cutoff);
+                assert_eq!(limited.is_some(), score < cutoff);
+                if let Some(actual) = limited {
+                    assert_eq!(
+                        (
+                            actual.bad,
+                            actual.unmatched,
+                            actual.choices,
+                            actual.exhaustive,
+                            actual.focus
+                        ),
+                        (
+                            full.bad,
+                            full.unmatched,
+                            full.choices,
+                            full.exhaustive,
+                            full.focus.clone()
+                        )
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+    #[test]
+    fn alternating_paths_preserve_spare_choices_and_identify_required_resources() {
+        let options = [vec![0, 1], vec![1, 2], vec![3], vec![4, 5], vec![4, 5]];
+        let groups: Vec<_> = options
+            .iter()
+            .enumerate()
+            .map(|(start, rs)| Group {
+                start,
+                dirs: vec![6].into(),
+                options: rs
+                    .iter()
+                    .enumerate()
+                    .map(|(o, &r)| OptionClue {
+                        code: o as u16 + 1,
+                        resources: vec![r].into(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let (size, essential) = single_capacity(&groups, &[2, 0, 1, 3, 4], 7);
+        assert_eq!(size, 5);
+        assert_eq!(essential, vec![3, 4, 5]);
+    }
+}
+
+#[cfg(test)]
+mod warm_capacity_tests {
+    use super::*;
+    #[test]
+    fn a_feasible_greedy_prefix_can_be_reassigned_to_reach_full_capacity() {
+        let groups: Vec<Group> = [vec![0, 1], vec![1, 2], vec![0]]
+            .into_iter()
+            .enumerate()
+            .map(|(start, rs)| Group {
+                start,
+                dirs: vec![6].into(),
+                options: rs
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, r)| OptionClue {
+                        code: 1 + i as u16,
+                        resources: vec![r].into(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let mut claims = vec![2, 1, NONE, NONE];
+        let mut selected = vec![None, Some(0), Some(0)];
+        let mut seen = vec![0; 4];
+        assert_eq!(
+            single_capacity_from(&groups, &[2, 0, 1], &mut claims, &mut selected, &mut seen),
+            single_capacity(&groups, &[2, 0, 1], 4)
         );
     }
 }

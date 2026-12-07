@@ -17,6 +17,12 @@ export function geometryFingerprint(grid: Grid): string {
   return variants(grid.data.map((row) => [...row].map((cell) => cell === "#" || cell === "%" ? cell : "*").join(""))).sort()[0] ?? "";
 }
 
+export function transposeGeometryFingerprint(fingerprint: string): string {
+  const rows = fingerprint.split("/");
+  const transposed = Array.from({ length: rows[0].length }, (_, col) => rows.map((row) => row[col]).join(""));
+  return variants(transposed).sort()[0] ?? "";
+}
+
 /** Minimum blocker-mask Jaccard distance over the same symmetries as fingerprints.
  * Shared letters and cutouts do not dilute the distance on large sparse grids.
  */

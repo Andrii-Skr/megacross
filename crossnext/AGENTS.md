@@ -21,7 +21,7 @@ RU notes are included in each rule for quick clarification.
 - **SHOULD:** Run `pnpm build` when changing RSC boundaries, Server Actions, or page/client architecture. (RU: Особенно важно при изменениях RSC, Server Actions и архитектуры страниц/клиентских компонентов.)
 
 ## UI / Design System
-- **SHOULD:** Use `shadcn/ui` for new UI elements. (RU: Для новых UI-элементов предпочитай `shadcn/ui`.)
+- **MUST:** Use `shadcn/ui` for new UI elements. (RU: Для новых UI-элементов обязательно используй `shadcn/ui`.)
 - **MUST:** Use `Tailwind` together with `shadcn/ui`. (RU: Используй `Tailwind` совместно с `shadcn/ui`.)
 - **MUST NOT:** Change global theme tokens without a dedicated task. (RU: Не меняй глобальные токены темы без отдельной задачи.)
 

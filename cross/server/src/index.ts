@@ -3,6 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { resolveApiSecret, serviceApiAuth } from "./utils/apiAuth";
 import { statSync } from "node:fs";
 import archiver from "archiver";
+import type { IssueGenerationRequest, IssueTemplatePage } from "@megacross/cross-format/issue-templates";
 import { getWordsAndDefinitions, getAllTags } from "./services/wordDefinitionService";
 import type { UsageRebalanceMode } from "./utils/usageRebalance";
 import {
@@ -22,16 +23,20 @@ import { parseTemplateSetupPayload } from "./services/fillJobTemplateSetupServic
 import {
   appendTemplatesToIssue,
   cancelTemplateGeneration,
+  preflightIssueTemplateGeneration,
   preflightTemplateGeneration,
   readLatestTemplateGenerationJob,
   readTemplateGenerationJob,
   readTemplateResultBytes,
   readTemplateResults,
   readTemplateResultSet,
+  retryIssueTemplateGeneration,
   resumeTemplateGenerationJobs,
   scheduleTemplateGenerationCleanup,
+  startIssueTemplateGeneration,
   startTemplateGeneration,
   subscribeTemplateGeneration,
+  templateResultFileName,
 } from "./templateGenerator/service";
 import type { TemplateGenerationRequest } from "./templateGenerator/types";
 
@@ -423,7 +428,8 @@ app.get("/api/fill/:jobId/archive", async (req, res) => {
 function templateError(res: Response, error: unknown, fallback: string): void {
   const statusRaw = error && typeof error === "object" && "status" in error ? Number((error as { status?: unknown }).status) : 0;
   const status = statusRaw >= 400 && statusRaw <= 599 ? statusRaw : 400;
-  res.status(status).json({ error: error instanceof Error ? error.message : fallback });
+  const problems = error && typeof error === "object" && "problems" in error ? error.problems : undefined;
+  res.status(status).json({ error: error instanceof Error ? error.message : fallback, problems });
 }
 
 app.post("/api/template-generator/preflight", async (req, res) => {
@@ -445,6 +451,41 @@ app.get("/api/template-generator/jobs", async (req, res) => {
   if (!userId) { res.status(400).json({ error: "Invalid userId" }); return; }
   try { res.json(await readLatestTemplateGenerationJob(userId)); }
   catch (error) { templateError(res, error, "Failed to read latest template job"); }
+});
+
+app.post("/api/template-generator/issue-jobs/preflight", async (req, res) => {
+  const userId = parsePositiveInt(req.body?.userId);
+  if (!userId) { res.status(400).json({ error: "Invalid userId" }); return; }
+  try { res.json(await preflightIssueTemplateGeneration(req.body as IssueGenerationRequest, userId)); }
+  catch (error) { templateError(res, error, "Issue template preflight failed"); }
+});
+
+app.post("/api/template-generator/issue-jobs", async (req, res) => {
+  const userId = parsePositiveInt(req.body?.userId);
+  if (!userId) { res.status(400).json({ error: "Invalid userId" }); return; }
+  try {
+    const { userId: _user, ...request } = req.body as IssueGenerationRequest & { userId: number };
+    res.status(202).json(await startIssueTemplateGeneration(request, userId));
+  } catch (error) { templateError(res, error, "Failed to start issue generation"); }
+});
+
+app.get("/api/template-generator/issue-jobs", async (req, res) => {
+  const userId = parsePositiveInt(req.query.userId);
+  if (!userId) { res.status(400).json({ error: "Invalid userId" }); return; }
+  try { res.json(await readLatestTemplateGenerationJob(userId, "issue")); }
+  catch (error) { templateError(res, error, "Failed to read latest issue generation"); }
+});
+
+app.post("/api/template-generator/jobs/:jobId/retry", async (req, res) => {
+  const jobId = parseBigIntStrict(req.params.jobId);
+  if (jobId === null) { res.status(400).json({ error: "Invalid jobId" }); return; }
+  const { pageKeys, pages } = (req.body ?? {}) as { pageKeys?: string[]; pages?: IssueTemplatePage[] };
+  if (pageKeys !== undefined && (!Array.isArray(pageKeys) || pageKeys.some((value) => typeof value !== "string"))) {
+    res.status(400).json({ error: "Invalid pageKeys" }); return;
+  }
+  if (pages !== undefined && !Array.isArray(pages)) { res.status(400).json({ error: "Invalid pages" }); return; }
+  try { res.status(202).json(await retryIssueTemplateGeneration(jobId, pageKeys, pages)); }
+  catch (error) { templateError(res, error, "Failed to retry issue pages"); }
 });
 
 app.get("/api/template-generator/jobs/:jobId", async (req, res) => {
@@ -493,7 +534,7 @@ app.get("/api/template-generator/jobs/:jobId/results/:resultId/fsh", async (req,
     const result = await readTemplateResultBytes(jobId, resultId);
     if (!result) { res.status(404).json({ error: "Result not found" }); return; }
     res.setHeader("Content-Type", "application/octet-stream");
-    res.setHeader("Content-Disposition", `attachment; filename="generated_${jobId}_${result.ordinal}.fsh"`);
+    res.setHeader("Content-Disposition", `attachment; filename="${templateResultFileName(jobId, result)}"`);
     res.send(Buffer.from(result.fshBytes));
   } catch (error) { templateError(res, error, "Failed to download FSH"); }
 });
@@ -512,7 +553,7 @@ app.post("/api/template-generator/jobs/:jobId/zip", async (req, res) => {
     const archive = archiver("zip", { zlib: { level: 9 } });
     archive.on("error", (error) => res.destroy(error));
     archive.pipe(res);
-    for (const result of results) archive.append(Buffer.from(result.fshBytes), { name: `generated_${jobId}_${result.ordinal}.fsh` });
+    for (const result of results) archive.append(Buffer.from(result.fshBytes), { name: templateResultFileName(jobId, result) });
     await archive.finalize();
   } catch (error) { if (!res.headersSent) templateError(res, error, "Failed to build ZIP"); }
 });

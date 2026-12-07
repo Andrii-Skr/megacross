@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { ensureAdminAccess } from "@/app/actions/admin";
-import { TemplateGeneratorClient } from "@/components/template-generator/TemplateGeneratorClient";
+import { IssueTemplateGeneratorClient } from "@/components/template-generator/IssueTemplateGeneratorClient";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +23,7 @@ export default async function TemplateGeneratorPage() {
     prisma.edition.findMany({
       where: { deletedAt: null },
       select: {
+        id: true,
         code: true,
         name: true,
         issues: {
@@ -35,15 +36,16 @@ export default async function TemplateGeneratorPage() {
     }),
   ]);
   return (
-    <TemplateGeneratorClient
+    <IssueTemplateGeneratorClient
       filters={filters.map((item) => ({ id: String(item.id), name: item.name }))}
-      issues={editions.flatMap((edition) =>
-        edition.issues.map((issue) => ({
+      editions={editions.map((edition) => ({
+        id: edition.id,
+        name: edition.name || edition.code,
+        issues: edition.issues.map((issue) => ({
           id: String(issue.id),
           name: issue.issueNumber.label,
-          edition: edition.name || edition.code,
         })),
-      )}
+      }))}
     />
   );
 }

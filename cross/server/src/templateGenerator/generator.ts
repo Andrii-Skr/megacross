@@ -4,6 +4,7 @@ import {
   CLUE_MAP,
   CLUE_POSITION_OFFSETS,
   DIRS,
+  FSH_PHOTO_CELL_TAG,
   isSupportedTemplatePictureSize,
   lengthStats,
   markerFor,
@@ -93,8 +94,17 @@ export function normalizeGenerationRequest(input: TemplateGenerationRequest): Te
     throw new Error(`cutout mask requires a ${sourceCutout.colCount}×${sourceCutout.rowCount} grid (width × height)`);
   }
   if (!GENERATOR_MODES.includes(generatorMode)) throw new Error("unknown generator mode");
+  if (input.puzzleType !== undefined && input.puzzleType !== "scanword" && input.puzzleType !== "crossword") {
+    throw new Error("unknown puzzle type");
+  }
   if (input.seed != null && !["string", "number"].includes(typeof input.seed)) throw new Error("seed must be a string or number");
   if (input.seed != null && String(input.seed).length > 128) throw new Error("seed must be at most 128 characters");
+  if (input.fixedGeometry) validateFixedGeometry(rows, cols, input.fixedGeometry);
+  if (input.puzzleType === "crossword" && (input.cutoutPresetId !== "none"
+    || input.fixedGeometry?.cutoutCells.length || input.fixedGeometry?.pictures.length
+    || (input.pictures.mode === "auto" ? input.pictures.count : input.pictures.items.length))) {
+    throw new Error("classic crossword geometry cannot include cutouts or photos");
+  }
   if (input.pictures.mode === "auto") {
     const count = Number(input.pictures.count);
     if (!Number.isInteger(count) || count < 0 || count > 20) throw new Error("automatic picture count must be an integer from 0 to 20");
@@ -106,6 +116,30 @@ export function normalizeGenerationRequest(input: TemplateGenerationRequest): Te
     throw new Error("manual picture dimensions must be 3×3 or integers of at least 4×4");
   }
   return { ...input, rows, cols, resultCount, generatorMode, pictures: { mode: "manual", items } };
+}
+
+function validateFixedGeometry(rows: number, cols: number, geometry: NonNullable<TemplateGenerationRequest["fixedGeometry"]>): void {
+  if (!Array.isArray(geometry.cutoutCells) || !Array.isArray(geometry.pictures) || geometry.pictures.length > 20) {
+    throw new Error("invalid fixed geometry");
+  }
+  const occupied = new Set<number>();
+  const reserve = (row: number, col: number) => {
+    const index = row * cols + col;
+    if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || row >= rows || col < 0 || col >= cols) {
+      throw new Error("fixed geometry extends outside the grid");
+    }
+    if (occupied.has(index)) throw new Error("fixed geometry cells overlap");
+    occupied.add(index);
+  };
+  for (const [row, col] of geometry.cutoutCells) reserve(row, col);
+  for (const { row, col, width, height } of geometry.pictures) {
+    if (![row, col, width, height].every(Number.isInteger) || width < 3 || height < 3) {
+      throw new Error("fixed picture dimensions must be at least 3×3");
+    }
+    if (row < 0 || col < 0 || row + height > rows || col + width > cols) throw new Error("fixed geometry extends outside the grid");
+    for (let r = row; r < row + height; r += 1) for (let c = col; c < col + width; c += 1) reserve(r, c);
+  }
+  if (occupied.size === rows * cols) throw new Error("fixed geometry leaves no word cells");
 }
 
 function cutoutBase(rows: number, cols: number): number {
@@ -123,6 +157,9 @@ function rotatePoint(row: number, col: number, rows: number, cols: number, orien
 }
 
 export function buildCutout(request: TemplateGenerationRequest, rng: Pick<SeededRandom, "int">): { cells: Set<string>; orientation: string } {
+  if (request.fixedGeometry) {
+    return { cells: new Set(request.fixedGeometry.cutoutCells.map(([row, col]) => `${row},${col}`)), orientation: "fixed" };
+  }
   const { rows, cols, cutoutPresetId } = request;
   const source = getSourceCutout(cutoutPresetId);
   if (source) {
@@ -221,6 +258,7 @@ function placePictures(
 
 export function assertGeometryCompatible(requestInput: TemplateGenerationRequest): void {
   const request = normalizeGenerationRequest(requestInput);
+  if (request.fixedGeometry || request.puzzleType === "crossword") return;
   const rng = new SeededRandom(request.seed ?? "geometry");
   const cutout = buildCutout(request, rng);
   if (!placeRequestedPictures(request, cutout.cells, rng)) {
@@ -229,6 +267,7 @@ export function assertGeometryCompatible(requestInput: TemplateGenerationRequest
 }
 
 function placeRequestedPictures(request: TemplateGenerationRequest, forbidden: ReadonlySet<string>, rng: SeededRandom): PictureBounds[] | null {
+  if (request.fixedGeometry) return request.fixedGeometry.pictures;
   const sizes = resolvedPictureSizes(request, rng);
   if (sizes.length >= 3 && rng.next() < 0.5) {
     const corners = placePictures(request.rows, request.cols, sizes, forbidden, rng, 3, 0, true);
@@ -305,7 +344,8 @@ function evaluateArrowMask(mask: Cell[][], inputRuns: readonly MaskRun[]): { gri
 
 export function verifyTemplateInvariants(grid: Grid): TemplateInvariantReport {
   const errors: string[] = [];
-  const slots = scanSlotsDetailed(grid, { mode: "arrow", minLen: 2 }).slots;
+  const classic = (grid.templateTypeCode ?? grid.marker?.[0]) === "0";
+  const slots = slotsForSolver(grid);
   if (!slots.length) errors.push("template has no word slots");
   // Scan geometry independently of arrows: perpendicular coverage cannot hide a missing word.
   const mask = grid.data.map((row) => [...row] as Cell[]);
@@ -345,9 +385,11 @@ export function verifyTemplateInvariants(grid: Grid): TemplateInvariantReport {
     for (let index = 0; index < queue.length; index += 1) for (const next of graph.get(queue[index]) ?? []) if (!seen.has(next)) { seen.add(next); queue.push(next); }
     if (seen.size !== slots.length) errors.push("word graph must be connected");
   }
-  for (const slot of slots) {
-    const code = grid.codes[slot.r]?.[slot.c] ?? 0;
-    if (!code) errors.push(`word ${slot.id} has no supported arrow`);
+  if (!classic) {
+    for (const slot of slots) {
+      const code = grid.codes[slot.r]?.[slot.c] ?? 0;
+      if (!code) errors.push(`word ${slot.id} has no supported arrow`);
+    }
   }
   const stats = lengthStats(slots);
   return {
@@ -411,6 +453,27 @@ export function samePictureBounds(actual: readonly PictureBounds[], expected: re
     .sort((a, b) => a.row - b.row || a.col - b.col || a.width - b.width || a.height - b.height)
     .map(({ row, col, width, height }) => `${row},${col},${width},${height}`);
   return normalize(actual).join("|") === normalize(expected).join("|");
+}
+
+export function verifyPictureGeometry(grid: Grid, pictures: readonly PictureBounds[], fixed: boolean): boolean {
+  if (!fixed || !pictures.length) return samePictureBounds(recognizePictureBounds(grid, pictures), pictures);
+  return pictures.every(({ row, col, width, height }) => {
+    for (let r = row; r < row + height; r += 1) for (let c = col; c < col + width; c += 1) {
+      if (grid.data[r]?.[c] !== "#") return false;
+    }
+    return true;
+  });
+}
+
+export function withPhotoAreas(grid: Grid, pictures: readonly PictureBounds[]): Grid {
+  if (!pictures.length) return grid;
+  const codes = grid.codes.map(row => [...row]);
+  const photoAreas = pictures.map((picture, index) => {
+    const { row, col, width, height } = picture;
+    for (let r = row; r < row + height; r += 1) for (let c = col; c < col + width; c += 1) codes[r][c] = FSH_PHOTO_CELL_TAG;
+    return { ...picture, id: index + 1 };
+  });
+  return { ...grid, codes, photoAreas };
 }
 
 function pictureIsReferencedByArrow(grid: Grid, picture: PictureBounds): boolean {
@@ -576,7 +639,7 @@ export function buildMask(request: TemplateGenerationRequest, rng: SeededRandom,
   return { mask, pictures, orientation: cutout.orientation };
 }
 
-function balanceClues(maskInput: Cell[][], pictures: readonly PictureBounds[], rng: SeededRandom, profileStrength: number, lengthWeights?: Readonly<Record<number, number>>, diagnostics?: Record<string, number>, adaptiveSearch = false, regionalRepair = true, dictionaryCounts?: Readonly<Record<number, number>>): { grid: Grid; regionalRepairCount: number } | null {
+function balanceClues(maskInput: Cell[][], pictures: readonly PictureBounds[], rng: SeededRandom, profileStrength: number, lengthWeights?: Readonly<Record<number, number>>, diagnostics?: Record<string, number>, adaptiveSearch = false, regionalRepair = true, dictionaryCounts?: Readonly<Record<number, number>>, fixedPictures = false): { grid: Grid; regionalRepairCount: number } | null {
   const mask = maskInput.map((row) => [...row]);
   if (!assignArrows(mask) && !repairStructuralMask(mask, pictures, rng)) { if (diagnostics) diagnostics.repairRejected = (diagnostics.repairRejected ?? 0) + 1; return null; }
   const initialGrid = assignArrows(mask);
@@ -650,7 +713,7 @@ function balanceClues(maskInput: Cell[][], pictures: readonly PictureBounds[], r
     if (diagnostics) diagnostics.balanceIterations = (diagnostics.balanceIterations ?? 0) + 1;
     if (state.gap === 0 && state.bad === 0 && state.supplyDeficit === 0 && state.edgeDirectionDeficit === 0 && state.matchingPossible) {
       const matched = assignUniqueClues(grid, pictures, 2048);
-      if (matched && !verifyClueOwnership(matched, pictures).length && samePictureBounds(recognizePictureBounds(matched, pictures), pictures)) {
+      if (matched && !verifyClueOwnership(matched, pictures).length && verifyPictureGeometry(matched, pictures, fixedPictures)) {
         const doubleStarts = clueAssignmentDiagnostics(matched, pictures).doubleStarts;
         const minimumDoubleStarts = state.targetDoubleStarts === 0 ? 0 : Math.max(1, state.targetDoubleStarts - 1);
         const report = verifyTemplateInvariants(matched);
@@ -869,11 +932,13 @@ export function generateStructuralCandidate(
     // Two opposing edge bites leave far fewer legal clue positions, especially
     // alongside a photo; the corpus-density preference must remain softer there.
     const profileStrength = request.cutoutPresetId === "opposite-edge-bites" ? 1 : 3;
-    const balanced = balanceClues(built.mask, built.pictures, rng, profileStrength, selection.dictionaryCounts ? lengthWeights : undefined, selection.diagnostics, selection.adaptiveSearch, selection.regionalRepair, selection.dictionaryCounts);
+    const fixedPictures = request.fixedGeometry !== undefined;
+    const balanced = balanceClues(built.mask, built.pictures, rng, profileStrength, selection.dictionaryCounts ? lengthWeights : undefined, selection.diagnostics, selection.adaptiveSearch, selection.regionalRepair, selection.dictionaryCounts, fixedPictures);
     if (!balanced) continue;
-    const { grid, regionalRepairCount } = balanced;
+    const { grid: solvedGeometry, regionalRepairCount } = balanced;
+    const grid = withPhotoAreas(solvedGeometry, built.pictures);
     if (verifyClueOwnership(grid, built.pictures).length) continue;
-    if (!samePictureBounds(recognizePictureBounds(grid, built.pictures), built.pictures)) continue;
+    if (!verifyPictureGeometry(grid, built.pictures, fixedPictures)) continue;
     if (built.pictures.some((picture) => !pictureIsReferencedByArrow(grid, picture))) continue;
     const report = verifyTemplateInvariants(grid);
     if (!report.valid) continue;
@@ -890,7 +955,7 @@ export function generateStructuralCandidate(
     const quality = evaluateTemplateQuality(grid, built.pictures, report, lengthWeights);
     if (quality.edgeDirectionDeficit) continue;
     const fsh = buildFsh(grid);
-    if (built.pictures.some(p => p.width === 3 && p.height === 3) && !picturesMatchFillSlots(fsh, built.pictures)) continue;
+    if (built.pictures.length && !picturesMatchFillSlots(fsh, built.pictures)) continue;
     const candidate: GeneratedTemplate = {
       grid,
       fsh,
@@ -920,5 +985,6 @@ export function buildSolverRows(grid: Grid): string[] {
 }
 
 export function slotsForSolver(grid: Grid): Slot[] {
-  return scanSlotsDetailed(grid, { mode: "arrow", minLen: 2 }).slots;
+  const mode = (grid.templateTypeCode ?? grid.marker?.[0]) === "0" ? "classic" : "arrow";
+  return scanSlotsDetailed(grid, { mode, minLen: 2 }).slots;
 }

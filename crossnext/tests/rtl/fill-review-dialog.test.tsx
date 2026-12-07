@@ -471,6 +471,58 @@ describe("FillReviewDialog", () => {
     expect(definition()).not.toHaveAccessibleDescription();
   });
 
+  it.each([false, true])("sorts definitions by difficulty and length when paired is %s", async (paired) => {
+    const payload = makeReviewPayload();
+    const template = payload.templates[0];
+    const slot = template.slots[0];
+    slot.definition = "Домашний питомец";
+    slot.opredId = "101";
+    slot.definitionOptions = [
+      { opredId: "101", text: "Домашний питомец", difficulty: 4 },
+      { opredId: null, text: "Любимец семьи", difficulty: null },
+      { opredId: "102", text: "Мышелов", difficulty: 4 },
+      { opredId: "103", text: "Частый герой домашних сказок", difficulty: 2 },
+      { opredId: null, text: "Кот", difficulty: null },
+    ];
+    if (paired) {
+      slot.clueCell = { key: "0,0", row: 0, col: 0 };
+      template.clueGroups = [{ key: "0,0", row: 0, col: 0, slotIds: [slot.slotId], areaCellCount: 2 }];
+    }
+
+    const user = userEvent.setup();
+    HTMLElement.prototype.scrollIntoView ??= vi.fn();
+    render(
+      <FillReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        reviewJobId={null}
+        reviewData={payload}
+        definitionLimits={{ maxPerCell: 30, maxPerHalfCell: 15 }}
+        loading={false}
+        finalizing={false}
+        error={null}
+        onFinalize={vi.fn().mockResolvedValue(undefined)}
+        onRequestCandidates={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    const trigger = await screen.findByRole("combobox", { name: "scanwordsReviewChooseDefinition" });
+    act(() => trigger.focus());
+    await user.keyboard("{Enter}");
+
+    const options = await screen.findAllByRole("option");
+    const expectedNames = [/^Частый герой домашних сказок/, /^Мышелов/, /^Домашний питомец/, /^Кот/, /^Любимец семьи/];
+    expect(options).toHaveLength(expectedNames.length);
+    expectedNames.forEach((name, index) => {
+      expect(options[index]).toHaveAccessibleName(name);
+    });
+    expect(options[2]).toHaveAttribute("aria-selected", "true");
+
+    act(() => options[1].focus());
+    await user.keyboard("{Enter}");
+    expect(trigger).toHaveTextContent("Мышелов");
+  });
+
   it.each([false, true])("keeps unsaved edits when limits change with remote storage %s", async (available) => {
     const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
       jsonResponse({ available, rows: [] }),

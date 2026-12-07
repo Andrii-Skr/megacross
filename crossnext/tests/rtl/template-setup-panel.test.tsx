@@ -123,6 +123,30 @@ function makeTemplate(): TemplateSetupPreviewTemplate {
 }
 
 describe("TemplateSetupPanel", () => {
+  it("renders inferred and explicit cutouts as transparent cells", () => {
+    const template = makeTemplate();
+    const data = [...template.grid.data];
+    data[4] = "#%#***";
+
+    renderPanel({
+      active: true,
+      loading: false,
+      error: null,
+      dictionaryFilter: null,
+      dictionaryLanguage: "ru",
+      dictionaryReady: false,
+      templates: [{ ...template, grid: { ...template.grid, data }, cutoutCells: [[4, 0]] }],
+      templateMap: new Map(),
+      onKeywordChange: vi.fn(),
+      onFixedSlotChange: vi.fn(),
+      onFixedSlotClear: vi.fn(),
+    });
+
+    expect(screen.getByTitle("5:1")).toHaveClass("border-transparent", "bg-transparent");
+    expect(screen.getByTitle("5:2")).toHaveClass("border-transparent", "bg-transparent");
+    expect(screen.getByTitle("5:3")).toHaveClass("bg-slate-700");
+  });
+
   it("selects numbered words with the keyboard and restores them when the mode is reopened", async () => {
     const user = userEvent.setup();
     const template = { ...makeTemplate(), numberedClueLengths: [3] };

@@ -84,8 +84,10 @@ pub fn edges(e: &Evaluation, photos: &[bool], slots: &[Run]) -> Edges {
     result
 }
 struct WordGraph<'a> {
-    neighbors: &'a [usize],
-    offsets: &'a [usize],
+    columns: usize,
+    slots: &'a [Run],
+    horizontal: &'a [usize],
+    vertical: &'a [usize],
 }
 fn bridge_visit(
     node: usize,
@@ -99,8 +101,15 @@ fn bridge_visit(
     entered[node] = *time;
     low[node] = *time;
     *time += 1;
-    for &next in &graph.neighbors[graph.offsets[node]..graph.offsets[node + 1]] {
-        if next == parent {
+    let run = &graph.slots[node];
+    let (owners, neighbors) = if run.down {
+        (graph.vertical, graph.horizontal)
+    } else {
+        (graph.horizontal, graph.vertical)
+    };
+    for cell in run.cells(graph.columns) {
+        let next = neighbors[cell];
+        if owners[cell] != node || next == NONE || next == parent {
             continue;
         }
         if entered[next] == NONE {
@@ -244,32 +253,13 @@ pub fn with_photos(
     let slots = e.slots(arrows);
     let boundary = edges(e, photos, slots);
     let (h, v) = membership_ids(m, slots);
-    // A horizontal/vertical pair of straight runs can share at most one cell.
-    // Count crossings once, then fill compact adjacency in the original cell
-    // order, avoiding one separately allocated Vec for every rendered slot.
-    let mut offsets = vec![0; slots.len() + 1];
-    for (&a, &b) in h.iter().zip(&v) {
-        if a != NONE && b != NONE {
-            offsets[a + 1] += 1;
-            offsets[b + 1] += 1;
-        }
-    }
-    for id in 1..offsets.len() {
-        offsets[id] += offsets[id - 1];
-    }
-    let mut graph = vec![0; offsets[slots.len()]];
-    let mut cursors = offsets[..slots.len()].to_vec();
-    for (&a, &b) in h.iter().zip(&v) {
-        if a != NONE && b != NONE {
-            graph[cursors[a]] = b;
-            cursors[a] += 1;
-            graph[cursors[b]] = a;
-            cursors[b] += 1;
-        }
-    }
+    // Walking a straight slot visits its crossings in row-major cell order.
+    // The owner check also preserves the membership of overlapping rendered slots.
     let graph = WordGraph {
-        neighbors: &graph,
-        offsets: &offsets,
+        columns: m.cols,
+        slots,
+        horizontal: &h,
+        vertical: &v,
     };
     let mut entered = vec![NONE; slots.len()];
     let mut low = vec![0; slots.len()];

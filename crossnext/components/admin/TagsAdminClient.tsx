@@ -482,9 +482,9 @@ export function TagsAdminClient({
                             });
                           }}
                         />
-                        <label htmlFor={checkboxId} className="cursor-pointer break-words">
+                        <Label htmlFor={checkboxId} className="cursor-pointer break-words font-normal">
                           {tag.name}
-                        </label>
+                        </Label>
                         <span className="text-xs text-muted-foreground">({tag.count})</span>
                       </div>
                     );

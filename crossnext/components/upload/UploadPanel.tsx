@@ -7,6 +7,7 @@ import { useDropzone } from "react-dropzone";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { getActionErrorMeta } from "@/lib/action-error";
 import { fetcher } from "@/lib/fetcher";
@@ -272,7 +273,7 @@ export const UploadPanel = forwardRef<UploadPanelHandle, UploadPanelProps>(funct
           (isDragActive ? "border-primary bg-primary/5" : "border-muted-foreground/30 hover:border-primary")
         }
       >
-        <input {...getInputProps()} aria-label={t("selectFiles")} />
+        <Input {...getInputProps()} aria-label={t("selectFiles")} />
         <div className="text-lg font-medium mb-1">{t("dropFilesTitle")}</div>
         <div className="text-sm text-muted-foreground">{t("orClickToSelect")}</div>
       </div>

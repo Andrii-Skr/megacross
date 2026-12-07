@@ -5,7 +5,10 @@ import { Worker } from "node:worker_threads";
 import { LEGACY_CUTOUT_PRESETS, getSourceCutout, sourceCutoutCells } from "@megacross/cross-format/template-cutouts";
 import { generateStructuralCandidate, SeededRandom } from "../src/templateGenerator/generator";
 import { cancelGeneration, createGenerationControl, generateNativeCandidate, refineOptimalTemplates, releaseGenerationControl, TEMPLATE_NATIVE_ARROWS } from "../src/templateGenerator/nativeGenerator";
+import { transposeOrientationRequest } from "../src/templateGenerator/orientationRace";
+import { transposeTemplateCandidate } from "../src/templateGenerator/transposeCandidate";
 import { calculateLengthWeights, DEFAULT_DICTIONARY_COUNTS } from "../src/templateGenerator/weights";
+import { parseFshBytes } from "../src/utils/parseFsh";
 
 const request = { rows: 15, cols: 11, resultCount: 1, pictures: { mode: "auto" as const, count: 0 }, cutoutPresetId: "none" as const, seed: "profile-15-11" };
 const input = { request, rngPosition: new SeededRandom(request.seed).position, fingerprints: [], weights: calculateLengthWeights(DEFAULT_DICTIONARY_COUNTS), dictionaryCounts: { ...DEFAULT_DICTIONARY_COUNTS } };
@@ -54,12 +57,53 @@ try {
     ));
     assert.deepEqual(actual, cutoutCells, "generation and refinement must retain the exact source outline");
   }
+  const stepped = getSourceCutout("source-23x31-stepped-corner");
+  assert.ok(stepped);
+  const steppedRequest = {
+    ...request, rows: stepped.rowCount, cols: stepped.colCount, cutoutPresetId: stepped.id, generatorMode: "optimal" as const,
+  };
+  const reversedInput = {
+    ...input, request: transposeOrientationRequest(steppedRequest), transposeSourceCutout: true,
+    rngPosition: new SeededRandom("fixed-cutout-transpose-0").position, attemptBudget: 12,
+  };
+  assert.throws(() => generateNativeCandidate({ ...reversedInput, transposeSourceCutout: false }, first), /cutout mask requires/);
+  const reversed = generateNativeCandidate(reversedInput, first).candidate;
+  assert.ok(reversed, "native reversed search must generate a template for the transposed source outline");
+  const cells = sourceCutoutCells(stepped);
+  const cutoutOf = (rows: readonly string[]) => new Set(rows.flatMap((row, r) =>
+    Array.from(row.matchAll(/%/gu), ({ index }) => `${r},${index}`),
+  ));
+  for (const option of [reversed, ...refineOptimalTemplates(reversed, reversedInput, first, 1800)]) {
+    assert.equal(option.metrics.cutoutOrientation, "fixed");
+    assert.deepEqual(cutoutOf(option.grid.data), new Set(cells.map(([row, col]) => `${col},${row}`)));
+    const restored = transposeTemplateCandidate(option, steppedRequest, input.weights);
+    assert.ok(restored);
+    assert.equal(restored.metrics.cutoutOrientation, "fixed");
+    assert.deepEqual(cutoutOf(parseFshBytes(restored.fsh).data), new Set(cells.map(([row, col]) => `${row},${col}`)));
+  }
   const manual = { ...request, rows: 19, cols: 14, pictures: { mode: "manual" as const, items: [{ width: 5, height: 4 }] }, cutoutPresetId: "corner" as const, seed: "quality-picture" };
   // This fixture checks photo geometry; dictionary supply is exercised separately.
   const manualResult = generateNativeCandidate({ ...input, request: manual, rngPosition: new SeededRandom(manual.seed).position, dictionaryCounts: undefined, weights: undefined, attemptBudget: 40 }, first);
   assert.ok(manualResult.candidate);
   assert.equal(manualResult.candidate.metrics.pictureBounds[0].width, 5);
   assert.equal(manualResult.candidate.metrics.pictureBounds[0].height, 4);
+  const fixedRequest = {
+    ...request, rows: 15, cols: 21, seed: "fixed-photos",
+    fixedGeometry: {
+      cutoutCells: [[14, 19], [14, 20], [13, 20]] as Array<[number, number]>,
+      pictures: [{ row: 0, col: 0, width: 4, height: 3 }, { row: 0, col: 4, width: 3, height: 4 }],
+    },
+  };
+  const fixedRandom = new SeededRandom(fixedRequest.seed);
+  const fixedNative = generateNativeCandidate({ request: fixedRequest, rngPosition: fixedRandom.position,
+    fingerprints: [], attemptBudget: 80, adaptiveSearch: true }, first).candidate;
+  const fixedReference = generateStructuralCandidate(fixedRequest, fixedRandom, new Set(), 80, undefined, { adaptiveSearch: true });
+  for (const result of [fixedNative, fixedReference]) {
+    assert.ok(result, "both generators must support fixed, touching photos");
+    const grid = parseFshBytes(result.fsh);
+    assert.deepEqual(cutoutOf(grid.data), new Set(fixedRequest.fixedGeometry.cutoutCells.map(([row, col]) => `${row},${col}`)));
+    assert.deepEqual(grid.photoAreas, fixedRequest.fixedGeometry.pictures.map((photo, index) => ({ ...photo, id: index + 1 })));
+  }
   cancelGeneration(first);
   const cancelled = generateNativeCandidate(input, first);
   assert.equal(cancelled.candidate, null);

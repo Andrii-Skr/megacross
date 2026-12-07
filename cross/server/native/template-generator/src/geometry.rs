@@ -205,6 +205,7 @@ fn pictures(
     control: &Control,
 ) -> Option<Vec<Picture>> {
     let sizes = match &req.pictures {
+        Pictures::Fixed { items } => return Some(items.clone()),
         Pictures::Manual { items } => items.clone(),
         Pictures::Auto { count } => (0..*count)
             .map(|_| match rng.int(3) {
@@ -536,7 +537,7 @@ pub fn build(
     }
     let mut covered = vec![false; mask.cells.len()];
     for run in crate::topology::scan(&mask) {
-        for &i in run.cells.iter() {
+        for i in run.cells(mask.cols) {
             covered[i] = true;
         }
     }
@@ -606,4 +607,16 @@ pub fn same_pictures(mask: &Mask, pictures: &[Picture]) -> bool {
     let mut expected = pictures.to_vec();
     expected.sort_by_key(|p| (p.row, p.col, p.width, p.height));
     recognize(mask, &expected) == expected
+}
+
+pub fn verify_pictures(mask: &Mask, pictures: &[Picture], fixed: bool) -> bool {
+    if !fixed || pictures.is_empty() {
+        return same_pictures(mask, pictures);
+    }
+    pictures.iter().all(|picture| {
+        (picture.row..picture.row + picture.height).all(|row| {
+            (picture.col..picture.col + picture.width)
+                .all(|col| mask.cells[row * mask.cols + col] == CLUE)
+        })
+    })
 }

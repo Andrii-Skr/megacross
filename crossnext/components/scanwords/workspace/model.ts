@@ -102,6 +102,7 @@ export type FillReviewStartPosition = {
   r: number;
   c: number;
   dir: "down" | "right";
+  reversed?: boolean;
   slotId: number;
 };
 
@@ -185,6 +186,7 @@ export type TemplateSetupPreviewSlot = {
   r: number;
   c: number;
   dir: "down" | "right";
+  reversed?: boolean;
   len: number;
   cells: [number, number][];
   startNumber: number | null;
@@ -204,6 +206,7 @@ export type TemplateSetupPreviewTemplate = {
     marker: string;
     codes: number[][];
   };
+  cutoutCells?: [number, number][];
   slots: TemplateSetupPreviewSlot[];
   startPositions: FillReviewStartPosition[];
   cells: TemplateSetupPreviewCell[];

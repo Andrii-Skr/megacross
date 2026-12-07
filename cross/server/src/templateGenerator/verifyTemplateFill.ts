@@ -25,6 +25,7 @@ export async function verifyTemplateFill(
   allowedWordsBySlot: Map<number, ReadonlySet<string>>,
   options: {
     mode: GeneratorMode | undefined;
+    retrying?: boolean;
     seed: number;
     maxMs: number;
     maxNodes: number;
@@ -41,9 +42,11 @@ export async function verifyTemplateFill(
   const dense = crossingShare >= DENSE_CROSSING_SHARE && fourLetterAnswers >= metrics.slotCount * SHORT_ANSWER_SHARE;
   const denseWithPhoto = allowedWordsBySlot.size > 0 && crossingShare >= DENSE_PHOTO_CROSSING_SHARE
     && fourLetterAnswers >= metrics.slotCount * DENSE_PHOTO_SHORT_ANSWER_SHARE;
-  if (options.mode === "optimal" && (dense || denseWithPhoto)) {
-    // A long portfolio search has fewer dictionary restrictions than an editorial
-    // fill. Photo answers add another constrained domain at their crossings.
+  const retryWithSmallPhoto = options.retrying && allowedWordsBySlot.size > 0
+    && metrics.pictureBounds.some(({ width, height }) => width === 3 && height === 3);
+  if (options.mode === "optimal" && (dense || denseWithPhoto || retryWithSmallPhoto)) {
+    // A deferred 3×3 photo layout can have a long stock proof even when its
+    // crossing density is low. Check it with the existing editorial starts.
     const seeds = createHash("sha256").update(candidate.fingerprint).digest();
     const deadline = performance.now() + options.maxMs;
     const perStartMs = Math.min(READINESS_START_MS, Math.max(1, Math.floor(options.maxMs / 2)));

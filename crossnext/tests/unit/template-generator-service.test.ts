@@ -185,7 +185,7 @@ describe("template generation cancellation", () => {
     intersections,
     lengthDistribution,
   }) => {
-    const parameters = { ...request, generatorMode: "optimal" as const };
+    const parameters = { ...request, rows: 22, cols: 16, generatorMode: "optimal" as const };
     if (!state.job) throw new Error("missing job fixture");
     state.job.parameters = parameters;
     state.loadDictionary.mockResolvedValue(
@@ -297,6 +297,85 @@ describe("template generation cancellation", () => {
     await vi.waitFor(() => expect(state.job?.status).toBe("completed"));
     expect(state.solve).toHaveBeenCalledTimes(2);
     expect(state.solve.mock.calls.every((call) => call[3].maxMs === 2500)).toBe(true);
+  });
+  it("rechecks a deferred 3×3 photo layout below the density threshold with two editorial starts", async () => {
+    const smallPhotoGrid = {
+      rows: 5,
+      cols: 6,
+      marker: markerFor(5, 6),
+      data: ["###***", "###***", "###***", "*↓#↓**", "******"],
+      codes: [...photoGrid.codes.slice(0, 3), ...photoGrid.codes.slice(4)],
+    };
+    const parameters = {
+      ...request,
+      generatorMode: "optimal" as const,
+      pictures: { mode: "manual" as const, items: [{ width: 3, height: 3 }] },
+    };
+    if (!state.job) throw new Error("missing job fixture");
+    state.job.parameters = parameters;
+    const photoCandidate = (fingerprint: string) => ({
+      grid: smallPhotoGrid,
+      fsh: buildFsh(smallPhotoGrid),
+      fingerprint,
+      metrics: { ...metrics, pictureBounds: [{ row: 0, col: 0, width: 3, height: 3 }] },
+    });
+    state.candidate
+      .mockReturnValueOnce(photoCandidate("deferred-photo"))
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce(null)
+      .mockReturnValue(photoCandidate("replacement"));
+    state.loadDictionary.mockResolvedValue(new Map([[2, ["ЁЖ", "УС"]]]));
+    state.solve
+      .mockReset()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue([...smallPhotoGrid.data.slice(0, 3), "*Ё#У**", "*Ж*С**"]);
+
+    await startTemplateGeneration(parameters, 1);
+    await vi.waitFor(() => expect(state.job?.status).toBe("completed"));
+
+    const [first, retryOne, retryTwo, replacement] = state.solve.mock.calls.map((call) => call[3]);
+    expect(first.searchPortfolio).toBe(true);
+    for (const retry of [retryOne, retryTwo]) {
+      expect(retry).toMatchObject({
+        strongPropagation: true,
+        uniqueWords: true,
+        maxNodes: 40_000,
+        allowedWordsBySlot: first.allowedWordsBySlot,
+      });
+      expect(retry.maxMs).toBeLessThanOrEqual(750);
+    }
+    expect(retryOne.seed).not.toBe(retryTwo.seed);
+    expect(replacement.searchPortfolio).toBe(true);
+    expect(state.insert.mock.calls[0].at(-1)).toBe("replacement");
+  });
+  it("keeps the deferred stock proof for a larger photo below the density threshold", async () => {
+    const parameters = {
+      ...request,
+      generatorMode: "optimal" as const,
+      pictures: { mode: "manual" as const, items: [{ width: 5, height: 4 }] },
+    };
+    if (!state.job) throw new Error("missing job fixture");
+    state.job.parameters = parameters;
+    state.candidate
+      .mockReturnValueOnce({
+        grid: photoGrid,
+        fsh: buildFsh(photoGrid),
+        fingerprint: "larger-photo",
+        metrics: { ...metrics, pictureBounds: [{ row: 0, col: 0, width: 5, height: 4 }] },
+      })
+      .mockReturnValue(null);
+    state.loadDictionary.mockResolvedValue(new Map([[2, ["ЁЖ", "УС"]]]));
+    state.solve
+      .mockReset()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue([...photoGrid.data.slice(0, 4), "*Ё#У**", "*Ж*С**"]);
+    await startTemplateGeneration(parameters, 1);
+    await vi.waitFor(() => expect(state.job?.status).toBe("completed"));
+    expect(state.solve).toHaveBeenCalledTimes(2);
+    expect(state.solve.mock.calls[1][3]).toMatchObject({ searchPortfolio: true, uniqueWords: true });
+    expect(state.insert.mock.calls[0].at(-1)).toBe("larger-photo");
   });
   it("rechecks deferred geometry against results accepted while it was waiting", async () => {
     if (!state.job) throw new Error("missing job fixture");
@@ -538,7 +617,7 @@ describe("answer length refinement after a verified fill", () => {
     ["standard", false],
   ] as const)("keeps the matching geometry and witness in %s mode (refill solved: %s)", async (generatorMode, improved) => {
     if (!state.job) throw new Error("missing test job");
-    state.job.parameters = { ...request, generatorMode };
+    state.job.parameters = { ...request, ...(generatorMode === "optimal" && { rows: 22, cols: 16 }), generatorMode };
     const base = {
       grid,
       fsh: buildFsh(grid),
@@ -648,7 +727,8 @@ describe("append templates snapshot", () => {
     const result = await appendTemplatesToIssue(1n, [2n], 42n);
     expect(result.fileCount).toBe(2);
     const sql = state.execute.mock.calls[0][0] as { values: unknown[] };
-    expect(JSON.parse(sql.values[3] as string)).toEqual(
+    expect(sql.values[0]).toBeNull();
+    expect(JSON.parse(sql.values[5] as string)).toEqual(
       ["existing.fsh", "generated_1_1.fsh"].map((name) => ({
         name,
         key: `${name}:${bytes.length}`,
@@ -667,6 +747,8 @@ describe("append templates failures and retries", () => {
     state.results.mockResolvedValue([{ id: 2n, ordinal: 1, fshBytes: buildFsh(grid) }]);
   });
   it("restores files when snapshot persistence fails and does not duplicate a retried request", async () => {
+    if (!state.job) throw new Error("Missing test job");
+    state.job.parameters = { ...request, dictionaryFilterId: 12 };
     state.execute.mockRejectedValueOnce(new Error("snapshot unavailable"));
     await expect(appendTemplatesToIssue(1n, [2n], 42n)).rejects.toThrow("snapshot unavailable");
     if (!directory) throw new Error("Missing test directory");
@@ -675,11 +757,100 @@ describe("append templates failures and retries", () => {
     expect(await appendTemplatesToIssue(1n, [2n], 42n)).toMatchObject({ written: ["generated_1_1.fsh"], fileCount: 1 });
     expect(await appendTemplatesToIssue(1n, [2n], 42n)).toMatchObject({ written: [], fileCount: 1 });
     expect(await readdir(issueDirectory)).toEqual(["generated_1_1.fsh"]);
+    const statements = state.execute.mock.calls.map(([sql]) => sql as { values: unknown[]; strings: string[] });
+    expect(statements.map(({ values }) => values[0])).toEqual([12, 12, null]);
+    const persistence = statements[1].strings.join("?");
+    expect(persistence).toContain("WHERE id = ?::integer AND is_deleted = false");
+    expect(persistence).toContain('SET "filterTemplateId" = selected_filter.id');
+    expect(persistence).toContain("(SELECT id FROM assigned_filter), (SELECT name FROM assigned_filter)");
+    expect(persistence).toContain('COALESCE(EXCLUDED."templateId", snapshot."templateId")');
+    expect(persistence).toContain('COALESCE(EXCLUDED."templateName", snapshot."templateName")');
   });
   it("does not write files or snapshots while the issue is blocked", async () => {
     state.query.mockResolvedValueOnce([{ id: 9n }]);
     await expect(appendTemplatesToIssue(1n, [2n], 42n)).rejects.toMatchObject({ status: 409 });
     expect(state.results).not.toHaveBeenCalled();
+    expect(state.execute).not.toHaveBeenCalled();
+    if (!directory) throw new Error("Missing test directory");
+    expect(await readdir(directory)).toEqual([]);
+  });
+  it("publishes numbered spreads atomically and rejects an occupied page within the spread", async () => {
+    if (!directory) throw new Error("Missing test directory");
+    if (!state.job) throw new Error("Missing test job");
+    state.job.parameters = { ...request, dictionaryFilterId: 12 };
+    const issueDirectory = path.join(directory, "edition", "42");
+    const occupied = path.join(issueDirectory, "81.fsh");
+    const bytes = buildFsh(grid);
+    await mkdir(issueDirectory, { recursive: true });
+    await writeFile(occupied, bytes);
+    state.results.mockResolvedValue([
+      {
+        id: 2n,
+        ordinal: 5,
+        fshBytes: bytes,
+        metrics: { ...metrics, issuePage: { pageKey: "5", pageFrom: 5, pageTo: 5, source: false } },
+      },
+      {
+        id: 3n,
+        ordinal: 80,
+        fshBytes: bytes,
+        metrics: { ...metrics, issuePage: { pageKey: "80-81", pageFrom: 80, pageTo: 81, source: true } },
+      },
+    ]);
+    await expect(appendTemplatesToIssue(1n, [2n, 3n], 42n)).rejects.toMatchObject({ status: 409 });
+    expect(await readdir(issueDirectory)).toEqual(["81.fsh"]);
+    expect(state.execute).not.toHaveBeenCalled();
+    await rm(occupied);
+    expect(await appendTemplatesToIssue(1n, [2n, 3n], 42n)).toMatchObject({
+      written: ["5.fsh", "80-81.fsh"],
+      fileCount: 2,
+    });
+    expect(await appendTemplatesToIssue(1n, [2n, 3n], 42n)).toMatchObject({ written: [], fileCount: 2 });
+  });
+  it("keeps an original with unsupported word paths out of the issue snapshot", async () => {
+    const bytes = buildFsh({ ...grid, marker: "631" });
+    state.results.mockResolvedValue([
+      {
+        id: 2n,
+        ordinal: 5,
+        fshBytes: bytes,
+        metrics: { ...metrics, issuePage: { pageKey: "5", pageFrom: 5, pageTo: 5, source: true } },
+      },
+    ]);
+    await expect(appendTemplatesToIssue(1n, [2n], 42n)).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining("5.fsh"),
+    });
+    expect(state.execute).not.toHaveBeenCalled();
+    if (!directory) throw new Error("Missing test directory");
+    expect(await readdir(directory)).toEqual([]);
+  });
+  it("rejects publishing a subset of ready pages from an issue generation job", async () => {
+    if (!state.job) throw new Error("Missing test job");
+    state.job.status = "completed";
+    state.job.requestedCount = 2;
+    state.job.issueState = {
+      startedAt: 0,
+      pages: [5, 8].map((number) => ({
+        pageKey: String(number),
+        pageFrom: number,
+        pageTo: number,
+        status: "completed",
+        attempts: 1,
+        rngPosition: 0,
+        retry: 0,
+        error: null,
+      })),
+    };
+    state.results.mockResolvedValue([
+      {
+        id: 2n,
+        ordinal: 5,
+        fshBytes: buildFsh(grid),
+        metrics: { ...metrics, issuePage: { pageKey: "5", pageFrom: 5, pageTo: 5, source: false } },
+      },
+    ]);
+    await expect(appendTemplatesToIssue(1n, [2n], 42n)).rejects.toMatchObject({ status: 409 });
     expect(state.execute).not.toHaveBeenCalled();
     if (!directory) throw new Error("Missing test directory");
     expect(await readdir(directory)).toEqual([]);

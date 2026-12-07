@@ -120,12 +120,26 @@ function buildWordBlock(slots: Slot[], solved: string[], lowerCase: boolean): Bu
   return Buffer.concat(chunks);
 }
 
+export function validateCrwLayout(grid: Grid, slots: readonly Slot[]): void {
+  const type = grid.marker[0];
+  const hasWalls = grid.fsh?.type === "<" && grid.fsh.wallMasks.some((row) => row.some((mask) => (mask & 0x0f) !== 0));
+  if ((type !== "S" && type !== "2" && type !== "0" && type !== "<") || hasWalls) {
+    throw new Error(`CRW export is unsupported for this layout (template type '${type}')`);
+  }
+  for (const { r, c, cells, dir } of slots) {
+    if (cells.some(([row, col], index) => row !== r + index * dir.dr || col !== c + index * dir.dc)) {
+      throw new Error(`CRW export is unsupported for the word starting at (${r + 1},${c + 1})`);
+    }
+  }
+}
+
 export function buildCrw(
   grid: Grid,
   slots: Slot[],
   solved: string[],
   options: CrwOptions = {}
 ): Buffer {
+  validateCrwLayout(grid, slots);
   const dictPath = options.dictPath ?? "";
   const templatePath = options.templatePath ?? "";
   const lowerCase = options.lowerCaseWords ?? true;

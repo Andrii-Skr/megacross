@@ -39,7 +39,7 @@ export function WordListHeader({
   return (
     <TooltipProvider>
       <div className="w-full flex flex-col gap-2 px-1 py-2 text-sm text-muted-foreground border-b md:flex-row md:items-center md:gap-3 md:px-0">
-        <div className="flex items-center gap-2 w-full md:w-1/3 md:min-w-56 md:px-1">
+        <div className="flex items-center gap-2 w-full md:w-[31%] md:min-w-52 md:max-w-80 md:shrink-0 md:px-1">
           <Button
             type="button"
             variant="ghost"
@@ -78,7 +78,6 @@ export function WordListHeader({
             </Tooltip>
           )}
         </div>
-        <span className="hidden px-1 font-medium md:block md:w-28 md:shrink-0">{t("wordRoot")}</span>
         <div className="flex items-center gap-2 w-full md:flex-1 md:min-w-0 md:pl-4">
           {bulkMode && (
             <Checkbox

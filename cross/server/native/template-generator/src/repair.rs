@@ -28,7 +28,7 @@ pub(crate) fn inspect(mask: &Mask, fixed: &[bool], arrows: &ArrowTable) -> (f64,
         while at < queue.len() {
             let id = queue[at];
             at += 1;
-            for &i in runs[id].cells.iter() {
+            for i in runs[id].cells(mask.cols) {
                 let other = if runs[id].down { h[i] } else { v[i] };
                 if other != NONE && !seen[other] {
                     seen[other] = true;
@@ -65,16 +65,13 @@ pub(crate) fn inspect(mask: &Mask, fixed: &[bool], arrows: &ArrowTable) -> (f64,
     }
     let excess_short = runs
         .iter()
-        .filter(|r| r.cells.len() == 2)
+        .filter(|r| r.length == 2)
         .count()
         .saturating_sub(1);
-    let invalid_lengths = runs
-        .iter()
-        .filter(|r| r.cells.len() > MAX_ANSWER_LENGTH)
-        .count();
+    let invalid_lengths = runs.iter().filter(|r| r.length > MAX_ANSWER_LENGTH).count();
     for r in &runs {
-        if r.cells.len() > MAX_ANSWER_LENGTH || (excess_short > 0 && r.cells.len() == 2) {
-            for &i in r.cells.iter() {
+        if r.length > MAX_ANSWER_LENGTH || (excess_short > 0 && r.length == 2) {
+            for i in r.cells(mask.cols) {
                 add(mask, fixed, &mut marked, &mut focus, i);
             }
         }
@@ -83,22 +80,27 @@ pub(crate) fn inspect(mask: &Mask, fixed: &[bool], arrows: &ArrowTable) -> (f64,
     for (id, r) in runs.iter().enumerate() {
         if cross[id] < 2 {
             weak += 1;
-            for &i in r.cells.iter() {
+            for i in r.cells(mask.cols) {
                 add(mask, fixed, &mut marked, &mut focus, i);
             }
         }
     }
-    let mut dirs = vec![Vec::new(); mask.cells.len()];
+    let mut dirs = vec![0u8; mask.cells.len()];
     let mut ordered = Vec::new();
     for r in &runs {
-        if dirs[r.start].is_empty() {
+        if dirs[r.start] == 0 {
             ordered.push(r.start);
         }
-        dirs[r.start].push(if r.down { 8 } else { 6 });
+        dirs[r.start] |= if r.down { 4 } else { 2 };
     }
     let mut missing = 0;
+    let clues = ClueRows::new(mask);
+    let lookup = arrows.neighbors();
     for i in ordered {
-        if topology::first_code(mask, i, &dirs[i], arrows).is_none() {
+        if lookup
+            .get(dirs[i], clues.neighborhood(i / mask.cols, i % mask.cols))
+            .is_empty()
+        {
             missing += 1;
             add(mask, fixed, &mut marked, &mut focus, i);
         }

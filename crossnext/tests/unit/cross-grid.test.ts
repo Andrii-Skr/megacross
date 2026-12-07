@@ -36,7 +36,8 @@ function classicFixture(): Grid {
 function buildFshBytes(data: string[], codes?: number[][]): Uint8Array {
   const rows = data.length;
   const cols = data[0]?.length ?? 0;
-  const marker = Buffer.from([0x30, 0x30 + cols, 0x30 + rows]);
+  const type = data.some((row) => /[↓→↘]/u.test(row)) ? 0x32 : 0x30;
+  const marker = Buffer.from([type, 0x30 + cols, 0x30 + rows]);
   const out: number[] = [...Buffer.from("SHABLON  ", "ascii"), ...marker];
 
   for (let col = 0; col < cols; col += 1) {
@@ -47,7 +48,7 @@ function buildFshBytes(data: string[], codes?: number[][]): Uint8Array {
       } else if (ch === "#") {
         out.push(0x02);
       } else {
-        const fallbackCode = ch === "↓" ? 0x01 : ch === "→" ? 0x08 : 0x07;
+        const fallbackCode = ch === "↓" ? 0x01 : ch === "→" ? 0x08 : 0x19;
         out.push(0x04, codes?.[row]?.[col] ?? fallbackCode);
       }
     }
@@ -81,7 +82,7 @@ describe("cross/grid", () => {
       data: ["↘**", "*#*", "***"],
       marker: "000",
       codes: [
-        [0x07, 0x01, 0x01],
+        [0x19, 0x01, 0x01],
         [0x01, 0x02, 0x01],
         [0x01, 0x01, 0x01],
       ],
@@ -101,7 +102,7 @@ describe("cross/grid", () => {
       buildFshBytes(
         ["↘**", "*#*", "***"],
         [
-          [0x07, 0x01, 0x01],
+          [0x19, 0x01, 0x01],
           [0x01, 0x02, 0x01],
           [0x01, 0x01, 0x01],
         ],

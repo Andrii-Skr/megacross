@@ -11,7 +11,7 @@ describe("template preview arrows", () => {
       id: "fixture",
       jobId: "job",
       ordinal: 1,
-      grid: { rows: 1, cols: 2, data: ["↘↘"], codes: [[0x07, 0x0a]] },
+      grid: { rows: 1, cols: 2, data: ["↓↘"], codes: [[0x07, 0x2f]] },
       metrics: {
         slotCount: 0,
         intersections: 0,
@@ -24,6 +24,6 @@ describe("template preview arrows", () => {
     };
     render(<TemplatePreview result={result} />);
     const glyphs = [...screen.getByRole("img").querySelectorAll("text")].map((element) => element.textContent);
-    expect(glyphs).toEqual(["↘", "→", "↓"]);
+    expect(glyphs).toEqual(["↓", "→", "↓"]);
   });
 });

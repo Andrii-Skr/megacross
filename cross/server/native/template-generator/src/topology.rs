@@ -17,10 +17,7 @@ pub fn scan_line(mask: &Mask, line: usize, down: bool) -> Vec<Run> {
             runs.push(Run {
                 start,
                 down,
-                cells: (0..length)
-                    .map(|at| start + at * stride)
-                    .collect::<Vec<_>>()
-                    .into(),
+                length,
             });
         }
         offset += 1;
@@ -39,203 +36,140 @@ pub fn scan(mask: &Mask) -> Vec<Run> {
     runs.extend(v);
     runs
 }
-#[derive(Clone, Copy, Default)]
-struct LengthCounts {
-    total: usize,
-    overlong: usize,
-    two_letter: usize,
-}
-impl LengthCounts {
-    fn from_runs(runs: &[Run]) -> Self {
-        Self {
-            total: runs.len(),
-            overlong: runs
-                .iter()
-                .filter(|r| r.cells.len() > MAX_ANSWER_LENGTH)
-                .count(),
-            two_letter: runs.iter().filter(|r| r.cells.len() == 2).count(),
-        }
-    }
-    fn add(&mut self, other: Self) {
-        self.total += other.total;
-        self.overlong += other.overlong;
-        self.two_letter += other.two_letter;
-    }
-    fn subtract(&mut self, other: Self) {
-        self.total -= other.total;
-        self.overlong -= other.overlong;
-        self.two_letter -= other.two_letter;
-    }
-    fn valid(self) -> bool {
-        self.overlong == 0 && self.two_letter <= 1
-    }
-}
+// The public request validates both dimensions at 40 cells or fewer.
+#[derive(Clone)]
 pub struct RunIndex {
-    horizontal: Vec<Vec<Run>>,
-    vertical: Vec<Vec<Run>>,
-    horizontal_lengths: Vec<LengthCounts>,
-    vertical_lengths: Vec<LengthCounts>,
-    lengths: LengthCounts,
+    rows: [u64; 42],
+    columns: [u64; 42],
 }
+
 impl RunIndex {
     pub fn new(mask: &Mask) -> Self {
-        let horizontal: Vec<_> = (0..mask.rows).map(|r| scan_line(mask, r, false)).collect();
-        let vertical: Vec<_> = (0..mask.cols).map(|c| scan_line(mask, c, true)).collect();
-        let horizontal_lengths: Vec<_> = horizontal
-            .iter()
-            .map(|runs| LengthCounts::from_runs(runs))
-            .collect();
-        let vertical_lengths: Vec<_> = vertical
-            .iter()
-            .map(|runs| LengthCounts::from_runs(runs))
-            .collect();
-        let mut lengths = LengthCounts::default();
-        for &line in horizontal_lengths.iter().chain(&vertical_lengths) {
-            lengths.add(line);
+        let mut index = Self {
+            rows: [0; 42],
+            columns: [0; 42],
+        };
+        for (cell, &kind) in mask.cells.iter().enumerate() {
+            if kind == LETTER {
+                let (row, col) = (cell / mask.cols, cell % mask.cols);
+                index.rows[row + 1] |= 1 << col;
+                index.columns[col + 1] |= 1 << row;
+            }
         }
-        Self {
-            horizontal,
-            vertical,
-            horizontal_lengths,
-            vertical_lengths,
-            lengths,
-        }
+        index
     }
-    pub fn runs(&self, mask: &Mask, changed: &[usize]) -> Vec<Run> {
-        let mut rows = vec![false; mask.rows];
-        let mut cols = vec![false; mask.cols];
-        for &i in changed {
-            rows[i / mask.cols] = true;
-            cols[i % mask.cols] = true;
-        }
-        let mut result = Vec::new();
-        for (r, runs) in self.horizontal.iter().enumerate() {
-            if rows[r] {
-                result.extend(scan_line(mask, r, false));
-            } else {
-                result.extend(runs.iter().cloned());
+
+    /// Derive a candidate fingerprint from the committed row bits. Regional
+    /// proposals can mention the same cell twice or include unmodified cells.
+    pub fn changed_hash(&self, mut hash: u64, mask: &Mask, changed: &[usize]) -> u64 {
+        for (at, &cell) in changed.iter().enumerate() {
+            let was_letter = self.rows[1 + cell / mask.cols] & (1 << (cell % mask.cols)) != 0;
+            if was_letter != (mask.cells[cell] == LETTER) && !changed[..at].contains(&cell) {
+                let key = (cell as u64 + 1).wrapping_mul(0x9e3779b97f4a7c15);
+                hash ^= (key ^ (key >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
             }
         }
-        let mut vertical = Vec::new();
-        for (c, runs) in self.vertical.iter().enumerate() {
-            if cols[c] {
-                vertical.extend(scan_line(mask, c, true));
-            } else {
-                vertical.extend(runs.iter().cloned());
-            }
-        }
-        vertical.sort_unstable_by_key(|s| s.start);
-        result.extend(vertical);
-        result
-    }
-    /// Reject impossible lengths before cloning or sorting unaffected runs.
-    pub fn checked_runs(&self, mask: &Mask, changed: &[usize]) -> Option<Vec<Run>> {
-        if changed.is_empty() {
-            return self.lengths.valid().then(|| self.runs(mask, changed));
-        }
-        let mut rows = vec![false; mask.rows];
-        let mut cols = vec![false; mask.cols];
-        for &i in changed {
-            rows[i / mask.cols] = true;
-            cols[i % mask.cols] = true;
-        }
-        let mut lengths = self.lengths;
-        let mut vertical_count = self
-            .vertical_lengths
-            .iter()
-            .map(|line| line.total)
-            .sum::<usize>();
-        // Remove every old changed line before examining new violations: a
-        // later changed line may remove an old two-letter or overlong word.
-        for (r, &changed) in rows.iter().enumerate() {
-            if changed {
-                lengths.subtract(self.horizontal_lengths[r]);
-            }
-        }
-        for (c, &changed) in cols.iter().enumerate() {
-            if changed {
-                lengths.subtract(self.vertical_lengths[c]);
-                vertical_count -= self.vertical_lengths[c].total;
-            }
-        }
-        if !lengths.valid() {
-            return None;
-        }
-        let mut horizontal = Vec::new();
-        for (r, &changed) in rows.iter().enumerate() {
-            if changed {
-                let runs = scan_line(mask, r, false);
-                lengths.add(LengthCounts::from_runs(&runs));
-                if !lengths.valid() {
-                    return None;
-                }
-                horizontal.push((r, runs));
-            }
-        }
-        let mut vertical = Vec::new();
-        for (c, &changed) in cols.iter().enumerate() {
-            if changed {
-                let runs = scan_line(mask, c, true);
-                lengths.add(LengthCounts::from_runs(&runs));
-                if !lengths.valid() {
-                    return None;
-                }
-                vertical_count += runs.len();
-                vertical.push((c, runs));
-            }
-        }
-        let mut result = Vec::with_capacity(lengths.total);
-        let mut horizontal = horizontal.into_iter().peekable();
-        for (r, runs) in self.horizontal.iter().enumerate() {
-            if horizontal.peek().is_some_and(|(line, _)| *line == r) {
-                result.extend(horizontal.next().unwrap().1);
-            } else {
-                result.extend(runs.iter().cloned());
-            }
-        }
-        let mut vertical = vertical.into_iter().peekable();
-        let mut vertical_runs = Vec::with_capacity(vertical_count);
-        for (c, runs) in self.vertical.iter().enumerate() {
-            if vertical.peek().is_some_and(|(line, _)| *line == c) {
-                vertical_runs.extend(vertical.next().unwrap().1);
-            } else {
-                vertical_runs.extend(runs.iter().cloned());
-            }
-        }
-        vertical_runs.sort_unstable_by_key(|s| s.start);
-        result.extend(vertical_runs);
-        Some(result)
+        hash
     }
     pub fn commit(&mut self, mask: &Mask, changed: &[usize]) {
-        let mut rows = vec![false; mask.rows];
-        let mut cols = vec![false; mask.cols];
-        for &i in changed {
-            rows[i / mask.cols] = true;
-            cols[i % mask.cols] = true;
-        }
-        for (r, changed) in rows.iter().enumerate() {
-            if *changed {
-                self.lengths.subtract(self.horizontal_lengths[r]);
-                self.horizontal[r] = scan_line(mask, r, false);
-                self.horizontal_lengths[r] = LengthCounts::from_runs(&self.horizontal[r]);
-                self.lengths.add(self.horizontal_lengths[r]);
-            }
-        }
-        for (c, changed) in cols.iter().enumerate() {
-            if *changed {
-                self.lengths.subtract(self.vertical_lengths[c]);
-                self.vertical[c] = scan_line(mask, c, true);
-                self.vertical_lengths[c] = LengthCounts::from_runs(&self.vertical[c]);
-                self.lengths.add(self.vertical_lengths[c]);
+        for &cell in changed {
+            let (row, col) = (cell / mask.cols, cell % mask.cols);
+            let (horizontal, vertical) = (1 << col, 1 << row);
+            if mask.cells[cell] == LETTER {
+                self.rows[row + 1] |= horizontal;
+                self.columns[col + 1] |= vertical;
+            } else {
+                self.rows[row + 1] &= !horizontal;
+                self.columns[col + 1] &= !vertical;
             }
         }
     }
+
+    fn collect(&self, mask: &Mask) -> Vec<Run> {
+        let mut runs = Vec::with_capacity(mask.cells.len() / 4);
+        for (row, &bits) in self.rows[1..=mask.rows].iter().enumerate() {
+            let mut starts = bits & !(bits << 1) & (bits >> 1);
+            while starts != 0 {
+                let col = starts.trailing_zeros() as usize;
+                starts &= starts - 1;
+                runs.push(Run {
+                    start: row * mask.cols + col,
+                    down: false,
+                    length: (bits >> col).trailing_ones() as usize,
+                });
+            }
+        }
+        for row in 0..mask.rows.saturating_sub(1) {
+            let previous = self.rows[row];
+            let mut starts = self.rows[row + 1] & !previous & self.rows[row + 2];
+            while starts != 0 {
+                let col = starts.trailing_zeros() as usize;
+                starts &= starts - 1;
+                runs.push(Run {
+                    start: row * mask.cols + col,
+                    down: true,
+                    length: (self.columns[col + 1] >> row).trailing_ones() as usize,
+                });
+            }
+        }
+        runs
+    }
+
+    #[cfg(test)]
+    pub fn runs(&self, mask: &Mask, changed: &[usize]) -> Vec<Run> {
+        let mut trial = self.clone();
+        trial.commit(mask, changed);
+        trial.collect(mask)
+    }
+
+    fn checked(&self, mask: &Mask, changed: &[usize]) -> Option<Self> {
+        let mut trial = self.clone();
+        trial.commit(mask, changed);
+        let mut short = 0;
+        for &bits in trial.rows[1..=mask.rows]
+            .iter()
+            .chain(&trial.columns[1..=mask.cols])
+        {
+            let starts = bits & !(bits << 1);
+            short += (starts & (bits >> 1) & !(bits >> 2)).count_ones();
+            if short > 1 {
+                return None;
+            }
+            let mut span = 1;
+            let mut contiguous = bits;
+            while span * 2 <= MAX_ANSWER_LENGTH {
+                contiguous &= contiguous >> span;
+                span *= 2;
+            }
+            if contiguous & (contiguous >> (MAX_ANSWER_LENGTH + 1 - span)) != 0 {
+                return None;
+            }
+        }
+        Some(trial)
+    }
+
+    #[cfg(test)]
+    pub fn checked_runs(&self, mask: &Mask, changed: &[usize]) -> Option<Vec<Run>> {
+        Some(self.checked(mask, changed)?.collect(mask))
+    }
+
+    pub fn evaluate(
+        &self,
+        mask: &Mask,
+        changed: &[usize],
+        arrows: &ArrowTable,
+    ) -> Option<Evaluation> {
+        let trial = self.checked(mask, changed)?;
+        let runs = trial.collect(mask);
+        materialize(mask, runs, arrows, &trial.rows, &trial.columns)
+    }
 }
+
 pub fn membership_ids(mask: &Mask, runs: &[Run]) -> (Vec<usize>, Vec<usize>) {
     let mut h = vec![NONE; mask.cells.len()];
     let mut v = h.clone();
     for (id, run) in runs.iter().enumerate() {
-        for &i in run.cells.iter() {
+        for i in run.cells(mask.cols) {
             if run.down {
                 v[i] = id;
             } else {
@@ -256,94 +190,108 @@ pub fn memberships(mask: &Mask, runs: &[Run]) -> (Vec<usize>, Vec<usize>, Vec<us
     }
     (h, v, counts)
 }
+#[cfg(test)]
 pub fn matching_arrows<'a>(arrows: &'a ArrowTable, dirs: &[u8]) -> impl Iterator<Item = &'a Arrow> {
     arrows.matching(dirs)
 }
+#[cfg(test)]
 pub fn fits(mask: &Mask, start: usize, arrow: &Arrow) -> bool {
     arrow.offsets.iter().all(|p| {
         mask.offset(start, p[0], p[1])
             .is_some_and(|i| mask.cells[i] == CLUE)
     })
 }
-pub fn first_code(mask: &Mask, start: usize, dirs: &[u8], arrows: &ArrowTable) -> Option<u16> {
-    matching_arrows(arrows, dirs)
-        .find(|a| fits(mask, start, a))
-        .map(|a| a.code)
-}
-pub fn evaluate(mask: &Mask, input: Vec<Run>, arrows: &ArrowTable) -> Option<Evaluation> {
-    let runs = input;
-    if runs.iter().any(|r| r.cells.len() > MAX_ANSWER_LENGTH)
-        || runs.iter().filter(|r| r.cells.len() == 2).count() > 1
-    {
-        return None;
-    }
-    let (h, v, counts) = memberships(mask, &runs);
-    if runs.is_empty() || counts.iter().any(|&count| count < 2) {
-        return None;
-    }
-    let mut seen = vec![false; runs.len()];
-    let mut queue = vec![0];
-    seen[0] = true;
-    let mut at = 0;
-    while at < queue.len() {
-        let run = &runs[queue[at]];
-        at += 1;
-        for &i in run.cells.iter() {
-            let other = if run.down { h[i] } else { v[i] };
-            if other != NONE && !seen[other] {
-                seen[other] = true;
-                queue.push(other);
+fn connected_letters(rows: &[u64; 42], height: usize) -> bool {
+    let Some(start) = (1..=height).find(|&r| rows[r] != 0) else {
+        return false;
+    };
+    let mut remaining = *rows;
+    let mut pending = vec![(start, 1 << rows[start].trailing_zeros())];
+    while let Some((row, seed)) = pending.pop() {
+        let mut reached = seed & remaining[row];
+        if reached == 0 {
+            continue;
+        }
+        loop {
+            let expanded = reached | (((reached << 1) | (reached >> 1)) & remaining[row]);
+            if expanded == reached {
+                break;
+            }
+            reached = expanded;
+        }
+        remaining[row] &= !reached;
+        for neighbor in [row - 1, row + 1] {
+            let next = reached & remaining[neighbor];
+            if next != 0 {
+                pending.push((neighbor, next));
             }
         }
     }
-    if queue.len() != runs.len() {
+    remaining[1..=height].iter().all(|&r| r == 0)
+}
+// RunIndex emits horizontal words first, then vertical words, both in start-cell order.
+fn materialize(
+    mask: &Mask,
+    runs: Vec<Run>,
+    arrows: &ArrowTable,
+    rows: &[u64; 42],
+    columns: &[u64; 42],
+) -> Option<Evaluation> {
+    if runs.is_empty() {
         return None;
     }
     let mut intersections = 0;
-    for i in 0..mask.cells.len() {
-        if mask.cells[i] == LETTER && h[i] == NONE && v[i] == NONE {
+    for run in &runs {
+        let (row, col) = (run.start / mask.cols, run.start % mask.cols);
+        let (neighbors, pos) = if run.down {
+            (columns[col] | columns[col + 2], row)
+        } else {
+            (rows[row] | rows[row + 2], col)
+        };
+        let across = ((neighbors >> pos) & ((1 << run.length) - 1)).count_ones();
+        if across < 2 {
             return None;
         }
-        if h[i] != NONE && v[i] != NONE {
-            intersections += 1;
+        if !run.down {
+            intersections += across as usize;
         }
     }
-    let mut starts = vec![0u8; mask.cells.len()];
-    for run in &runs {
-        starts[run.start] |= if run.down { 2 } else { 1 };
+    // Maximal word runs connect precisely the orthogonally adjacent letters.
+    // Isolated letters likewise keep the cell graph disconnected.
+    if !connected_letters(rows, mask.rows) {
+        return None;
     }
+    let (horizontal, vertical) = runs.split_at(runs.partition_point(|r| !r.down));
+    let mut horizontal = horizontal.iter().peekable();
+    let mut vertical = vertical.iter().peekable();
     let mut codes = vec![0; mask.cells.len()];
-    for (i, flags) in starts.into_iter().enumerate() {
-        let dirs: &[u8] = match flags {
-            0 => continue,
-            1 => &[6],
-            2 => &[8],
-            _ => &[6, 8],
-        };
-        codes[i] = first_code(mask, i, dirs, arrows)?;
+    let mut rendered_slots = Vec::with_capacity(runs.len());
+    let clues = ClueRows::new(mask);
+    let lookup = arrows.neighbors();
+    while let Some(start) = horizontal
+        .peek()
+        .map(|r| r.start)
+        .into_iter()
+        .chain(vertical.peek().map(|r| r.start))
+        .min()
+    {
+        let across = horizontal.next_if(|r| r.start == start);
+        let down = vertical.next_if(|r| r.start == start);
+        let dirs = 2 * u8::from(across.is_some()) + 4 * u8::from(down.is_some());
+        let neighborhood = clues.neighborhood(start / mask.cols, start % mask.cols);
+        let code = lookup.get(dirs, neighborhood).first()?.code;
+        codes[start] = code;
+        if let Some(arrow) = arrows.get_code(code) {
+            for &direction in &arrow.render_directions {
+                if let Some(run) = if direction == 8 { down } else { across } {
+                    rendered_slots.push(*run);
+                }
+            }
+        }
     }
     let mut distribution = [0; ANSWER_LENGTH_BUCKETS];
     for run in &runs {
-        distribution[run.cells.len()] += 1;
-    }
-    // `runs` contains every maximal geometric word. Reuse those immutable cell
-    // buffers for the rendered-slot cache, while retaining the independent
-    // scan_slots() path used by final verification. The membership check also
-    // preserves arrows that render a direction absent at this start.
-    let mut rendered_slots = Vec::new();
-    for (start, &code) in codes.iter().enumerate() {
-        if code == 0 {
-            continue;
-        }
-        let Some(arrow) = arrows.get_code(code) else {
-            continue;
-        };
-        for &dir in &arrow.render_directions {
-            let id = if dir == 8 { v[start] } else { h[start] };
-            if id != NONE && runs[id].start == start {
-                rendered_slots.push(runs[id].clone());
-            }
-        }
+        distribution[run.length] += 1;
     }
     Some(Evaluation {
         mask: mask.clone(),
@@ -356,15 +304,15 @@ pub fn evaluate(mask: &Mask, input: Vec<Run>, arrows: &ArrowTable) -> Option<Eva
     })
 }
 pub fn assign(mask: &Mask, arrows: &ArrowTable) -> Option<Evaluation> {
-    evaluate(mask, scan(mask), arrows)
+    RunIndex::new(mask).evaluate(mask, &[], arrows)
 }
 
 /** Independent final scan of the materialized arrow codes, including coverage. */
 pub fn verify(e: &Evaluation, arrows: &ArrowTable) -> Option<Evaluation> {
     let slots = e.scan_slots(arrows);
     if slots.is_empty()
-        || slots.iter().any(|s| s.cells.len() > MAX_ANSWER_LENGTH)
-        || slots.iter().filter(|s| s.cells.len() == 2).count() > 1
+        || slots.iter().any(|s| s.length > MAX_ANSWER_LENGTH)
+        || slots.iter().filter(|s| s.length == 2).count() > 1
     {
         return None;
     }
@@ -383,7 +331,7 @@ pub fn verify(e: &Evaluation, arrows: &ArrowTable) -> Option<Evaluation> {
     while at < queue.len() {
         let id = queue[at];
         at += 1;
-        for &cell in slots[id].cells.iter() {
+        for cell in slots[id].cells(e.mask.cols) {
             let other = if slots[id].down { h[cell] } else { v[cell] };
             if other != NONE && !seen[other] {
                 seen[other] = true;
@@ -402,7 +350,7 @@ pub fn verify(e: &Evaluation, arrows: &ArrowTable) -> Option<Evaluation> {
         .count();
     let mut distribution = [0; ANSWER_LENGTH_BUCKETS];
     for s in &slots {
-        distribution[s.cells.len()] += 1;
+        distribution[s.length] += 1;
     }
     Some(Evaluation {
         mask: e.mask.clone(),
@@ -413,4 +361,56 @@ pub fn verify(e: &Evaluation, arrows: &ArrowTable) -> Option<Evaluation> {
         valid: true,
         rendered_slots: Default::default(),
     })
+}
+
+#[cfg(test)]
+mod connectivity_tests {
+    use super::*;
+
+    #[test]
+    fn connected_letter_rows_match_independent_cell_walk() {
+        let mut rng = Rng(0x989d_abed);
+        for (rows, cols) in [(5, 5), (5, 40), (40, 5), (19, 21), (31, 23), (40, 40)] {
+            for level in 0..=10 {
+                for _ in 0..6 {
+                    let mut bits = [0u64; 42];
+                    let cells: Vec<u8> = (0..rows * cols)
+                        .map(|i| {
+                            if rng.int(10) < level {
+                                bits[i / cols + 1] |= 1 << (i % cols);
+                                LETTER
+                            } else {
+                                CLUE
+                            }
+                        })
+                        .collect();
+                    let mask = Mask { rows, cols, cells };
+                    let mut seen = vec![false; rows * cols];
+                    let mut queue = Vec::new();
+                    if let Some(start) = mask.cells.iter().position(|&kind| kind == LETTER) {
+                        seen[start] = true;
+                        queue.push(start);
+                    }
+                    let mut at = 0;
+                    while at < queue.len() {
+                        let cell = queue[at];
+                        at += 1;
+                        for (dr, dc) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                            if let Some(next) = mask.offset(cell, dr, dc) {
+                                if !seen[next] && mask.cells[next] == LETTER {
+                                    seen[next] = true;
+                                    queue.push(next);
+                                }
+                            }
+                        }
+                    }
+                    let count = mask.cells.iter().filter(|&&v| v == LETTER).count();
+                    assert_eq!(
+                        connected_letters(&bits, rows),
+                        count > 0 && queue.len() == count
+                    );
+                }
+            }
+        }
+    }
 }

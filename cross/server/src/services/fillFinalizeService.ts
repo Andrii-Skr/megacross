@@ -9,6 +9,7 @@ type ReviewSlot = {
   dir: "down" | "right";
   len: number;
   cells: [number, number][];
+  clueBindings?: Slot["clueBindings"];
   word: string;
   wordId: string | null;
   opredId: string | null;
@@ -140,6 +141,7 @@ export function convertReviewSlotToSlot(input: ReviewSlot): Slot {
     dir: resolveDirFromName(input.dir),
     len: input.len,
     cells: input.cells.map(([row, col]) => [row, col] as [number, number]),
+    ...(input.clueBindings && { clueBindings: input.clueBindings }),
   };
 }
 
@@ -150,6 +152,13 @@ export function buildSolvedGridFromSlots(
   const rows: string[][] = Array.from({ length: template.grid.rows }, (_, row) =>
     Array.from({ length: template.grid.cols }, (_, col) => (["#", "%"].includes(template.grid.data[row]?.[col] ?? "") ? "#" : "."))
   );
+  if (template.grid.templateTypeCode === "9" || template.grid.templateTypeCode === "F") {
+    for (const { r, c, cells } of template.slots) {
+      if (template.grid.data[r]?.[c] === "#" && cells.some(([row, col]) => row === r && col === c)) {
+        rows[r][c] = ".";
+      }
+    }
+  }
 
   for (const slot of template.slots) {
     const state = states.get(slot.slotId);

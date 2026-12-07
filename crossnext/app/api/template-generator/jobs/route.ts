@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { Permissions } from "@/lib/authz";
 import { prisma } from "@/lib/db";
@@ -26,7 +27,7 @@ export const GET = apiRoute(
     } catch {
       // Older cross processes may still be running an in-progress generation.
     }
-    const where = { userId, expiresAt: { gt: new Date() } };
+    const where = { userId, expiresAt: { gt: new Date() }, issueState: { equals: Prisma.DbNull } };
     const [active, latest] = await Promise.all([
       prisma.scanwordTemplateGenerationJob.findFirst({
         where: { ...where, status: { in: ["queued", "running"] } },

@@ -406,6 +406,7 @@ model ScanwordTemplateGenerationJob {
   acceptedCount      Int                                @default(0)
   attempts           Int                                @default(0)
   parameters         Json
+  issueState         Json?
   seed               String                             @db.VarChar(128)
   rngPosition        BigInt                             @default(0)
   dictionaryCounts   Json?
@@ -420,6 +421,32 @@ model ScanwordTemplateGenerationJob {
   @@index([userId, createdAt], map: "idx_template_generation_jobs_user")
   @@index([expiresAt], map: "idx_template_generation_jobs_expires")
   @@map("scanword_template_generation_jobs")
+}
+
+model ScanwordIssueTemplate {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(120)
+  createdBy Int
+  layout    Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([updatedAt])
+  @@map("scanword_issue_templates")
+}
+
+model ScanwordIssueTemplateSource {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    Int
+  name      String   @db.VarChar(255)
+  typeCode  String   @db.Char(1)
+  content   Bytes
+  digest    String   @db.Char(64)
+  shared    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, name, digest])
+  @@map("scanword_issue_template_sources")
 }
 
 model ScanwordTemplateGenerationResult {

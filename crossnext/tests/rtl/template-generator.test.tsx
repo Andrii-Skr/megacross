@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TemplateGeneratorClient } from "@/components/template-generator/TemplateGeneratorClient";
 import type { GenerationJob, GenerationResult } from "@/components/template-generator/types";
@@ -53,6 +53,7 @@ const job = (id = "1", status: GenerationJob["status"] = "running", acceptedCoun
 });
 const results = (...ids: string[]) => json({ items: ids.map((id) => ({ id })), total: ids.length });
 beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView ??= vi.fn();
   window.localStorage.clear();
   FakeEvents.instances = [];
   vi.stubGlobal("EventSource", FakeEvents);
@@ -135,8 +136,9 @@ it("selects Optimal by default and submits an explicit Standard selection", asyn
   );
   render(<TemplateGeneratorClient filters={[]} issues={[]} />);
   const mode = screen.getByRole("combobox", { name: "generatorMode" });
-  expect(mode).toHaveValue("optimal");
-  fireEvent.change(mode, { target: { value: "standard" } });
+  expect(mode).toHaveTextContent("optimalGenerator");
+  fireEvent.click(mode);
+  fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "standardGenerator" }));
   const start = screen.getByRole("button", { name: "start" });
   await waitFor(() => expect(start).toBeEnabled());
   fireEvent.click(start);
@@ -242,11 +244,18 @@ it("ignores an older gallery response that arrives after the latest event", asyn
 
 it("ignores old results after starting a new job", async () => {
   const older = deferred<Response>();
+  const saved = job("1", "completed");
+  const posts = vi.fn();
   vi.stubGlobal(
     "fetch",
     vi.fn().mockImplementation((url: string, options?: RequestInit) => {
-      if (url === "/api/template-generator/jobs")
-        return Promise.resolve(json(options?.method === "POST" ? job("2", "running", 0) : job("1", "completed")));
+      if (url === "/api/template-generator/jobs") {
+        if (options?.method === "POST") {
+          posts(JSON.parse(String(options.body)));
+          return Promise.resolve(json(job("2", "running", 0)));
+        }
+        return Promise.resolve(json({ ...saved, parameters: { ...saved.parameters, dictionaryFilterId: 7 } }));
+      }
       if (url.includes("/jobs/1/results")) return older.promise;
       if (url.includes("/jobs/2/results")) return Promise.resolve(results("new"));
       return Promise.resolve(json({ dictionaryCounts: {}, targetDistribution: {} }));
@@ -255,6 +264,7 @@ it("ignores old results after starting a new job", async () => {
   render(<TemplateGeneratorClient filters={[]} issues={[]} />);
   fireEvent.click(await screen.findByRole("button", { name: "repeat" }));
   await screen.findByText("job 2");
+  expect(posts).toHaveBeenCalledWith(expect.objectContaining({ dictionaryFilterId: 7 }));
   await waitFor(() => expect(FakeEvents.instances).toHaveLength(1));
   act(() => FakeEvents.instances[0].send(job("2", "completed", 1)));
   expect(await screen.findByText("result new")).toBeInTheDocument();

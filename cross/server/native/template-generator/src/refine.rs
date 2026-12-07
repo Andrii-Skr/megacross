@@ -185,83 +185,122 @@ impl Costs {
     }
 }
 
-fn update_lengths_at_flip(
-    lengths: &mut [i16; ANSWER_LENGTH_BUCKETS + 1],
-    bits: u64,
-    position: u32,
-) {
-    // Shift the selected bit out so only its consecutive neighbors are counted.
-    // Splitting the shift on the left also covers position zero.
-    let left = ((bits << (63 - position)) << 1).leading_ones() as usize;
-    let right = (bits >> (position + 1)).trailing_ones() as usize;
-    let joined = left + 1 + right;
-    let join_delta = if bits & (1 << position) == 0 { 1 } else { -1 };
-    if joined >= 2 {
-        lengths[joined.min(OVERLONG_LENGTH_BUCKET)] += join_delta;
+struct SplitRun {
+    left: usize,
+    right: usize,
+}
+
+impl SplitRun {
+    fn at(bits: u64, position: usize) -> Self {
+        Self {
+            left: ((bits << (63 - position)) << 1).leading_ones() as usize,
+            right: (bits >> (position + 1)).trailing_ones() as usize,
+        }
     }
-    for segment in [left, right] {
-        if segment >= 2 {
-            lengths[segment.min(OVERLONG_LENGTH_BUCKET)] -= join_delta;
+
+    fn slot_delta(&self) -> i16 {
+        i16::from(self.left + self.right >= 1)
+            - i16::from(self.left >= 2)
+            - i16::from(self.right >= 2)
+    }
+
+    fn apply(&self, counts: &mut [i16; ANSWER_LENGTH_BUCKETS + 1], sign: i16) {
+        let joined = self.left + self.right + 1;
+        if joined >= 2 {
+            counts[joined.min(OVERLONG_LENGTH_BUCKET)] += sign;
+        }
+        for segment in [self.left, self.right] {
+            if segment >= 2 {
+                counts[segment.min(OVERLONG_LENGTH_BUCKET)] -= sign;
+            }
         }
     }
 }
 
+struct CellChange {
+    across: SplitRun,
+    down: SplitRun,
+    sign: i16,
+}
+
+impl CellChange {
+    fn slot_delta(&self) -> i16 {
+        self.sign * (self.across.slot_delta() + self.down.slot_delta())
+    }
+    fn applied(&self, mut state: MoveLengths) -> MoveLengths {
+        self.across.apply(&mut state.counts, self.sign);
+        self.down.apply(&mut state.counts, self.sign);
+        state.letters = (state.letters as i16 + self.sign) as usize;
+        state.slots += self.slot_delta();
+        state
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MoveLengths {
+    slots: i16,
+    counts: [i16; ANSWER_LENGTH_BUCKETS + 1],
+    letters: usize,
+}
+
 struct Layout {
+    cols: usize,
     row_masks: Vec<u64>,
     col_masks: Vec<u64>,
-    lengths: [i16; ANSWER_LENGTH_BUCKETS + 1],
+    base: MoveLengths,
 }
 
 impl Layout {
     fn new(mask: &Mask, e: &Evaluation) -> Self {
         let mut row_masks = vec![0; mask.rows];
         let mut col_masks = vec![0; mask.cols];
+        let mut letters = 0;
         for (i, &cell) in mask.cells.iter().enumerate() {
             if cell == LETTER {
                 row_masks[i / mask.cols] |= 1 << (i % mask.cols);
                 col_masks[i % mask.cols] |= 1 << (i / mask.cols);
+                letters += 1;
             }
         }
-        let mut lengths = [0; ANSWER_LENGTH_BUCKETS + 1];
-        for (target, &source) in lengths.iter_mut().zip(e.distribution.iter()) {
+        let mut counts = [0; ANSWER_LENGTH_BUCKETS + 1];
+        for (target, &source) in counts.iter_mut().zip(e.distribution.iter()) {
             *target = source as i16;
         }
         Self {
+            cols: mask.cols,
             row_masks,
             col_masks,
-            lengths,
+            base: MoveLengths {
+                counts,
+                letters,
+                slots: e.runs.len() as i16,
+            },
         }
     }
 
-    fn after(&self, cols: usize, changed: &[usize]) -> Option<[i16; ANSWER_LENGTH_BUCKETS]> {
-        let mut rows = [(usize::MAX, 0u64); 4];
-        let mut columns = rows;
-        fn toggle(lines: &mut [(usize, u64)], line: usize, bit: usize) {
-            let entry = lines
-                .iter_mut()
-                .find(|e| e.0 == line || e.0 == usize::MAX)
-                .unwrap();
-            entry.0 = line;
-            entry.1 ^= 1 << bit;
+    // Evaluate the next flip against the prefix already present in the line masks.
+    // The final cell of a trial is only scored and never written to the masks.
+    fn change(&self, cell: usize) -> CellChange {
+        let (row, col) = (cell / self.cols, cell % self.cols);
+        CellChange {
+            across: SplitRun::at(self.row_masks[row], col),
+            down: SplitRun::at(self.col_masks[col], row),
+            sign: if self.row_masks[row] & (1 << col) == 0 {
+                1
+            } else {
+                -1
+            },
         }
-        for &index in changed {
-            toggle(&mut rows, index / cols, index % cols);
-            toggle(&mut columns, index % cols, index / cols);
-        }
-        let mut lengths = self.lengths;
-        for (lines, baseline) in [(&rows, &self.row_masks), (&columns, &self.col_masks)] {
-            for &(line, mut xor) in lines.iter().take_while(|entry| entry.0 != usize::MAX) {
-                let mut bits = baseline[line];
-                while xor != 0 {
-                    let position = xor.trailing_zeros();
-                    update_lengths_at_flip(&mut lengths, bits, position);
-                    bits ^= 1 << position;
-                    xor &= xor - 1;
-                }
-            }
-        }
-        (lengths[2] <= 1 && lengths[OVERLONG_LENGTH_BUCKET] == 0)
-            .then(|| lengths[..ANSWER_LENGTH_BUCKETS].try_into().unwrap())
+    }
+
+    fn extended(&self, parent: MoveLengths, cell: usize) -> MoveLengths {
+        self.change(cell).applied(parent)
+    }
+
+    fn toggle(&mut self, cell: usize) {
+        let (row, col) = (cell / self.cols, cell % self.cols);
+        self.row_masks[row] ^= 1 << col;
+        self.col_masks[col] ^= 1 << row;
     }
 }
 
@@ -277,7 +316,7 @@ fn match_with_preferred_photo(
     }
     let mut lengths = vec![[0, 0]; e.mask.cells.len()];
     for run in &e.runs {
-        lengths[run.start][usize::from(run.down)] = run.cells.len();
+        lengths[run.start][usize::from(run.down)] = run.length;
     }
     matching::assign_unique_filtered(e, pictures, arrows, control, |start, option| {
         let Some(arrow) = arrows.get_code(option.code) else {
@@ -314,7 +353,7 @@ fn photo_length_penalty(
                 dir == direction && e.mask.offset(run.start, dr, dc).is_some_and(|i| photos[i])
             })
         {
-            let length = run.cells.len();
+            let length = run.length;
             deviation += min.saturating_sub(length) + length.saturating_sub(max);
         }
     }
@@ -330,7 +369,6 @@ struct Neighborhood<'a> {
     layout: Layout,
     total_resources_or_letters: usize,
     mask: Mask,
-    letters: usize,
     best_score: f64,
     best: Option<(Evaluation, Profile)>,
     length_goal: Option<&'a LengthGoal>,
@@ -362,16 +400,14 @@ impl LengthGoal {
 }
 
 impl Neighborhood<'_> {
-    fn try_move(&mut self, changes: &[usize]) {
-        let Some(lengths) = self.layout.after(self.mask.cols, changes) else {
+    fn try_move(&mut self, changes: &[usize], state: MoveLengths) {
+        if state.counts[2] > 1 || state.counts[OVERLONG_LENGTH_BUCKET] != 0 {
             return;
-        };
-        let add_letters = changes
-            .iter()
-            .filter(|&&cell| self.mask.cells[cell] == CLUE)
-            .count();
-        let letters = self.letters + 2 * add_letters - changes.len();
-        let slots = lengths.iter().copied().sum::<i16>() as usize;
+        }
+        let lengths: [i16; ANSWER_LENGTH_BUCKETS] =
+            state.counts[..ANSWER_LENGTH_BUCKETS].try_into().unwrap();
+        let letters = state.letters;
+        let slots = state.slots as usize;
         // Converting an editable clue to a letter removes one available
         // resource. Fixed cutouts and one-resource photos do not change.
         if slots + letters != self.total_resources_or_letters
@@ -394,8 +430,7 @@ impl Neighborhood<'_> {
         }
         let result = (|| {
             let arrows = &self.input.arrows;
-            let trial =
-                topology::evaluate(&self.mask, self.index.runs(&self.mask, changes), arrows)?;
+            let trial = self.index.evaluate(&self.mask, changes, arrows)?;
             debug_assert_eq!(trial.intersections, profile.crossings);
             if quality::edges(&trial, self.photos, trial.slots(arrows)).deficit > 0 {
                 return None;
@@ -405,7 +440,11 @@ impl Neighborhood<'_> {
             });
             let matched = preferred
                 .or_else(|| matching::assign_unique(&trial, self.pictures, arrows, self.control))?;
-            if !geometry::same_pictures(&matched.mask, self.pictures) {
+            if !geometry::verify_pictures(
+                &matched.mask,
+                self.pictures,
+                self.input.request.pictures.fixed().is_some(),
+            ) {
                 return None;
             }
             let verified = topology::verify(&matched, arrows)?;
@@ -437,20 +476,32 @@ impl Neighborhood<'_> {
         }
     }
 
+    fn try_last(&mut self, parent: MoveLengths, cell: usize, changes: &[usize]) {
+        let change = self.layout.change(cell);
+        if parent.slots + parent.letters as i16 + change.sign + change.slot_delta()
+            == self.total_resources_or_letters as i16
+        {
+            self.try_move(changes, change.applied(parent));
+        }
+    }
+
     fn scan(&mut self, editable: &[usize], min_flips: usize, max_flips: usize) {
         for (at, &first) in editable.iter().enumerate() {
             if self.control.stopped() {
                 break;
             }
+            let one = self.layout.extended(self.layout.base, first);
+            self.layout.toggle(first);
             if min_flips == 1 {
-                self.try_move(&[first]);
+                self.try_move(&[first], one);
             }
             if min_flips <= 2 && max_flips >= 2 {
                 for &second in &editable[at + 1..] {
-                    self.try_move(&[first, second]);
+                    self.try_last(one, second, &[first, second]);
                 }
             }
             if max_flips < 3 {
+                self.layout.toggle(first);
                 continue;
             }
             let cols = self.mask.cols;
@@ -462,15 +513,22 @@ impl Neighborhood<'_> {
                 .filter(|&other| distance(first, other) <= 4)
                 .collect();
             for (j, &second) in local.iter().enumerate() {
+                let two = self.layout.extended(one, second);
+                self.layout.toggle(second);
                 for (k, &third) in local.iter().enumerate().skip(j + 1) {
-                    self.try_move(&[first, second, third]);
+                    let three = self.layout.extended(two, third);
+                    self.try_move(&[first, second, third], three);
                     if max_flips == 4 && distance(second, third) <= 4 {
+                        self.layout.toggle(third);
                         for &fourth in &local[k + 1..] {
-                            self.try_move(&[first, second, third, fourth]);
+                            self.try_last(three, fourth, &[first, second, third, fourth]);
                         }
+                        self.layout.toggle(third);
                     }
                 }
+                self.layout.toggle(second);
             }
+            self.layout.toggle(first);
         }
     }
 }
@@ -488,6 +546,12 @@ pub fn refine(args: RefineInput, control: &Control) -> Result<Refined, String> {
         || args.pictures.iter().any(|p| {
             p.row >= rows || p.col >= cols || p.height > rows - p.row || p.width > cols - p.col
         })
+        || args
+            .input
+            .request
+            .pictures
+            .fixed()
+            .is_some_and(|expected| expected != args.pictures)
         || !(1..=4).contains(&args.max_flips)
         || args.max_passes > 64
         || !args.crossing_weight.is_finite()
@@ -558,7 +622,6 @@ pub fn refine(args: RefineInput, control: &Control) -> Result<Refined, String> {
             layout: Layout::new(&e.mask, &e),
             total_resources_or_letters,
             mask: e.mask.clone(),
-            letters: profile.letters,
             best_score: profile.score,
             best: None,
             length_goal: length_goal.as_ref(),
@@ -656,10 +719,24 @@ mod tests {
         );
     }
 
+    impl Layout {
+        fn after(&mut self, changed: &[usize]) -> MoveLengths {
+            let mut state = self.base;
+            for &cell in changed {
+                state = self.extended(state, cell);
+                self.toggle(cell);
+            }
+            for &cell in changed {
+                self.toggle(cell);
+            }
+            state
+        }
+    }
+
     fn lengths(mask: &Mask) -> [i16; ANSWER_LENGTH_BUCKETS + 1] {
         let mut lengths = [0; ANSWER_LENGTH_BUCKETS + 1];
         for run in topology::scan(mask) {
-            lengths[run.cells.len().min(OVERLONG_LENGTH_BUCKET)] += 1;
+            lengths[run.length.min(OVERLONG_LENGTH_BUCKET)] += 1;
         }
         lengths
     }
@@ -690,7 +767,7 @@ mod tests {
             valid: false,
             rendered_slots: Default::default(),
         };
-        let layout = Layout::new(&mask, &evaluation);
+        let mut layout = Layout::new(&mask, &evaluation);
         let mut rng = Rng(0x9e3779b9);
         for count in 1..=4 {
             for _ in 0..128 {
@@ -706,9 +783,13 @@ mod tests {
                     changed.flip(cell);
                 }
                 let scanned = lengths(&changed);
-                let expected = (scanned[2] <= 1 && scanned[OVERLONG_LENGTH_BUCKET] == 0)
-                    .then(|| scanned[..ANSWER_LENGTH_BUCKETS].try_into().unwrap());
-                assert_eq!(layout.after(mask.cols, &cells), expected);
+                let state = layout.after(&cells);
+                assert_eq!(state.counts, scanned);
+                assert_eq!(state.slots, scanned.iter().sum::<i16>());
+                assert_eq!(
+                    state.letters,
+                    changed.cells.iter().filter(|&&cell| cell == LETTER).count()
+                );
             }
         }
     }
@@ -731,13 +812,14 @@ mod tests {
             valid: false,
             rendered_slots: Default::default(),
         };
-        let layout = Layout::new(&mask, &evaluation);
-        let at_limit = layout.after(mask.cols, &[MAX_ANSWER_LENGTH - 1]).unwrap();
-        assert_eq!(at_limit[MAX_ANSWER_LENGTH], 1);
-        assert_eq!(at_limit.iter().sum::<i16>(), 1);
-        assert_eq!(
-            layout.after(mask.cols, &[MAX_ANSWER_LENGTH - 1, MAX_ANSWER_LENGTH]),
-            None
-        );
+        let mut layout = Layout::new(&mask, &evaluation);
+        let at_limit = layout.after(&[MAX_ANSWER_LENGTH - 1]);
+        assert_eq!(at_limit.counts[MAX_ANSWER_LENGTH], 1);
+        assert_eq!(at_limit.counts[OVERLONG_LENGTH_BUCKET], 0);
+        assert_eq!(at_limit.slots, 1);
+        let overlong = layout.after(&[MAX_ANSWER_LENGTH - 1, MAX_ANSWER_LENGTH]);
+        assert_eq!(overlong.counts[MAX_ANSWER_LENGTH], 0);
+        assert_eq!(overlong.counts[OVERLONG_LENGTH_BUCKET], 1);
+        assert_eq!(overlong.slots, 1);
     }
 }

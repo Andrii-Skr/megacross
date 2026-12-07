@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { getActionErrorMeta } from "@/lib/action-error";
 import { fetcher } from "@/lib/fetcher";
 import { z } from "@/lib/zodClient";
@@ -95,7 +96,7 @@ export function EditWordModal({
           </Button>
         </div>
         <div className="grid gap-3">
-          <label htmlFor={`${wordIdLabel}-imageable`} className="flex items-center gap-2 text-sm">
+          <Label htmlFor={`${wordIdLabel}-imageable`} className="font-normal">
             <Checkbox
               id={`${wordIdLabel}-imageable`}
               checked={watch("isImageable")}
@@ -103,7 +104,7 @@ export function EditWordModal({
               disabled={isSubmitting}
             />
             {t("wordIsImageable")}
-          </label>
+          </Label>
           <div className="grid gap-1">
             <span className="text-sm text-muted-foreground" id={`${wordIdLabel}-label`}>
               {t("word")}

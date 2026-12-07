@@ -1,5 +1,5 @@
 import { buildClueLayouts, buildPhotoAreaBoundsBySlotId } from "@megacross/cross-clues";
-import { type Grid, scanSlotsDetailed } from "@megacross/cross-format";
+import { type Grid, parseFshBytes, scanSlotsDetailed } from "@megacross/cross-format";
 import { describe, expect, it, vi } from "vitest";
 import { buildAnswersOnlySvg } from "../../../cross/server/scripts/answer-only-svg";
 import { buildCrosswordSvg } from "../../../cross/server/scripts/crossword-svg";
@@ -10,6 +10,33 @@ vi.mock("../../../cross/server/scripts/svg-font-metrics", () => ({
   shouldUseBundledArimo: () => false,
   createFontTextWidthMeasure: () => undefined,
 }));
+
+it("rotates just the flagged component of a mirrored arrow in the exported SVG", () => {
+  const grid = parseFshBytes(
+    Uint8Array.from([...new TextEncoder().encode("SHABLON  C33"), 2, 2, 2, 1, 4, 0x59, 2, 2, 1, 2, 0, 0, 0, 0]),
+  );
+  const { slots } = scanSlotsDetailed(grid);
+  const { svg } = buildCrosswordSvg(grid, slots, ["#A#", "#BC", "###"], new Map(), {
+    style: "corel",
+    arrowMode: "export",
+    arrowScale: 0.8,
+    templateCellSizeMm: 10,
+    type0CellSizeMm: 10,
+  });
+  const document = new DOMParser().parseFromString(svg, "image/svg+xml");
+  const polygons = [...document.querySelectorAll("polygon")];
+  const rotated = document.querySelectorAll('g[transform^="matrix(-1 0 0 -1 "]');
+  const [rotatedGlyph] = rotated;
+  const cell = rotatedGlyph?.previousElementSibling;
+
+  expect(polygons).toHaveLength(2);
+  expect(rotated).toHaveLength(1);
+  expect(rotatedGlyph.querySelectorAll("polygon")).toHaveLength(1);
+  expect(cell?.tagName).toBe("rect");
+  const centerX = Number(cell?.getAttribute("x")) + Number(cell?.getAttribute("width")) / 2;
+  const centerY = Number(cell?.getAttribute("y")) + Number(cell?.getAttribute("height")) / 2;
+  expect(rotatedGlyph.getAttribute("transform")).toBe(`matrix(-1 0 0 -1 ${2 * centerX} ${2 * centerY})`);
+});
 
 describe("answer SVG cutouts", () => {
   it.each([false, true])("leaves photo regions empty when an image is selected: %s", (withPhoto) => {

@@ -10,7 +10,7 @@ import { parseFsh } from "../src/utils/parseFsh";
 import { solve } from "../src/utils/solver";
 import { buildClueEntries } from "../src/utils/clues";
 import { buildCrosswordTextFiles } from "../src/utils/crosswordTextExport";
-import { buildCrw } from "../src/utils/writeCrw";
+import { buildCrw, validateCrwLayout } from "../src/utils/writeCrw";
 import { buildAnswersOnlySvg } from "./answer-only-svg";
 import { buildCrosswordSvg } from "./crossword-svg";
 import {
@@ -86,6 +86,7 @@ if (!inFile) {
 
   /* 2. slots + dictionary */
   const slots = scanSlots(grid);
+  if (doCrw) validateCrwLayout(grid, slots);
   const lengths = [...new Set(slots.map((slot) => slot.len))];
   const dict = await loadDictionary({ langCode: "ru", lengths });
 

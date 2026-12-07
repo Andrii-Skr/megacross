@@ -77,7 +77,7 @@ import {
   resolveTemplateSetupForEntry,
 } from "../src/services/fillJobTemplateSetupService";
 import type { TemplateEntry } from "../src/services/fillJobTemplateService";
-import { buildCrw }            from "../src/utils/writeCrw";
+import { buildCrw, validateCrwLayout } from "../src/utils/writeCrw";
 import { buildClueEntries } from "../src/utils/clues";
 import { orderTemplatesWithProbes } from "../src/services/fillTemplateOrder";
 import { buildCrosswordTextFiles } from "../src/utils/crosswordTextExport";
@@ -1971,6 +1971,7 @@ if (!files.length) {
     }
 
 	    try {
+	      if (doCrw) validateCrwLayout(grid, slots);
 	      const logProgress = doProgress;
 	      const onProgress = logProgress
         ? (info: SolveProgress) => {

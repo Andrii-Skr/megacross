@@ -439,6 +439,7 @@ export function WordList({ readOnly }: { readOnly: boolean }) {
                     <WordRow
                       key={w.id}
                       word={w}
+                      language={dictLang}
                       readOnly={readOnly}
                       onEditWordStart={(current) => startEditWord(w.id, current)}
                       onEditDefStart={(defId, current, difficulty, endDate) =>

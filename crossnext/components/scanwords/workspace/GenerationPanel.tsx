@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { FillJobState, FillJobStatus, FillTemplateStatus } from "./model";
@@ -197,9 +198,9 @@ export function GenerationPanel({
                     aria-label={t("scanwordsFillDownloadLatestOnly")}
                     onCheckedChange={(checked) => onLatestArchiveOnlyChange(checked === true)}
                   />
-                  <label htmlFor={latestArchiveOnlyCheckboxId} className="cursor-pointer">
+                  <Label htmlFor={latestArchiveOnlyCheckboxId} className="cursor-pointer text-xs font-normal">
                     {t("scanwordsFillDownloadLatestOnly")}
-                  </label>
+                  </Label>
                 </div>
                 {latestArchiveOnly ? (
                   <Button asChild variant="outline" className="bg-background sm:w-auto">

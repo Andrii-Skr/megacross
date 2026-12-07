@@ -15,6 +15,8 @@ export type TemplateGenerationRequest = {
   rows: number;
   cols: number;
   resultCount: number;
+  puzzleType?: "scanword" | "crossword";
+  fixedGeometry?: { cutoutCells: Array<[number, number]>; pictures: PictureBounds[] };
   generatorMode?: GeneratorMode;
   dictionaryFilterId?: number | null;
   pictures: PictureRequest;
@@ -47,6 +49,7 @@ export type TemplateMetrics = {
   leftEdgeAlongWords?: number;
   maskFamily?: string;
   generationEngine?: "rust" | "typescript";
+  searchOrientation?: "requested" | "transposed";
   regionalRepairCount?: number;
   fillabilityConverged?: boolean;
   constrainedShare?: number;

@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { getActionErrorMeta } from "@/lib/action-error";
 import { toEndOfDayUtcIso } from "@/lib/date";
 import { fetcher } from "@/lib/fetcher";
@@ -372,7 +373,7 @@ export function NewWordModal({ open, onOpenChange, onCreated, languageOverride, 
               )}
               {errors.word && <span className="text-xs text-destructive">{errors.word.message}</span>}
             </div>
-            <label htmlFor={`${wordId}-imageable`} className="flex items-center gap-2 text-sm">
+            <Label htmlFor={`${wordId}-imageable`} className="font-normal">
               <Checkbox
                 id={`${wordId}-imageable`}
                 checked={watch("isImageable")}
@@ -380,7 +381,7 @@ export function NewWordModal({ open, onOpenChange, onCreated, languageOverride, 
                 disabled={submitting}
               />
               {t("wordIsImageable")}
-            </label>
+            </Label>
             <div className="flex flex-col gap-3 min-w-0">
               <div className="order-first flex justify-center sm:order-last sm:justify-start">
                 <Button

@@ -8,7 +8,7 @@ import { parseFsh }            from "../src/utils/parseFsh";
 import { validate, scanSlots } from "../src/utils/grid";
 import { solve }               from "../src/utils/solver";
 import { loadDictionary }      from "../src/services/dictionary";
-import { buildCrw }            from "../src/utils/writeCrw";
+import { buildCrw, validateCrwLayout } from "../src/utils/writeCrw";
 import { Grid }                from "../src/types";
 
 /* ---------- CLI ---------- */
@@ -42,6 +42,7 @@ const doShuffle = values.shuffle === true;
 
   /* 2. slots + dictionary */
   const slots = scanSlots(grid);
+  validateCrwLayout(grid, slots);
   const lengths = [...new Set(slots.map((s) => s.len))];
   const dict = await loadDictionary({ langCode: "ru", lengths });
 

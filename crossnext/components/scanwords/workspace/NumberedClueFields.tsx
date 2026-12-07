@@ -12,6 +12,7 @@ import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
 type Suggestion = { id: string; word_text: string };
@@ -76,9 +77,9 @@ function NumberedWordInput({
 
   return (
     <div className="relative flex min-w-0 items-center gap-2">
-      <label htmlFor={id} className="w-3 shrink-0 text-center text-xs font-medium">
+      <Label htmlFor={id} className="block w-3 shrink-0 text-center text-xs">
         {number}
-      </label>
+      </Label>
       <Input
         id={id}
         role="combobox"
@@ -137,22 +138,23 @@ function NumberedWordInput({
           {expanded ? (
             <div id={`${id}-options`} role="listbox" aria-label={label}>
               {options.map((item, index) => (
-                <button
+                <Button
                   key={item.id}
                   id={`${id}-option-${index}`}
                   type="button"
+                  variant="ghost"
                   role="option"
                   aria-selected={index === activeIndex}
                   tabIndex={-1}
                   className={cn(
-                    "block w-full px-2 py-1.5 text-left text-sm hover:bg-accent",
+                    "block h-auto w-full rounded-none px-2 py-1.5 text-left font-normal",
                     index === activeIndex && "bg-accent",
                   )}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(item)}
                 >
                   {item.word_text}
-                </button>
+                </Button>
               ))}
             </div>
           ) : (
@@ -194,9 +196,9 @@ export function NumberedClueFields({
           checked={setup?.enabled ?? false}
           onCheckedChange={(checked) => onChange({ enabled: checked === true, words })}
         />
-        <label htmlFor={id} className="text-xs font-medium">
+        <Label htmlFor={id} className="text-xs">
           1-8
-        </label>
+        </Label>
       </div>
       {setup?.enabled && (
         <>

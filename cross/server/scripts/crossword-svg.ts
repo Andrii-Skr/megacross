@@ -1,7 +1,7 @@
 import { buildClueLayouts, findAnchorlessEdgeClusterCells } from "../src/utils/clues";
 import { buildStartNumberByCell, formatAnswerLine, isCrosswordTemplate } from "../src/utils/crosswordTextExport";
 import type { Cell, Grid, Slot } from "../src/types";
-import { arrowSvg } from "./arrow-utils";
+import { arrowSvg, extendedScanwordArrowSvg } from "./arrow-utils";
 import {
   CLUE_FONT_BASE_PT,
   CLUE_FONT_MIN_PT,
@@ -125,6 +125,7 @@ export function buildCrosswordSvg(
   const useCorelStyle = options.style === "corel";
   const type0Features = options.type0Features !== false;
   const isType0Template = type0Features && grid.templateTypeCode === "0";
+  const extendedArrowCodes = grid.fsh?.type === ">" || grid.fsh?.type === "C" ? grid.fsh.arrowCodes : undefined;
   const hasCutout = grid.data.some((row) => row.includes("%"));
   const type0NumberFontPt = options.type0NumberFontPt ?? DEFAULT_TYPE0_NUMBER_FONT_PT;
   const type0OuterStrokeMm = options.type0OuterStrokeMm ?? DEFAULT_TYPE0_OUTER_STROKE_MM;
@@ -421,7 +422,9 @@ export function buildCrosswordSvg(
       svgParts.push(rect);
       svgRawParts.push(rect);
 
-      const arrow = arrowSvg(options.arrowMode, code, orig, x, y, cell, cell * options.arrowScale);
+      const arrow = extendedArrowCodes
+        ? extendedScanwordArrowSvg(options.arrowMode, extendedArrowCodes[row][col], x, y, cell, cell * options.arrowScale)
+        : arrowSvg(options.arrowMode, code, orig, x, y, cell, cell * options.arrowScale);
       if (arrow) {
         svgParts.push(arrow);
         svgRawParts.push(arrow);

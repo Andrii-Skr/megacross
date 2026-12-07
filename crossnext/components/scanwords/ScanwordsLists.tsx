@@ -2,12 +2,12 @@
 
 import { ChevronDown, ChevronRight, ChevronUp, CirclePlus, CircleQuestionMark } from "lucide-react";
 import { useTranslations } from "next-intl";
-import type { ComponentProps, MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { ContextTarget, Edition, Issue } from "./types";
@@ -83,15 +83,7 @@ export function ScanwordsLists({
   const [showHiddenIssues, setShowHiddenIssues] = useState(false);
   const [mobileEditionsCollapsed, setMobileEditionsCollapsed] = useState(false);
   const [mobileIssuesCollapsed, setMobileIssuesCollapsed] = useState(false);
-  const [contextMenu, setContextMenu] = useState<{
-    x: number;
-    y: number;
-    target: ContextTarget;
-  } | null>(null);
-  const [menuStyle, setMenuStyle] = useState<{ top: number; left: number } | null>(null);
-  const [menuMounted, setMenuMounted] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const issuesPanelRef = useRef<HTMLDivElement | null>(null);
   const issuesCardRef = useRef<HTMLDivElement | null>(null);
   const workspacePanelRef = useRef<HTMLDivElement | null>(null);
@@ -110,10 +102,6 @@ export function ScanwordsLists({
   const autoHiddenIssues = nonHiddenIssues.slice(ISSUE_VISIBLE_LIMIT);
   const hiddenIssues = [...explicitlyHiddenIssues, ...autoHiddenIssues];
   const shouldScrollHiddenIssues = hiddenIssues.length > ISSUE_SCROLL_THRESHOLD;
-
-  useEffect(() => {
-    setMenuMounted(true);
-  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -152,73 +140,21 @@ export function ScanwordsLists({
     setMobileIssuesCollapsed(selectedIssueId !== null);
   }, [isDesktop, selectedIssueId]);
 
-  useEffect(() => {
-    if (!contextMenu) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (menuRef.current?.contains(event.target as Node)) {
-        return;
-      }
-      setContextMenu(null);
-      setMenuStyle(null);
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setContextMenu(null);
-        setMenuStyle(null);
-      }
-    };
-    const handleScroll = () => {
-      setContextMenu(null);
-      setMenuStyle(null);
-    };
-    window.addEventListener("pointerdown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("scroll", handleScroll, true);
-    window.addEventListener("resize", handleScroll);
-    return () => {
-      window.removeEventListener("pointerdown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("scroll", handleScroll, true);
-      window.removeEventListener("resize", handleScroll);
-    };
-  }, [contextMenu]);
-
-  useLayoutEffect(() => {
-    if (!contextMenu || menuStyle || !menuRef.current) return;
-    const rect = menuRef.current.getBoundingClientRect();
-    const padding = 8;
-    const left = Math.min(contextMenu.x, window.innerWidth - rect.width - padding);
-    const top = Math.min(contextMenu.y, window.innerHeight - rect.height - padding);
-    setMenuStyle({
-      left: Math.max(padding, left),
-      top: Math.max(padding, top),
-    });
-  }, [contextMenu, menuStyle]);
-
-  const openContextMenu = (event: ReactMouseEvent, target: ContextTarget) => {
-    if (target.kind === "edition" && !canManageEditions) return;
-    event.preventDefault();
-    setContextMenu({ x: event.clientX, y: event.clientY, target });
-    setMenuStyle(null);
-  };
-
-  const closeContextMenu = () => {
-    setContextMenu(null);
-    setMenuStyle(null);
-  };
-
-  const handleContextToggleHidden = () => {
-    if (!contextMenu) return;
-    const { target } = contextMenu;
-    closeContextMenu();
-    onToggleHidden(target);
-  };
-
-  const handleContextDelete = () => {
-    if (!contextMenu) return;
-    const { target } = contextMenu;
-    closeContextMenu();
-    onRequestDelete(target);
+  const renderContextMenu = (target: ContextTarget, trigger: ReactElement) => {
+    if (target.kind === "edition" && !canManageEditions) return trigger;
+    return (
+      <ContextMenu modal={false}>
+        <ContextMenuTrigger asChild>{trigger}</ContextMenuTrigger>
+        <ContextMenuContent className="min-w-45" collisionPadding={8}>
+          <ContextMenuItem onSelect={() => onToggleHidden(target)}>
+            {target.hidden ? t("scanwordsContextUnhide") : t("scanwordsContextHide")}
+          </ContextMenuItem>
+          <ContextMenuItem variant="destructive" onSelect={() => onRequestDelete(target)}>
+            {t("scanwordsContextDelete")}
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+    );
   };
 
   const handleSelectEdition = (editionId: number | null) => {
@@ -474,39 +410,34 @@ export function ScanwordsLists({
                     const count = edition.issues.length;
                     return (
                       <li key={edition.id}>
-                        <Button
-                          type="button"
-                          asChild
-                          variant="ghost"
-                          className={cn(
-                            "h-auto w-full justify-center rounded-lg border px-3 py-2 text-left transition",
-                            active
-                              ? "border-primary/30 bg-primary/10 shadow-sm"
-                              : "border-border/60 bg-background/60 hover:border-primary/30 hover:bg-muted/60",
-                          )}
-                        >
-                          <button
+                        {renderContextMenu(
+                          {
+                            kind: "edition",
+                            id: edition.id,
+                            label: edition.name,
+                            hidden: false,
+                          },
+                          <Button
                             type="button"
                             ref={setEditionButtonRef(edition.id)}
+                            variant="ghost"
+                            className={cn(
+                              "h-auto w-full justify-center rounded-lg border px-3 py-2 text-left transition",
+                              active
+                                ? "border-primary/30 bg-primary/10 shadow-sm"
+                                : "border-border/60 bg-background/60 hover:border-primary/30 hover:bg-muted/60",
+                            )}
                             onClick={() => handleSelectEdition(edition.id)}
-                            onContextMenu={(event) =>
-                              openContextMenu(event, {
-                                kind: "edition",
-                                id: edition.id,
-                                label: edition.name,
-                                hidden: false,
-                              })
-                            }
                             aria-pressed={active}
                           >
-                            <div className="flex items-center justify-between">
+                            <span className="flex items-center justify-between">
                               <span className="text-sm font-medium">{edition.name}</span>
                               <Badge variant="secondary" className="ml-2">
                                 {count}
                               </Badge>
-                            </div>
-                          </button>
-                        </Button>
+                            </span>
+                          </Button>,
+                        )}
                       </li>
                     );
                   })}
@@ -530,27 +461,27 @@ export function ScanwordsLists({
                     <ul className="mt-2 grid gap-2">
                       {hiddenEditions.map((edition) => (
                         <li key={edition.id}>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            onContextMenu={(event) =>
-                              openContextMenu(event, {
-                                kind: "edition",
-                                id: edition.id,
-                                label: edition.name,
-                                hidden: true,
-                              })
-                            }
-                            className="h-auto w-full justify-center rounded-lg border border-dashed px-3 py-2 text-left text-muted-foreground transition hover:border-primary/30 hover:bg-muted/40"
-                            aria-label={t("scanwordsHiddenEditionAria", { name: edition.name })}
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="text-sm font-medium">{edition.name}</span>
-                              <Badge variant="outline" className="ml-2">
-                                {edition.issues.length}
-                              </Badge>
-                            </div>
-                          </Button>
+                          {renderContextMenu(
+                            {
+                              kind: "edition",
+                              id: edition.id,
+                              label: edition.name,
+                              hidden: true,
+                            },
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              className="h-auto w-full justify-center rounded-lg border border-dashed px-3 py-2 text-left text-muted-foreground transition hover:border-primary/30 hover:bg-muted/40"
+                              aria-label={t("scanwordsHiddenEditionAria", { name: edition.name })}
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="text-sm font-medium">{edition.name}</span>
+                                <Badge variant="outline" className="ml-2">
+                                  {edition.issues.length}
+                                </Badge>
+                              </div>
+                            </Button>,
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -645,25 +576,25 @@ export function ScanwordsLists({
                         const active = issue.id === selectedIssueId;
                         return (
                           <li key={issue.id}>
-                            <IssueListButton
-                              ref={setIssueButtonRef(issue.id)}
-                              label={issue.label}
-                              onClick={() => onSelectIssue(issue.id, issue.filterTemplateId ?? null)}
-                              onContextMenu={(event) =>
-                                openContextMenu(event, {
-                                  kind: "issue",
-                                  id: issue.id,
-                                  label: issue.label,
-                                  hidden: false,
-                                })
-                              }
-                              aria-pressed={active}
-                              className={
-                                active
-                                  ? "border-emerald-400/40 bg-emerald-400/10 shadow-sm"
-                                  : "border-border/60 bg-background/60 hover:border-emerald-400/40 hover:bg-muted/60"
-                              }
-                            />
+                            {renderContextMenu(
+                              {
+                                kind: "issue",
+                                id: issue.id,
+                                label: issue.label,
+                                hidden: false,
+                              },
+                              <IssueListButton
+                                ref={setIssueButtonRef(issue.id)}
+                                label={issue.label}
+                                onClick={() => onSelectIssue(issue.id, issue.filterTemplateId ?? null)}
+                                aria-pressed={active}
+                                className={
+                                  active
+                                    ? "border-emerald-400/40 bg-emerald-400/10 shadow-sm"
+                                    : "border-border/60 bg-background/60 hover:border-emerald-400/40 hover:bg-muted/60"
+                                }
+                              />,
+                            )}
                           </li>
                         );
                       })}
@@ -692,19 +623,19 @@ export function ScanwordsLists({
                         <ul className="grid grid-cols-1 gap-2">
                           {hiddenIssues.map((issue) => (
                             <li key={issue.id}>
-                              <IssueListButton
-                                label={issue.label}
-                                onContextMenu={(event) =>
-                                  openContextMenu(event, {
-                                    kind: "issue",
-                                    id: issue.id,
-                                    label: issue.label,
-                                    hidden: issue.hidden,
-                                  })
-                                }
-                                className="border-dashed text-muted-foreground hover:border-emerald-400/40 hover:bg-muted/40"
-                                aria-label={t("scanwordsHiddenIssueAria", { label: issue.label })}
-                              />
+                              {renderContextMenu(
+                                {
+                                  kind: "issue",
+                                  id: issue.id,
+                                  label: issue.label,
+                                  hidden: issue.hidden,
+                                },
+                                <IssueListButton
+                                  label={issue.label}
+                                  className="border-dashed text-muted-foreground hover:border-emerald-400/40 hover:bg-muted/40"
+                                  aria-label={t("scanwordsHiddenIssueAria", { label: issue.label })}
+                                />,
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -734,41 +665,6 @@ export function ScanwordsLists({
           </div>
         </div>
       </div>
-
-      {menuMounted &&
-        contextMenu &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            style={{
-              top: menuStyle?.top ?? contextMenu.y,
-              left: menuStyle?.left ?? contextMenu.x,
-            }}
-            className="fixed z-50 min-w-[180px] rounded-md border bg-popover p-1 text-sm shadow-lg"
-          >
-            <Button
-              type="button"
-              variant="ghost"
-              role="menuitem"
-              onClick={handleContextToggleHidden}
-              className="h-auto w-full justify-start rounded px-2 py-1.5 text-left font-normal hover:bg-muted"
-            >
-              {contextMenu.target.hidden ? t("scanwordsContextUnhide") : t("scanwordsContextHide")}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              role="menuitem"
-              onClick={handleContextDelete}
-              className="h-auto w-full justify-start rounded px-2 py-1.5 text-left font-normal text-destructive hover:bg-destructive/10 hover:text-destructive"
-            >
-              {t("scanwordsContextDelete")}
-            </Button>
-          </div>,
-          document.body,
-        )}
     </TooltipProvider>
   );
 }

@@ -35,6 +35,15 @@ pub struct Size {
 pub enum Pictures {
     Auto { count: usize },
     Manual { items: Vec<Size> },
+    Fixed { items: Vec<Picture> },
+}
+impl Pictures {
+    pub fn fixed(&self) -> Option<&[Picture]> {
+        match self {
+            Self::Fixed { items } => Some(items),
+            _ => None,
+        }
+    }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +62,91 @@ pub struct Arrow {
     pub offsets: Vec<[isize; 2]>,
     pub render_directions: Vec<u8>,
 }
+fn clue_row(cells: &[u8]) -> u64 {
+    cells
+        .iter()
+        .enumerate()
+        .fold(0, |bits, (c, &cell)| bits | (u64::from(cell == CLUE) << c))
+}
+// The validated maximum is 40 columns and 40 rows. The extra border
+// bits and rows represent off-board neighbors, including at the corners.
+pub struct ClueRows([u64; 42]);
+impl ClueRows {
+    pub fn new(mask: &Mask) -> Self {
+        let mut rows = [0; 42];
+        for (r, row) in mask.cells.chunks_exact(mask.cols).enumerate() {
+            rows[r + 1] = clue_row(row) << 1;
+        }
+        Self(rows)
+    }
+    pub fn row(&self, r: usize) -> u64 {
+        self.0[r + 1] >> 1
+    }
+    pub fn neighborhood(&self, r: usize, c: usize) -> usize {
+        (((self.0[r] >> c) & 7)
+            | (((self.0[r + 1] >> c) & 7) << 3)
+            | (((self.0[r + 2] >> c) & 7) << 6)) as usize
+    }
+}
+#[derive(Clone, Copy)]
+pub struct NeighborOption {
+    pub code: u16,
+    pub first: u8,
+    pub second: Option<u8>,
+}
+#[derive(Clone)]
+// Each 3×3 neighborhood has 512 possible clue masks. Store a single list of
+// valid arrows in wire order for each direction set and mask. Photo aliases
+// are checked later when the offsets are mapped to actual resource IDs.
+pub struct NeighborLookup {
+    starts: Vec<u32>,
+    options: Vec<NeighborOption>,
+}
+impl NeighborLookup {
+    fn new(table: &ArrowTable) -> Self {
+        let mut starts = Vec::with_capacity(8 * 512 + 1);
+        let mut options = Vec::new();
+        for direction in &table.by_directions {
+            let prepared: Vec<_> = direction
+                .iter()
+                .filter_map(|&id| {
+                    let a = &table.arrows[id];
+                    if !(1..=2).contains(&a.offsets.len())
+                        || a.offsets.iter().flatten().any(|v| !(-1..=1).contains(v))
+                    {
+                        return None;
+                    }
+                    let index = |[dr, dc]: [isize; 2]| ((dr + 1) * 3 + dc + 1) as u8;
+                    let first = index(a.offsets[0]);
+                    let second = a.offsets.get(1).copied().map(index);
+                    let required = (1usize << first) | second.map_or(0, |p| 1 << p);
+                    Some((
+                        required,
+                        NeighborOption {
+                            code: a.code,
+                            first,
+                            second,
+                        },
+                    ))
+                })
+                .collect();
+            for mask in 0..512 {
+                starts.push(options.len() as u32);
+                options.extend(
+                    prepared.iter().filter_map(|&(required, opt)| {
+                        (mask & required == required).then_some(opt)
+                    }),
+                );
+            }
+        }
+        starts.push(options.len() as u32);
+        Self { starts, options }
+    }
+    pub fn get(&self, direction: u8, mask: usize) -> &[NeighborOption] {
+        let at = (direction as usize) * 512 + mask;
+        &self.options[self.starts[at] as usize..self.starts[at + 1] as usize]
+    }
+}
 // The wire format remains the arrow array; lookup tables are compiled once per request.
 #[derive(Clone, Deserialize)]
 #[serde(from = "Vec<Arrow>")]
@@ -60,6 +154,7 @@ pub struct ArrowTable {
     arrows: Vec<Arrow>,
     by_code: [usize; 256],
     by_directions: [Vec<usize>; 8],
+    neighbors: OnceLock<NeighborLookup>,
 }
 fn direction_mask(dirs: &[u8]) -> usize {
     dirs.iter().fold(0, |mask, dir| {
@@ -77,6 +172,7 @@ impl From<Vec<Arrow>> for ArrowTable {
             arrows,
             by_code: [NONE; 256],
             by_directions: Default::default(),
+            neighbors: OnceLock::new(),
         };
         for (index, arrow) in table.arrows.iter().enumerate() {
             if let Some(entry) = table.by_code.get_mut(arrow.code as usize) {
@@ -96,11 +192,15 @@ impl std::ops::Deref for ArrowTable {
     }
 }
 impl ArrowTable {
+    pub fn neighbors(&self) -> &NeighborLookup {
+        self.neighbors.get_or_init(|| NeighborLookup::new(self))
+    }
     pub fn get_code(&self, code: u16) -> Option<&Arrow> {
         self.by_code
             .get(code as usize)
             .and_then(|&index| self.arrows.get(index))
     }
+    #[cfg(test)]
     pub fn matching(&self, dirs: &[u8]) -> impl Iterator<Item = &Arrow> {
         self.by_directions[direction_mask(dirs)]
             .iter()
@@ -149,7 +249,9 @@ impl Input {
         if !(5..=40).contains(&r.rows) || !(5..=40).contains(&r.cols) {
             return Err("grid dimensions must be from 5 to 40".into());
         }
-        if r.cutout_preset_id.starts_with("source-") {
+        if let Some(pictures) = r.pictures.fixed() {
+            validate_fixed_geometry(r, pictures)?;
+        } else if r.cutout_preset_id.starts_with("source-") {
             let cells = r
                 .cutout_cells
                 .as_deref()
@@ -189,6 +291,7 @@ impl Input {
                 None
             }
             Pictures::Manual { items } => Some(items),
+            Pictures::Fixed { .. } => None,
         };
         if let Some(items) = sizes {
             if items.len() > 20
@@ -241,6 +344,43 @@ impl Input {
         Ok(())
     }
 }
+
+fn validate_fixed_geometry(request: &Request, pictures: &[Picture]) -> Result<(), String> {
+    let (rows, cols) = (request.rows, request.cols);
+    let cutouts = request
+        .cutout_cells
+        .as_deref()
+        .ok_or("missing fixed cutout mask")?;
+    if pictures.len() > 20 || cutouts.len() > rows * cols {
+        return Err("invalid fixed geometry".into());
+    }
+    let mut occupied = HashSet::new();
+    for &[row, col] in cutouts {
+        if row >= rows || col >= cols || !occupied.insert((row, col)) {
+            return Err("invalid fixed cutout cells".into());
+        }
+    }
+    for p in pictures {
+        if p.row >= rows
+            || p.col >= cols
+            || !(3..=cols - p.col).contains(&p.width)
+            || !(3..=rows - p.row).contains(&p.height)
+        {
+            return Err("invalid fixed photo bounds".into());
+        }
+        for row in p.row..p.row + p.height {
+            for col in p.col..p.col + p.width {
+                if !occupied.insert((row, col)) {
+                    return Err("overlapping fixed geometry".into());
+                }
+            }
+        }
+    }
+    if occupied.len() == rows * cols {
+        return Err("fixed geometry leaves no word cells".into());
+    }
+    Ok(())
+}
 #[derive(Clone)]
 pub struct Mask {
     pub rows: usize,
@@ -275,11 +415,18 @@ impl Mask {
         self.cells.clone()
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Run {
     pub start: usize,
     pub down: bool,
-    pub cells: Arc<[usize]>,
+    pub length: usize,
+}
+impl Run {
+    pub fn cells(&self, cols: usize) -> impl Iterator<Item = usize> {
+        let start = self.start;
+        let stride = if self.down { cols } else { 1 };
+        (0..self.length).map(move |offset| start + offset * stride)
+    }
 }
 #[derive(Clone)]
 pub struct Evaluation {
@@ -314,20 +461,20 @@ impl Evaluation {
                 {
                     continue;
                 }
-                let mut cells = Vec::new();
+                let mut length = 0;
                 let mut pos = Some(start);
                 while let Some(p) = pos {
                     if self.mask.barrier(p) {
                         break;
                     }
-                    cells.push(p);
+                    length += 1;
                     pos = self.mask.offset(p, dr, dc);
                 }
-                if cells.len() >= 2 {
+                if length >= 2 {
                     slots.push(Run {
                         start,
                         down,
-                        cells: cells.into(),
+                        length,
                     });
                 }
             }

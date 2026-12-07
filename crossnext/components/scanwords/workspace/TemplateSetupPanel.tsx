@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { DictionaryFilterInput } from "@/types/dictionary-bulk";
@@ -70,10 +71,15 @@ type TemplateSetupPanelProps = {
   onFixedSlotClear: (templateKey: string, slotId: number) => void;
 };
 
+const SLOT_DIRECTION_ARROWS = { right: ["→", "←"], down: ["↓", "↑"] } as const;
+
+function slotDirectionArrow({ dir, reversed }: Pick<FillReviewStartPosition, "dir" | "reversed">) {
+  return SLOT_DIRECTION_ARROWS[dir][reversed ? 1 : 0];
+}
+
 function slotLabel(slot: TemplateSetupPreviewTemplate["slots"][number]) {
   const start = slot.startNumber != null ? `${slot.startNumber}. ` : "";
-  const dir = slot.dir === "right" ? "→" : "↓";
-  return `${start}${dir} ${slot.len}`;
+  return `${start}${slotDirectionArrow(slot)} ${slot.len}`;
 }
 
 function normalizeOtpLetters(value: string): string[] {
@@ -301,7 +307,7 @@ export function buildPhotoSlotByCell(
 }
 
 function startLabel(start: FillReviewStartPosition) {
-  return `${start.number}. ${start.dir === "right" ? "→" : "↓"}`;
+  return `${start.number}. ${slotDirectionArrow(start)}`;
 }
 
 function buildPreviewArrowDataUrl(markup: string): string {
@@ -422,6 +428,10 @@ export function TemplateSetupPanel({
     }
     return map;
   }, [selectedTemplate]);
+  const cutoutCellKeys = useMemo(
+    () => new Set(selectedTemplate?.cutoutCells?.map(([row, col]) => `${row},${col}`)),
+    [selectedTemplate],
+  );
 
   const startsByCell = useMemo(() => buildStartsByCell(selectedTemplate?.startPositions ?? []), [selectedTemplate]);
   const photoSlotByCell = useMemo(() => buildPhotoSlotByCell(selectedTemplate), [selectedTemplate]);
@@ -1210,7 +1220,7 @@ export function TemplateSetupPanel({
                         <div className="text-xs text-muted-foreground">{t("scanwordsTemplateSetupImageHint")}</div>
                       </div>
                       <div>
-                        <input
+                        <Input
                           id="template-setup-word-image-upload"
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/gif"
@@ -1265,9 +1275,10 @@ export function TemplateSetupPanel({
                                 !compatible && "opacity-65",
                               )}
                             >
-                              <button
+                              <Button
                                 type="button"
-                                className="overflow-hidden rounded border bg-background disabled:cursor-not-allowed"
+                                variant="ghost"
+                                className="h-auto overflow-hidden rounded border bg-background p-0 hover:bg-background disabled:pointer-events-auto disabled:cursor-not-allowed dark:hover:bg-background"
                                 onClick={() => handleModalImageSelect(image.id)}
                                 disabled={modalImageBusy || !compatible}
                               >
@@ -1279,14 +1290,15 @@ export function TemplateSetupPanel({
                                   className="h-24 w-full object-contain"
                                   unoptimized
                                 />
-                              </button>
-                              <button
+                              </Button>
+                              <Button
                                 type="button"
+                                variant="ghost"
                                 className={cn(
-                                  "min-w-0 text-left text-xs leading-snug disabled:cursor-not-allowed",
+                                  "block h-auto min-w-0 p-0 text-left text-xs leading-snug whitespace-normal hover:bg-transparent disabled:pointer-events-auto disabled:cursor-not-allowed dark:hover:bg-transparent",
                                   resolvedEditingImageId === image.id
                                     ? "font-medium text-foreground"
-                                    : "text-muted-foreground",
+                                    : "font-normal text-muted-foreground",
                                 )}
                                 onClick={() => handleModalImageSelect(image.id)}
                                 disabled={modalImageBusy || !compatible}
@@ -1303,7 +1315,7 @@ export function TemplateSetupPanel({
                                     })}
                                   </span>
                                 )}
-                              </button>
+                              </Button>
                               <div className="flex items-center justify-between gap-2">
                                 <span
                                   className={cn(
@@ -1419,9 +1431,9 @@ export function TemplateSetupPanel({
                   <CardContent className="grid gap-4">
                     <div className="grid gap-2">
                       <div className="grid gap-2 rounded-md border bg-muted/20 p-3">
-                        <label className="text-xs font-medium" htmlFor={`keyword-${selectedTemplate.key}`}>
+                        <Label className="text-xs" htmlFor={`keyword-${selectedTemplate.key}`}>
                           Ключевое слово
-                        </label>
+                        </Label>
                         <Input
                           id={`keyword-${selectedTemplate.key}`}
                           value={selectedSetup?.keyword ?? ""}
@@ -1450,8 +1462,9 @@ export function TemplateSetupPanel({
                           {selectedTemplate.grid.data.flatMap((row, rowIndex) =>
                             Array.from(row).map((cell, colIndex) => {
                               const cellKey = `${rowIndex},${colIndex}`;
+                              const isCutout = cell === "%" || cutoutCellKeys.has(cellKey);
                               const previewCell = previewCellByKey.get(cellKey);
-                              const previewArrow = previewArrowByKey.get(cellKey);
+                              const previewArrow = isCutout ? undefined : previewArrowByKey.get(cellKey);
                               const starts = startsByCell.get(cellKey) ?? [];
                               const photoSlot = photoSlotByCell.get(cellKey) ?? null;
                               const singleStart = starts.length === 1 ? (starts[0] ?? null) : null;
@@ -1460,15 +1473,14 @@ export function TemplateSetupPanel({
                               const fixedLetter = fixedLetterByCell.get(cellKey) ?? "";
                               const isPhotoAreaHighlighted = photoSlot?.slotId === hoveredPhotoSlotId;
                               const visibleLetter =
-                                fixedLetter ||
-                                (cell === "*" || cell === "#" || cell === "%" || previewArrow ? "" : cell);
+                                fixedLetter || (cell === "*" || cell === "#" || isCutout || previewArrow ? "" : cell);
                               const visibleLetterIsFixed = fixedLetter.length > 0;
                               return (
                                 <div
                                   key={cellKey}
                                   className={cn(
                                     "relative flex aspect-square min-h-6 min-w-6 items-center justify-center rounded-[2px] border text-[10px] transition-colors",
-                                    cell === "%"
+                                    isCutout
                                       ? "border-transparent bg-transparent"
                                       : cell === "#"
                                         ? "border-slate-500 bg-slate-700 text-slate-50"
@@ -1496,9 +1508,10 @@ export function TemplateSetupPanel({
                                     />
                                   ) : null}
                                   {starts.length > 0 && (
-                                    <button
+                                    <Button
                                       type="button"
-                                      className="absolute inset-0 z-10 rounded-[2px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70"
+                                      variant="ghost"
+                                      className="absolute inset-0 z-10 h-auto rounded-[2px] p-0 hover:bg-transparent focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:hover:bg-transparent"
                                       title={
                                         singleStart
                                           ? singleSlot
@@ -1522,12 +1535,13 @@ export function TemplateSetupPanel({
                                           ? `Открыть ${singleSlot ? slotLabel(singleSlot) : startLabel(singleStart)}`
                                           : "Выбрать слот из клетки"}
                                       </span>
-                                    </button>
+                                    </Button>
                                   )}
                                   {starts.length === 0 && photoSlot && (
-                                    <button
+                                    <Button
                                       type="button"
-                                      className="absolute inset-0 z-[3] cursor-pointer rounded-[2px] bg-sky-400/0 transition-colors hover:bg-sky-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70"
+                                      variant="ghost"
+                                      className="absolute inset-0 z-[3] h-auto cursor-pointer rounded-[2px] p-0 transition-colors hover:bg-sky-400/10 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:hover:bg-sky-400/10"
                                       title={t("scanwordsTemplateSetupOpenPhotoArea", {
                                         slot: slotLabel(photoSlot),
                                       })}
@@ -1545,7 +1559,7 @@ export function TemplateSetupPanel({
                                           slot: slotLabel(photoSlot),
                                         })}
                                       </span>
-                                    </button>
+                                    </Button>
                                   )}
                                   {visibleLetterIsFixed ? (
                                     <span className="absolute inset-0 z-[1] flex items-center justify-center text-[20px] font-black leading-none text-fuchsia-800">
@@ -1567,7 +1581,7 @@ export function TemplateSetupPanel({
                                                 : "text-slate-700",
                                             )}
                                           >
-                                            {start.dir === "right" ? "→" : "↓"}
+                                            {slotDirectionArrow(start)}
                                           </span>
                                         ))}
                                     </div>

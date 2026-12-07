@@ -31,6 +31,7 @@ export type ReviewSlot = {
   dir: "down" | "right";
   len: number;
   cells: [number, number][];
+  clueBindings?: Slot["clueBindings"];
   word: string;
   wordId: string | null;
   opredId: string | null;
@@ -274,6 +275,15 @@ function buildClueMaps(
     groupByKey.set(clue.key, group);
   }
 
+  for (const slot of slots) {
+    const binding = slot.clueBindings?.[0];
+    if (!binding || photoAreaBoundsBySlotId.has(slot.id)) continue;
+    const clue = groupByKey.get(`${binding.clueR},${binding.clueC}`);
+    if (clue?.slotIds.includes(slot.id)) {
+      bySlot.set(slot.id, { key: clue.key, row: clue.row, col: clue.col });
+    }
+  }
+
   for (const [slotId, bounds] of photoAreaBoundsBySlotId) {
     photoBySlot.set(slotId, true);
     const clue = bySlot.get(slotId);
@@ -398,6 +408,7 @@ export function buildReviewTemplate(
       dir: slotDirName(slot),
       len: slot.len,
       cells: slot.cells,
+      ...(slot.clueBindings && { clueBindings: slot.clueBindings }),
       word,
       wordId: numbered?.wordId ?? (selection ? String(selection.wordId) : null),
       opredId: selectedOpredId,

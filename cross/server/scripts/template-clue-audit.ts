@@ -45,19 +45,14 @@ function audit(grid: Grid) {
     const key = `${row},${col}`;
     if (grid.data[row][col] === "#" && !photoCells.has(key)) ordinaryRefs.push(clueRefs.get(key) ?? 0);
   }
-  const dualArrows = grid.codes.flat().filter((code) => {
-    const entries = CLUE_MAP[code] ?? [];
-    return entries.length === 2 && entries.every((entry) => entry.dirKey === 6 || entry.dirKey === 8);
-  }).length;
+  const dualArrows = grid.codes.flat().filter((code) => CLUE_MAP[code]?.length === 2).length;
   const diagonalSingles = grid.codes.flat().filter((code) => code === 0x07).length;
-  const unknownDoubleCodes = grid.codes.flat().filter((code) => code === 0x2f).length;
-  const upDirectionDoubleCodes = grid.codes.flat().filter((code) => code === 0x2a).length;
   return {
     rows: grid.rows, cols: grid.cols, slots: slots.length, ordinary: ordinaryRefs.length,
     ordinaryZero: ordinaryRefs.filter((count) => count === 0).length,
     ordinaryOne: ordinaryRefs.filter((count) => count === 1).length,
     ordinaryMany: ordinaryRefs.filter((count) => count > 1).length,
-    photoCount: pictures.length, photoRefs, dualArrows, diagonalSingles, unknownDoubleCodes, upDirectionDoubleCodes, badRefs: badRefs.length,
+    photoCount: pictures.length, photoRefs, dualArrows, diagonalSingles, badRefs: badRefs.length,
   };
 }
 
@@ -97,8 +92,6 @@ for (const [label, items] of [["corpus", corpus], ["generated", generated]] as c
   photos: median(items.map((item) => item.photoCount)),
   photoArrows: median(items.flatMap((item) => item.photoRefs)),
   dualArrows: median(items.map((item) => item.dualArrows)),
-  unknownDoubleCodes: items.reduce((sum, item) => sum + item.unknownDoubleCodes, 0),
-  upDirectionDoubleCodes: items.reduce((sum, item) => sum + item.upDirectionDoubleCodes, 0),
   badRefs: median(items.map((item) => item.badRefs)),
   });
 }

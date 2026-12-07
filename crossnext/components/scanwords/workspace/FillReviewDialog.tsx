@@ -36,6 +36,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -1865,13 +1866,12 @@ export function FillReviewDialog({
       const usedByCurrentRow = numberedClue === undefined && key === currentDefinitionKey ? 1 : 0;
       return totalUsed - usedByCurrentRow <= 0;
     });
-    if (pairedMaxLength != null) {
-      filteredDefinitionOptions.sort(
-        (a, b) =>
-          Number(isPreferredPairedDefinition(b.text, pairedMaxLength)) -
-          Number(isPreferredPairedDefinition(a.text, pairedMaxLength)),
-      );
-    }
+    filteredDefinitionOptions.sort((a, b) => {
+      const difficultyA = a.difficulty ?? Number.POSITIVE_INFINITY;
+      const difficultyB = b.difficulty ?? Number.POSITIVE_INFINITY;
+      if (difficultyA !== difficultyB) return difficultyA - difficultyB;
+      return a.text.trim().length - b.text.trim().length;
+    });
     const pairedDefinitionWarning =
       pairedMaxLength != null &&
       currentDefinition.length > 0 &&
@@ -2492,7 +2492,7 @@ export function FillReviewDialog({
                             ? t("scanwordsReviewImageGenerating")
                             : t("scanwordsReviewImageGenerate")}
                         </Button>
-                        <input
+                        <Input
                           id={fileInputId}
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/gif"
@@ -2572,10 +2572,11 @@ export function FillReviewDialog({
                                       active ? "border-sky-500 bg-sky-500/10" : "border-border",
                                     )}
                                   >
-                                    <button
+                                    <Button
                                       type="button"
+                                      variant="ghost"
                                       aria-pressed={active}
-                                      className="overflow-hidden rounded border bg-background"
+                                      className="h-auto overflow-hidden rounded border bg-background p-0 hover:bg-background dark:hover:bg-background"
                                       onClick={() =>
                                         updateSlot(template.key, slot.slotId, (prev) => ({
                                           ...prev,
@@ -2592,13 +2593,14 @@ export function FillReviewDialog({
                                         className="h-24 w-full object-contain"
                                         unoptimized
                                       />
-                                    </button>
+                                    </Button>
                                     <div className="flex items-center justify-between gap-2">
-                                      <button
+                                      <Button
                                         type="button"
+                                        variant="ghost"
                                         className={cn(
-                                          "min-w-0 wrap-anywhere text-left text-xs",
-                                          active ? "font-medium text-foreground" : "text-muted-foreground",
+                                          "block h-auto min-w-0 shrink wrap-anywhere p-0 text-left text-xs whitespace-normal hover:bg-transparent dark:hover:bg-transparent",
+                                          active ? "font-medium text-foreground" : "font-normal text-muted-foreground",
                                         )}
                                         onClick={() =>
                                           updateSlot(template.key, slot.slotId, (prev) => ({
@@ -2609,7 +2611,7 @@ export function FillReviewDialog({
                                         disabled={imageBusy || finalizing || submitting}
                                       >
                                         {image.fileName}
-                                      </button>
+                                      </Button>
                                       {canManageImages && (
                                         <Button
                                           type="button"
@@ -2772,9 +2774,9 @@ export function FillReviewDialog({
                         className="h-9 w-full sm:w-[220px] xl:h-8 xl:shrink-0"
                         disabled={reviewLoading || finalizing || submitting}
                       />
-                      <label
+                      <Label
                         htmlFor="scanwords-review-show-duplicates-only"
-                        className="inline-flex items-center gap-2 text-xs text-muted-foreground xl:shrink-0"
+                        className="inline-flex text-xs font-normal text-muted-foreground xl:shrink-0"
                       >
                         <Checkbox
                           id="scanwords-review-show-duplicates-only"
@@ -2784,10 +2786,10 @@ export function FillReviewDialog({
                           aria-label={t("scanwordsReviewShowDuplicatesOnlyAria")}
                         />
                         <span>{t("scanwordsReviewShowDuplicatesOnly", { count: duplicateRowsCount })}</span>
-                      </label>
-                      <label
+                      </Label>
+                      <Label
                         htmlFor="scanwords-review-show-errors-only"
-                        className="inline-flex items-center gap-2 text-xs text-muted-foreground xl:shrink-0"
+                        className="inline-flex text-xs font-normal text-muted-foreground xl:shrink-0"
                       >
                         <Checkbox
                           id="scanwords-review-show-errors-only"
@@ -2797,11 +2799,11 @@ export function FillReviewDialog({
                           aria-label={t("scanwordsReviewShowErrorsOnlyAria")}
                         />
                         <span>{t("scanwordsReviewShowErrorsOnly", { count: errorRowsCount })}</span>
-                      </label>
+                      </Label>
                       {reviewTab === "all" && (
-                        <label
+                        <Label
                           htmlFor="scanwords-review-show-photo-only"
-                          className="inline-flex items-center gap-2 text-xs text-muted-foreground xl:shrink-0"
+                          className="inline-flex text-xs font-normal text-muted-foreground xl:shrink-0"
                         >
                           <Checkbox
                             id="scanwords-review-show-photo-only"
@@ -2811,7 +2813,7 @@ export function FillReviewDialog({
                             aria-label={t("scanwordsReviewShowPhotoOnlyAria")}
                           />
                           <span>{t("scanwordsReviewShowPhotoOnly", { count: photoRowsCount })}</span>
-                        </label>
+                        </Label>
                       )}
                     </div>
                   )}
@@ -3147,9 +3149,9 @@ export function FillReviewDialog({
             <DialogDescription>{t("scanwordsReviewFinalizeConfirmDescription")}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
-            <label htmlFor="scanwords-review-finalize-confirm" className="text-sm font-medium">
+            <Label htmlFor="scanwords-review-finalize-confirm">
               {t("typeToConfirm", { keyword: finalizeConfirmKeyword })}
-            </label>
+            </Label>
             <Input
               id="scanwords-review-finalize-confirm"
               value={finalizeConfirmationInput}

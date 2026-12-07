@@ -12,13 +12,14 @@ import { Download, LoaderCircle, Play, RotateCcw, Square, X } from "lucide-react
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   cutoutPresetSchema,
   DEFAULT_GENERATOR_MODE,
@@ -49,8 +50,11 @@ const schema = z
   });
 type FormValues = z.infer<typeof schema>;
 type Option = { id: string; name: string };
-type Props = { filters: Option[]; issues: Array<Option & { edition: string }> };
+type Props = { filters: Option[]; issues: Array<Option & { edition: string }>; readOnly?: boolean };
 type Preflight = { dictionaryCounts: Record<string, number>; targetDistribution: Record<string, number> };
+
+const ALL_DICTIONARY = "all";
+const NO_ISSUE = "none";
 
 const sourceSizes = Array.from(
   new Map(
@@ -104,7 +108,7 @@ async function readJson(response: Response) {
   return data;
 }
 
-export function TemplateGeneratorClient({ filters, issues }: Props) {
+export function TemplateGeneratorClient({ filters, issues, readOnly = false }: Props) {
   const t = useTranslations("templateGenerator");
   const [preflight, setPreflight] = useState<Preflight | null>(null);
   const [preflightError, setPreflightError] = useState<string | null>(null);
@@ -193,6 +197,7 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
   );
 
   useEffect(() => {
+    if (readOnly) return;
     const controller = new AbortController();
     const version = ++preflightVersion.current;
     setPreflight(null);
@@ -207,7 +212,7 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [runPreflight, preflightKey]);
+  }, [readOnly, runPreflight, preflightKey]);
 
   const loadResults = useCallback(async (jobId: string) => {
     if (currentJobId.current !== jobId) return;
@@ -395,15 +400,15 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
   const active = job && ["queued", "running"].includes(job.status);
 
   return (
-    <main className="mx-auto w-full max-w-[1600px] px-4 py-8 sm:px-6">
-      <div className="mb-7 max-w-3xl">
+    <div className={readOnly ? "w-full" : "mx-auto w-full max-w-[1600px] px-4 py-8 sm:px-6"}>
+      <div hidden={readOnly} className="mb-7 max-w-3xl">
         <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary">SXY / FSH</p>
         <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{t("title")}</h1>
         <p className="mt-3 text-muted-foreground">{t("subtitle")}</p>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[390px_minmax(0,1fr)]">
-        <Card className="h-fit xl:sticky xl:top-20">
+      <div className={readOnly ? "grid gap-6" : "grid gap-6 xl:grid-cols-[390px_minmax(0,1fr)]"}>
+        <Card className={readOnly ? "hidden" : "h-fit xl:sticky xl:top-20"}>
           <CardHeader>
             <CardTitle>{t("parameters")}</CardTitle>
           </CardHeader>
@@ -430,15 +435,27 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="generatorMode">{t("generatorMode")}</Label>
-                <select
-                  id="generatorMode"
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                  aria-describedby={generatorMode === "optimal" ? "optimalGeneratorHelp" : undefined}
-                  {...form.register("generatorMode")}
-                >
-                  <option value="optimal">{t("optimalGenerator")}</option>
-                  <option value="standard">{t("standardGenerator")}</option>
-                </select>
+                <Controller
+                  control={form.control}
+                  name="generatorMode"
+                  render={({ field }) => (
+                    <Select name={field.name} value={field.value} onValueChange={field.onChange}>
+                      <SelectTrigger
+                        id="generatorMode"
+                        ref={field.ref}
+                        onBlur={field.onBlur}
+                        aria-describedby={generatorMode === "optimal" ? "optimalGeneratorHelp" : undefined}
+                        className="w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="optimal">{t("optimalGenerator")}</SelectItem>
+                        <SelectItem value="standard">{t("standardGenerator")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
                 {generatorMode === "optimal" && (
                   <p id="optimalGeneratorHelp" className="text-xs text-muted-foreground">
                     {t("optimalGeneratorHelp")}
@@ -447,18 +464,33 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="filter">{t("dictionary")}</Label>
-                <select
-                  id="filter"
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                  {...form.register("dictionaryFilterId")}
-                >
-                  <option value="">{t("allRussian")}</option>
-                  {filters.map((filter) => (
-                    <option key={filter.id} value={filter.id}>
-                      {filter.name}
-                    </option>
-                  ))}
-                </select>
+                <Controller
+                  control={form.control}
+                  name="dictionaryFilterId"
+                  render={({ field }) => (
+                    <Select
+                      value={field.value || ALL_DICTIONARY}
+                      onValueChange={(value) => {
+                        // Radix's form control can report an empty value for an unavailable saved dictionary.
+                        if (value) field.onChange(value === ALL_DICTIONARY ? "" : value);
+                      }}
+                    >
+                      <SelectTrigger id="filter" ref={field.ref} onBlur={field.onBlur} className="w-full">
+                        <SelectValue>
+                          {filters.find(({ id }) => id === field.value)?.name ?? (field.value || t("allRussian"))}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={ALL_DICTIONARY}>{t("allRussian")}</SelectItem>
+                        {filters.map(({ id, name }) => (
+                          <SelectItem key={id} value={id}>
+                            {name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
               </div>
               <fieldset className="space-y-2">
                 <legend className="text-sm font-medium">{t("pictures")}</legend>
@@ -517,16 +549,17 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
                     { id: "none", mask: undefined } as const,
                     ...availableCutouts.map((mask) => ({ id: mask.id, mask })),
                   ].map(({ id, mask }) => (
-                    <button
+                    <Button
                       key={id}
                       type="button"
+                      variant="outline"
                       aria-pressed={cutoutPreset === id}
                       onClick={() => form.setValue("cutoutPresetId", id)}
-                      className={`min-h-16 rounded-lg border p-2 text-left text-xs transition-colors ${cutoutPreset === id ? "border-primary bg-primary/5" : "hover:bg-muted"}`}
+                      className={`block h-auto min-h-16 rounded-lg whitespace-normal p-2 text-left text-xs font-normal ${cutoutPreset === id ? "border-primary bg-primary/5" : "hover:bg-muted"}`}
                     >
                       <PresetMark rows={rows} cols={cols} mask={mask} />
                       {t(`preset.${id}`)}
-                    </button>
+                    </Button>
                   ))}
                   {legacyCutout && (
                     <span className="flex items-center rounded-lg border border-primary bg-primary/5 p-2 text-xs">
@@ -597,14 +630,16 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
                       {t("cancel")}
                     </Button>
                   )}
-                  <Button
-                    variant="outline"
-                    onClick={() => void repeat()}
-                    disabled={Boolean(active) || busyAction === "start"}
-                  >
-                    <RotateCcw />
-                    {t("repeat")}
-                  </Button>
+                  {!readOnly && (
+                    <Button
+                      variant="outline"
+                      onClick={() => void repeat()}
+                      disabled={Boolean(active) || busyAction === "start"}
+                    >
+                      <RotateCcw />
+                      {t("repeat")}
+                    </Button>
+                  )}
                 </div>
               </div>
               <div className="mt-4 h-2 overflow-hidden rounded-full bg-muted">
@@ -646,18 +681,22 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
                   <Download />
                   {t("downloadAll")}
                 </Button>
-                <select
-                  value={issueId}
-                  onChange={(event) => setIssueId(event.target.value)}
-                  className="h-8 max-w-64 rounded-md border bg-background px-2 text-xs"
+                <Select
+                  value={issueId || NO_ISSUE}
+                  onValueChange={(value) => setIssueId(value === NO_ISSUE ? "" : value)}
                 >
-                  <option value="">{t("chooseIssue")}</option>
-                  {issues.map((issue) => (
-                    <option key={issue.id} value={issue.id}>
-                      {issue.edition} — {issue.name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger aria-label={t("chooseIssue")} size="sm" className="max-w-64 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_ISSUE}>{t("chooseIssue")}</SelectItem>
+                    {issues.map(({ id, edition, name }) => (
+                      <SelectItem key={id} value={id}>
+                        {edition} — {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <Button
                   size="sm"
                   disabled={!selected.size || !issueId || busyAction === "append"}
@@ -685,6 +724,6 @@ export function TemplateGeneratorClient({ filters, issues }: Props) {
           )}
         </section>
       </div>
-    </main>
+    </div>
   );
 }

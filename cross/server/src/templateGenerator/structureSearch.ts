@@ -6,6 +6,7 @@ import type { GeneratedTemplate, TemplateGenerationRequest } from "./types";
 type SearchInput = {
   request: TemplateGenerationRequest;
   rngPosition: number;
+  transposeSourceCutout?: boolean;
   fingerprints: string[];
   diversityFingerprints?: string[];
   weights: Record<number, number>;
@@ -33,6 +34,7 @@ const { parentPort, workerData } = require('node:worker_threads');
 const { tsImport } = require(workerData.loader);
 (async () => {
   const { generateStructuralCandidate, SeededRandom } = await tsImport(workerData.moduleUrl, workerData.moduleUrl);
+  const { generateClassicCandidate } = await tsImport(workerData.classicUrl, workerData.classicUrl);
   const { generateNativeCandidate, refineNativeCandidates, supportsNativeRefinement, refineOptimalTemplates, requiresTargetCrossingShare, refineToTargetCrossingShare, refineTemplateAnswerLengths, refineOpenPhotoCrossings } = await tsImport(workerData.nativeUrl, workerData.nativeUrl);
   const { analyzeFillability } = await tsImport(workerData.fillabilityUrl, workerData.fillabilityUrl);
   const { hasTargetCrossingShare, sufficientTemplateQuality, templateSelectionScore } = await tsImport(workerData.selectionUrl, workerData.selectionUrl);
@@ -59,6 +61,21 @@ const { tsImport } = require(workerData.loader);
     if (check.fixedRows) option.solverRows = check.fixedRows;
     return check;
   };
+  if (input.request.puzzleType === 'crossword') {
+    let candidate = null;
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const option = generateClassicCandidate(input.request, rng, known,
+        input.diversityFingerprints ?? input.fingerprints, input.dictionaryCounts);
+      if (!option) continue;
+      if (precheck(option).feasible) { candidate = option; break; }
+      known.add(option.fingerprint);
+      rejected.add(option.fingerprint);
+      diagnostics.dictionaryRejected = (diagnostics.dictionaryRejected || 0) + 1;
+    }
+    diagnostics.structureMs = Date.now() - started;
+    parentPort.postMessage({ candidate, rngPosition: rng.position, diagnostics });
+    return;
+  }
   const refinementBase = input.crossingRefinementBase ?? input.lengthRefinementBase;
   if (refinementBase) {
     let candidate = null;
@@ -68,6 +85,7 @@ const { tsImport } = require(workerData.loader);
         const refine = input.crossingRefinementBase ? refineOpenPhotoCrossings : refineTemplateAnswerLengths;
         candidate = refine(refinementBase, {
           request: input.request, rngPosition: rng.position, fingerprints: [...known],
+          transposeSourceCutout: input.transposeSourceCutout,
           diversityFingerprints: input.diversityFingerprints ?? input.fingerprints,
           weights: input.weights, dictionaryCounts: input.dictionaryCounts,
         }, input.nativeControlId, Math.max(0, (input.maxMs ?? 0) - (Date.now() - started) - 50), input.priorLengths);
@@ -91,6 +109,7 @@ const { tsImport } = require(workerData.loader);
     diagnostics.searchCalls = (diagnostics.searchCalls || 0) + 1;
     if (input.engine === 'rust') {
       const native = generateNativeCandidate({ request: input.request, rngPosition: rng.position,
+        transposeSourceCutout: input.transposeSourceCutout,
         fingerprints: [...known], diversityFingerprints: input.diversityFingerprints ?? input.fingerprints,
         weights: input.weights, dictionaryCounts: input.dictionaryCounts, attemptBudget: 6,
         adaptiveSearch: (input.stagnantBatches || 0) >= 4 && batch === 2, regionalRepair: input.regionalRepair,
@@ -145,6 +164,7 @@ const { tsImport } = require(workerData.loader);
     const refinementStarted = performance.now();
     candidate = budget >= 10 ? refineToTargetCrossingShare(candidate, {
       request: input.request, rngPosition: rng.position, fingerprints: [...known],
+      transposeSourceCutout: input.transposeSourceCutout,
       diversityFingerprints: input.diversityFingerprints ?? input.fingerprints,
       weights: input.weights, dictionaryCounts: input.dictionaryCounts,
     }, input.nativeControlId, budget) : null;
@@ -179,6 +199,7 @@ const { tsImport } = require(workerData.loader);
       try {
         const refinementInput = {
           request: input.request, rngPosition: rng.position, fingerprints: [...known],
+          transposeSourceCutout: input.transposeSourceCutout,
           diversityFingerprints: input.diversityFingerprints ?? input.fingerprints, weights: input.weights,
           dictionaryCounts: input.dictionaryCounts, maxMs: budget,
         };
@@ -226,7 +247,7 @@ export function searchStructure(input: SearchInput, signal: AbortSignal): Promis
     if (signal.aborted) { reject(new Error("generation cancelled")); return; }
     const engine = input.engine ?? process.env.CROSS_TEMPLATE_ENGINE ?? "rust";
     if (engine !== "rust" && engine !== "typescript") { reject(new Error("CROSS_TEMPLATE_ENGINE must be rust or typescript")); return; }
-    const nativeControlId = engine === "rust" ? createGenerationControl() : undefined;
+    const nativeControlId = engine === "rust" && input.request.puzzleType !== "crossword" ? createGenerationControl() : undefined;
     const submitted = { ...input, compareAllCandidates: input.compareAllCandidates ?? (process.env.CROSS_TEMPLATE_COMPARE_ALL_CANDIDATES === "1"), engine, nativeControlId };
     let worker = workers.get(signal);
     const existing = Boolean(worker);
@@ -234,7 +255,7 @@ export function searchStructure(input: SearchInput, signal: AbortSignal): Promis
       try {
       worker = new Worker(bootstrap, {
         eval: true,
-        workerData: { loader: createRequire(import.meta.url).resolve("tsx/esm/api"), moduleUrl: new URL("./generator.ts", import.meta.url).href, fillabilityUrl: new URL("./fillability.ts", import.meta.url).href, nativeUrl: new URL("./nativeGenerator.ts", import.meta.url).href, selectionUrl: new URL("./selection.ts", import.meta.url).href },
+        workerData: { loader: createRequire(import.meta.url).resolve("tsx/esm/api"), moduleUrl: new URL("./generator.ts", import.meta.url).href, classicUrl: new URL("./classicGenerator.ts", import.meta.url).href, fillabilityUrl: new URL("./fillability.ts", import.meta.url).href, nativeUrl: new URL("./nativeGenerator.ts", import.meta.url).href, selectionUrl: new URL("./selection.ts", import.meta.url).href },
       });
       } catch (error) {
         if (nativeControlId != null) releaseGenerationControl(nativeControlId);

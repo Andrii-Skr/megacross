@@ -736,10 +736,7 @@ fn topology_slot_cache_reuses_runs_and_matches_independent_materialized_scan() {
             if let Some(e) = topology::assign(&mask, &table) {
                 assert_eq!(e.slots(&table), e.scan_slots(&table));
                 for slot in e.slots(&table) {
-                    assert!(e
-                        .runs
-                        .iter()
-                        .any(|run| { run == slot && Arc::ptr_eq(&run.cells, &slot.cells) }));
+                    assert!(e.runs.iter().any(|run| run == slot));
                 }
                 verified += 1;
             }
@@ -756,10 +753,8 @@ fn checked_run_lengths_match_full_scans_through_invalid_bases_and_commits() {
     fn compare(index: &topology::RunIndex, mask: &Mask, changed: &[usize]) -> bool {
         let expected = topology::scan(mask);
         assert_eq!(index.runs(mask, changed), expected);
-        let valid = expected
-            .iter()
-            .all(|run| run.cells.len() <= MAX_ANSWER_LENGTH)
-            && expected.iter().filter(|run| run.cells.len() == 2).count() <= 1;
+        let valid = expected.iter().all(|run| run.length <= MAX_ANSWER_LENGTH)
+            && expected.iter().filter(|run| run.length == 2).count() <= 1;
         assert_eq!(index.checked_runs(mask, changed), valid.then_some(expected));
         valid
     }
@@ -919,6 +914,77 @@ fn row_bitset_isolation_matches_scalar_neighbors_without_row_wrapping() {
                 }
                 assert_eq!(quality::isolated_clues(&clue_rows), expected);
             }
+        }
+    }
+}
+
+#[test]
+fn arrow_neighborhood_lookup_matches_direct_offsets_in_wire_order() {
+    let offsets: Vec<_> = (-1..=1)
+        .flat_map(|r| (-1..=1).map(move |c| [r, c]))
+        .collect();
+    let mut entries = Vec::new();
+    for &offset in &offsets {
+        for dir in [2, 6, 8] {
+            entries.push(Arrow {
+                code: (entries.len() + 1) as u16,
+                directions: vec![dir],
+                offsets: vec![offset],
+                render_directions: vec![dir],
+            });
+        }
+        for &second in &offsets {
+            entries.push(Arrow {
+                code: (entries.len() + 1) as u16,
+                directions: vec![8, 6],
+                offsets: vec![offset, second],
+                render_directions: vec![8, 6],
+            });
+        }
+    }
+    let table: ArrowTable = entries.into();
+    let lookup = table.neighbors();
+    for bits in 0..512 {
+        let mask = Mask {
+            rows: 3,
+            cols: 3,
+            cells: (0..9)
+                .map(|i| if bits & (1 << i) != 0 { CLUE } else { LETTER })
+                .collect(),
+        };
+        assert_eq!(ClueRows::new(&mask).neighborhood(1, 1), bits);
+        for (directions, dir_mask) in [
+            (&[6][..], 2),
+            (&[8][..], 4),
+            (&[2][..], 1),
+            (&[6, 8][..], 6),
+            (&[2, 8][..], 5),
+        ] {
+            let expected: Vec<_> = topology::matching_arrows(&table, directions)
+                .filter(|a| topology::fits(&mask, 4, a))
+                .map(|a| a.code)
+                .collect();
+            let actual: Vec<_> = lookup.get(dir_mask, bits).iter().map(|a| a.code).collect();
+            assert_eq!(actual, expected);
+        }
+    }
+    for width in 5..=40 {
+        let mask = Mask {
+            rows: 5,
+            cols: width,
+            cells: (0..width * 5)
+                .map(|i| [CLUE, LETTER, CUTOUT, CLUE, LETTER][(i * 7 + width) % 5])
+                .collect(),
+        };
+        let rows = ClueRows::new(&mask);
+        for i in 0..mask.cells.len() {
+            let expected = offsets.iter().enumerate().fold(0, |v, (bit, p)| {
+                v | (usize::from(
+                    mask.offset(i, p[0], p[1])
+                        .is_some_and(|n| mask.cells[n] == CLUE),
+                ) << bit)
+            });
+            assert_eq!(rows.neighborhood(i / width, i % width), expected);
         }
     }
 }

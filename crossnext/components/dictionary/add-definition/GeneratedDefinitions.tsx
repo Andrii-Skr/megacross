@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import { type DefinitionSuggestions, definitionSuggestionsSchema } from "@/lib/definitionSuggestions";
 import { SIMILARITY_CONFIG } from "@/lib/similarityConfig";
 import { type SimilarItem, SimilarMatchesList } from "./SimilarMatchesList";
@@ -38,9 +39,9 @@ export function GeneratedDefinitions({
         {texts.map((text, index) => (
           <div key={text} className="min-w-0 py-2">
             <div className="flex min-w-0 items-start gap-2">
-              <label
+              <Label
                 htmlFor={`${id}-${index}`}
-                className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-sm leading-relaxed"
+                className="min-w-0 flex-1 cursor-pointer items-start gap-3 font-normal leading-relaxed"
               >
                 <Checkbox
                   id={`${id}-${index}`}
@@ -51,7 +52,7 @@ export function GeneratedDefinitions({
                   onCheckedChange={(checked) => onToggle(text, checked === true)}
                 />
                 <span className="min-w-0 break-words [overflow-wrap:anywhere]">{text}</span>
-              </label>
+              </Label>
               <span id={`${id}-${index}-length`} className="shrink-0 pt-0.5 text-xs tabular-nums text-muted-foreground">
                 {text.length}
               </span>

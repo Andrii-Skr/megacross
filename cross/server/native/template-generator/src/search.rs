@@ -1,5 +1,7 @@
 use crate::{geometry, matching, model::*, quality, repair, topology};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -7,6 +9,7 @@ fn without_pictures(request: &Request) -> bool {
     match &request.pictures {
         Pictures::Auto { count } => *count == 0,
         Pictures::Manual { items } => items.is_empty(),
+        Pictures::Fixed { items } => items.is_empty(),
     }
 }
 
@@ -57,6 +60,12 @@ fn supports_small_fixed_corner_seed(request: &Request) -> bool {
     })
 }
 
+fn supports_distant_moves(mask: &Mask, photos: &[Picture]) -> bool {
+    mask.rows.min(mask.cols) >= 19
+        && (photos.is_empty()
+            || (photos.len() >= 2 && photos.iter().all(|p| p.width == 3 && p.height == 3)))
+}
+
 fn fill_complexity_penalty(e: &Evaluation) -> f64 {
     let area = e.mask.cells.len().max(1) as f64;
     let long_words: usize = e.distribution[7..].iter().sum();
@@ -93,15 +102,32 @@ struct Move {
     trial: Arc<Trial>,
     score: f64,
 }
+#[derive(Clone)]
+enum CachedTrial {
+    Evaluated(Arc<Trial>),
+    // A wider cutoff may permit this move. Only invalid topology is rejected
+    // for every cutoff, represented by infinity.
+    Rejected(f64),
+}
+/// The digest locates a bucket. Equality still checks every cell.
+#[derive(Clone, Eq, PartialEq)]
+struct GeometryKey<'a>(u64, Cow<'a, [u8]>);
+impl Hash for GeometryKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
 struct Search<'a> {
+    base_hash: u64,
     input: &'a Input,
     pictures: &'a [Picture],
     photos: Vec<bool>,
+    resource_or_letter_cells: usize,
     control: &'a Control,
     d: &'a mut Diagnostics,
-    visited: HashSet<Vec<u8>>,
-    cache: HashMap<Vec<u8>, Option<Arc<Trial>>>,
-    order: VecDeque<Vec<u8>>,
+    visited: HashSet<GeometryKey<'static>>,
+    cache: HashMap<GeometryKey<'static>, CachedTrial>,
+    order: VecDeque<GeometryKey<'static>>,
     matching_cache: matching::MatchingCache,
 }
 impl Search<'_> {
@@ -112,18 +138,37 @@ impl Search<'_> {
             None
         }
     }
-    fn inspect(&mut self, e: Evaluation) -> Option<Arc<Trial>> {
+    fn inspect(&mut self, e: Evaluation, cutoff: f64) -> Option<Arc<Trial>> {
         if !e.valid || self.control.stopped() {
+            return None;
+        }
+        let supply = quality::supply(&e, self.input.dictionary_counts.as_ref(), self.weights());
+        let slots = e.slots(&self.input.arrows);
+        let edge = quality::edges(&e, &self.photos, slots).deficit;
+        // Fixed photos consume one clue resource each. Every other clue cell
+        // contributes one. The remaining terms in feasibility and quality
+        // are nonnegative, regardless of the bounded matching result.
+        let letter_occurrences = e
+            .distribution
+            .iter()
+            .enumerate()
+            .map(|(length, count)| length * count)
+            .sum::<usize>();
+        let letters = letter_occurrences - e.intersections;
+        let resources = self.resource_or_letter_cells - letters;
+        let base = 4 * edge + slots.len().abs_diff(resources) + 5 * supply;
+        if base as f64 >= cutoff {
             return None;
         }
         let matching_started = self.input.profile.then(Instant::now);
         let hits_before = self.matching_cache.hits;
-        let own = matching::diagnose(
+        let own = matching::diagnose_below(
             &e,
             self.pictures,
             &self.input.arrows,
             self.control,
             Some(&mut self.matching_cache),
+            cutoff - base as f64,
         );
         bump(
             self.d,
@@ -131,13 +176,13 @@ impl Search<'_> {
             self.matching_cache.hits - hits_before,
         );
         record_elapsed(self.d, "matchingMs", matching_started);
+        let own = own?;
+        debug_assert_eq!(resources, own.resources);
         bump(self.d, "matchingSearchNodes", own.choices);
         if !own.exhaustive {
             bump(self.d, "matchingBudgetExhaustions", 1);
         }
         let gap = own.answers as isize - own.resources as isize;
-        let supply = quality::supply(&e, self.input.dictionary_counts.as_ref(), self.weights());
-        let edge = quality::edges(&e, &self.photos, e.slots(&self.input.arrows)).deficit;
         let feasibility =
             4 * edge + gap.unsigned_abs() + 5 * own.bad + 3 * own.unmatched + 5 * supply;
         Some(Arc::new(Trial {
@@ -195,31 +240,52 @@ impl Search<'_> {
         m: &Mask,
         index: &topology::RunIndex,
         changed: &[usize],
+        cutoff: f64,
     ) -> Option<Arc<Trial>> {
         if self.control.stopped() {
             return None;
         }
-        let key = m.key();
+        let key = GeometryKey(
+            index.changed_hash(self.base_hash, m, changed),
+            Cow::Borrowed(m.cells.as_slice()),
+        );
         if self.visited.contains(&key) {
             return None;
         }
-        if let Some(saved) = self.cache.get(&key) {
-            bump(self.d, "cacheHits", 1);
-            return saved.clone();
-        }
+        let existing = match self.cache.get(&key) {
+            Some(CachedTrial::Evaluated(trial)) => {
+                bump(self.d, "cacheHits", 1);
+                return Some(trial.clone());
+            }
+            Some(CachedTrial::Rejected(bound)) if cutoff <= *bound => {
+                bump(self.d, "cacheHits", 1);
+                return None;
+            }
+            Some(CachedTrial::Rejected(_)) => true,
+            None => false,
+        };
         let topology_started = self.input.profile.then(Instant::now);
-        let evaluation = index
-            .checked_runs(m, changed)
-            .and_then(|runs| topology::evaluate(m, runs, &self.input.arrows));
+        let evaluation = index.evaluate(m, changed, &self.input.arrows);
         record_elapsed(self.d, "topologyMs", topology_started);
-        let result = evaluation.and_then(|e| self.inspect(e));
-        if self.cache.len() >= 512 {
+        let rejected = if evaluation.is_none() {
+            f64::INFINITY
+        } else {
+            cutoff
+        };
+        let result = evaluation.and_then(|e| self.inspect(e, cutoff));
+        let key = GeometryKey(key.0, Cow::Owned(m.cells.clone()));
+        if !existing && self.cache.len() >= 512 {
             if let Some(old) = self.order.pop_front() {
                 self.cache.remove(&old);
             }
         }
-        self.order.push_back(key.clone());
-        self.cache.insert(key, result.clone());
+        if !existing {
+            self.order.push_back(key.clone());
+        }
+        let entry = result
+            .clone()
+            .map_or(CachedTrial::Rejected(rejected), CachedTrial::Evaluated);
+        self.cache.insert(key, entry);
         bump(self.d, "evaluations", 1);
         result
     }
@@ -236,12 +302,12 @@ impl Search<'_> {
             if self.control.stopped() {
                 break;
             }
+            let cutoff = score + if uphill { 8.0 } else { 0.0 };
+            let cutoff = best.as_ref().map_or(cutoff, |best| cutoff.min(best.score));
             m.flip(i);
-            let trial = self.evaluate(m, index, &[i]);
+            let trial = self.evaluate(m, index, &[i], cutoff);
             m.flip(i);
             if let Some(trial) = trial {
-                let cutoff = score + if uphill { 8.0 } else { 0.0 };
-                let cutoff = best.as_ref().map_or(cutoff, |best| cutoff.min(best.score));
                 if let Some(trial_score) = self.below(&trial, cutoff) {
                     best = Some(Move {
                         changes: vec![i],
@@ -252,6 +318,120 @@ impl Search<'_> {
             }
         }
         best
+    }
+    fn compound_singles(
+        &mut self,
+        mask: &mut Mask,
+        index: &topology::RunIndex,
+        cells: &[usize],
+        current: &Trial,
+        score: f64,
+    ) -> Option<Move> {
+        // A promising cell in a different part of the grid can resolve an
+        // independent conflict in the same balancing step.
+        let complementary = current.state.feasibility <= 16;
+        let classes = if complementary { 3 } else { 1 };
+        let mut regions = vec![Vec::new(); 4 * classes];
+        for &cell in cells {
+            let row_half = 2 * (cell / mask.cols) / mask.rows;
+            let col_half = 2 * (cell % mask.cols) / mask.cols;
+            let direction = if complementary {
+                (slot_resource_delta(mask, cell).signum() + 1) as usize
+            } else {
+                0
+            };
+            regions[(2 * row_half + col_half) * classes + direction].push(cell);
+        }
+        // The large-board balancing budget admits more steps. Take the
+        // first improving batch from each region there to bound the cost.
+        let chunk_size = if mask.cells.len() >= LARGE_TEMPLATE_AREA {
+            12
+        } else {
+            usize::MAX
+        };
+        let winners: Vec<Move> = regions
+            .iter()
+            .filter_map(|region| {
+                region
+                    .chunks(chunk_size)
+                    .find_map(|part| self.singles(mask, index, part, score, complementary))
+            })
+            .collect();
+        let mut best = winners
+            .iter()
+            .filter(|item| item.score < score)
+            .min_by(|a, b| a.score.total_cmp(&b.score))
+            .cloned();
+        if complementary {
+            // A removal and an insertion can restore the resource balance
+            // even when either change alone made the single score worse.
+            let mut pairs = Vec::new();
+            for (i, first) in winners.iter().enumerate() {
+                for second in &winners[i + 1..] {
+                    let first_gap = first.trial.state.gap;
+                    let second_gap = second.trial.state.gap;
+                    let gap = current.state.gap;
+                    let combined = (first_gap + second_gap - gap).unsigned_abs();
+                    let projected = first.score + second.score - score
+                        + combined as f64
+                        + gap.unsigned_abs() as f64
+                        - first_gap.unsigned_abs() as f64
+                        - second_gap.unsigned_abs() as f64;
+                    pairs.push((projected, [first.changes[0], second.changes[0]]));
+                }
+            }
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, changes) in pairs.into_iter().take(12) {
+                self.improve_compound(mask, index, &changes, score, &mut best);
+            }
+        } else {
+            // There is at most one shortlisted move per quadrant. Check at
+            // most eleven combined masks in addition to their singles.
+            let mut ordered = winners;
+            ordered.sort_by(|a, b| a.score.total_cmp(&b.score));
+            for subset in (1usize..1usize << ordered.len()).rev() {
+                if subset.count_ones() < 2 {
+                    continue;
+                }
+                let changes: Vec<_> = ordered
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, item)| (subset & (1 << i) != 0).then_some(item.changes[0]))
+                    .collect();
+                self.improve_compound(mask, index, &changes, score, &mut best);
+            }
+        }
+        best
+    }
+
+    fn improve_compound(
+        &mut self,
+        mask: &mut Mask,
+        index: &topology::RunIndex,
+        changes: &[usize],
+        score: f64,
+        best: &mut Option<Move>,
+    ) {
+        if self.control.stopped() {
+            return;
+        }
+        let cutoff = best.as_ref().map_or(score, |item| item.score);
+        for &cell in changes {
+            mask.flip(cell);
+        }
+        let trial = self.evaluate(mask, index, changes, cutoff);
+        for &cell in changes {
+            mask.flip(cell);
+        }
+        if let Some(trial) = trial {
+            if let Some(trial_score) = self.below(&trial, cutoff) {
+                *best = Some(Move {
+                    changes: changes.to_vec(),
+                    trial,
+                    score: trial_score,
+                });
+            }
+        }
     }
     fn regional(
         &mut self,
@@ -315,8 +495,8 @@ impl Search<'_> {
                     continue;
                 }
                 trials += 1;
-                if let Some(trial) = self.evaluate(m, index, &freed) {
-                    let cutoff = best.as_ref().map(|best| best.score).unwrap_or(score);
+                let cutoff = best.as_ref().map(|best| best.score).unwrap_or(score);
+                if let Some(trial) = self.evaluate(m, index, &freed, cutoff) {
                     if let Some(trial_score) = self.below(&trial, cutoff) {
                         best = Some(Move {
                             changes,
@@ -333,6 +513,36 @@ impl Search<'_> {
         bump(self.d, "regionalRepairCalls", 1);
         bump(self.d, "regionalRepairTrials", trials);
         best
+    }
+}
+/// Geometric change in (word count - clue resources) when a single
+/// cell flips. This only ranks moves; their full topology and matching
+/// are evaluated together before selection.
+fn slot_resource_delta(mask: &Mask, cell: usize) -> isize {
+    let mut delta = 1;
+    for (dr, dc) in [(0, 1), (1, 0)] {
+        let before = mask
+            .offset(cell, -dr, -dc)
+            .filter(|&i| mask.cells[i] == LETTER);
+        let after = mask
+            .offset(cell, dr, dc)
+            .filter(|&i| mask.cells[i] == LETTER);
+        let before_two = before
+            .and_then(|i| mask.offset(i, -dr, -dc))
+            .is_some_and(|i| mask.cells[i] == LETTER);
+        let after_two = after
+            .and_then(|i| mask.offset(i, dr, dc))
+            .is_some_and(|i| mask.cells[i] == LETTER);
+        // Joining two singleton neighbours creates one word. A neighbouring
+        // run of two or more was already counted before the insertion.
+        delta += isize::from(before.is_some() || after.is_some())
+            - isize::from(before_two)
+            - isize::from(after_two);
+    }
+    if mask.cells[cell] == LETTER {
+        -delta
+    } else {
+        delta
     }
 }
 fn balance(
@@ -381,9 +591,16 @@ fn balance(
     let limit = (area as f64 * 0.22).ceil().clamp(50.0, 200.0) as usize;
     let collar = geometry::photo_margin(&m, &built.pictures);
     let mut s = Search {
+        base_hash: 0,
         input,
         pictures: &built.pictures,
         photos: geometry::photo_cells(&m, &built.pictures),
+        resource_or_letter_cells: m.cells.iter().filter(|&&c| c != CUTOUT).count()
+            - built
+                .pictures
+                .iter()
+                .map(|p| p.width * p.height - 1)
+                .sum::<usize>(),
         control,
         d,
         visited: HashSet::new(),
@@ -391,8 +608,9 @@ fn balance(
         order: VecDeque::new(),
         matching_cache: Default::default(),
     };
-    let mut current = s.inspect(initial)?;
-    s.visited.insert(m.key());
+    let mut current = s.inspect(initial, f64::INFINITY)?;
+    s.visited
+        .insert(GeometryKey(s.base_hash, Cow::Owned(m.cells.clone())));
     let mut fallback = None;
     let mut fallback_score = f64::INFINITY;
     let mut best_seen = s.score(&current);
@@ -400,6 +618,9 @@ fn balance(
     let mut noise: f64 = 0.0;
     let mut regional_calls = 0;
     let mut regional_count = 0;
+    // Distant edits can balance independent clue resources on a broad board,
+    // including the separate resources around several compact photo areas.
+    let compound = input.optimal_geometry && supports_distant_moves(&m, &built.pictures);
     for iteration in 0..=iterations {
         if control.stopped() {
             return None;
@@ -416,7 +637,11 @@ fn balance(
             if let Some(matched) =
                 matching::assign_unique(&current.e, &built.pictures, &input.arrows, control)
             {
-                if geometry::same_pictures(&matched.mask, &built.pictures) {
+                if geometry::verify_pictures(
+                    &matched.mask,
+                    &built.pictures,
+                    input.request.pictures.fixed().is_some(),
+                ) {
                     if let Some(verified) = topology::verify(&matched, &input.arrows) {
                         let doubles = matching::diagnose(
                             &matched,
@@ -488,9 +713,16 @@ fn balance(
             }
         }
         cells.sort_by_key(|&i| !near_focus[i]);
-        let mut best = s.singles(&mut m, &index, &cells[..sampled], score, false);
-        if best.is_none() {
-            best = s.singles(&mut m, &index, &cells[sampled..], score, false);
+        let mut best = None;
+        for part in [&cells[..sampled], &cells[sampled..]] {
+            best = if compound {
+                s.compound_singles(&mut m, &index, part, &current, score)
+            } else {
+                s.singles(&mut m, &index, part, score, false)
+            };
+            if best.is_some() {
+                break;
+            }
         }
         if best.is_none() {
             let mut mutable = vec![false; area];
@@ -510,11 +742,11 @@ fn balance(
                     }
                     m.flip(i);
                     m.flip(j);
-                    let trial = s.evaluate(&m, &index, &[i, j]);
+                    let cutoff = best.as_ref().map_or(score, |best| score.min(best.score));
+                    let trial = s.evaluate(&m, &index, &[i, j], cutoff);
                     m.flip(i);
                     m.flip(j);
                     if let Some(trial) = trial {
-                        let cutoff = best.as_ref().map_or(score, |best| score.min(best.score));
                         if let Some(trial_score) = s.below(&trial, cutoff) {
                             best = Some(Move {
                                 changes: vec![i, j],
@@ -537,7 +769,7 @@ fn balance(
         if best.is_none() && input.adaptive_search && noise > 0.0 && rng.next() < noise {
             for &i in cells.iter().take(sampled) {
                 m.flip(i);
-                let trial = s.evaluate(&m, &index, &[i]);
+                let trial = s.evaluate(&m, &index, &[i], score + 8.0);
                 m.flip(i);
                 if let Some(trial) = trial {
                     if let Some(trial_score) = s.below(&trial, score + 8.0) {
@@ -560,8 +792,10 @@ fn balance(
         for &i in &best.changes {
             m.flip(i);
         }
+        s.base_hash = index.changed_hash(s.base_hash, &m, &best.changes);
         index.commit(&m, &best.changes);
-        s.visited.insert(m.key());
+        s.visited
+            .insert(GeometryKey(s.base_hash, Cow::Owned(m.cells.clone())));
         current = best.trial;
         if best.score < best_seen {
             best_seen = best.score;
@@ -718,6 +952,9 @@ fn single_supported_photo(request: &Request) -> bool {
         Pictures::Manual { items } => {
             matches!(items.as_slice(), [size] if matches!((size.width, size.height), (4, 4) | (4, 5) | (5, 4)))
         }
+        Pictures::Fixed { items } => {
+            matches!(items.as_slice(), [photo] if matches!((photo.width, photo.height), (4, 4) | (4, 5) | (5, 4)))
+        }
     }
 }
 
@@ -797,7 +1034,7 @@ fn ranked_seed_penalty(built: &geometry::Built, input: &Input) -> f64 {
     let gap = runs.len().abs_diff(resources);
     let mut distribution = [0; ANSWER_LENGTH_BUCKETS];
     for run in &runs {
-        distribution[run.cells.len().min(MAX_ANSWER_LENGTH)] += 1;
+        distribution[run.length.min(MAX_ANSWER_LENGTH)] += 1;
     }
     let count = runs.len().max(1) as f64;
     let weights = input.weights.as_ref();
@@ -934,6 +1171,57 @@ mod lazy_quality_tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
+    #[test]
+    fn broad_boards_with_small_photo_areas_use_paired_search() {
+        let mut mask = Mask {
+            rows: 24,
+            cols: 24,
+            cells: vec![LETTER; 24 * 24],
+        };
+        let small = Picture {
+            row: 0,
+            col: 0,
+            width: 3,
+            height: 3,
+        };
+        let ordinary = Picture {
+            row: 12,
+            col: 12,
+            width: 4,
+            height: 4,
+        };
+        assert!(supports_distant_moves(&mask, &[]));
+        assert!(!supports_distant_moves(&mask, std::slice::from_ref(&small)));
+        assert!(supports_distant_moves(
+            &mask,
+            &[small.clone(), small.clone()]
+        ));
+        assert!(!supports_distant_moves(&mask, &[small.clone(), ordinary]));
+        mask.rows = 15;
+        mask.cells.truncate(mask.rows * mask.cols);
+        assert!(!supports_distant_moves(&mask, &[small.clone(), small]));
+    }
+
+    #[test]
+    fn geometry_keys_check_collisions_and_repeated_changes() {
+        let mut mask = Mask {
+            rows: 3,
+            cols: 4,
+            cells: b"##***#**##**".to_vec(),
+        };
+        let old = mask.clone();
+        let mut index = topology::RunIndex::new(&mask);
+        mask.flip(1);
+        mask.flip(6);
+        let hash = index.changed_hash(0, &mask, &[1, 6]);
+        assert_ne!(hash, 0);
+        assert_eq!(hash, index.changed_hash(0, &mask, &[6, 1, 1, 3, 6]));
+        index.commit(&mask, &[1, 6]);
+        assert_eq!(index.changed_hash(hash, &old, &[1, 6]), 0);
+        let keys = HashSet::from([GeometryKey(0, Cow::Owned(old.cells.clone()))]);
+        assert!(keys.contains(&GeometryKey(0, Cow::Borrowed(old.cells.as_slice()))));
+        assert!(!keys.contains(&GeometryKey(0, Cow::Borrowed(mask.cells.as_slice()))));
+    }
     #[test]
     fn fill_preference_is_scoped_to_ordinary_31_by_23_grids() {
         let mut request = Request {
@@ -1254,9 +1542,11 @@ mod lazy_quality_tests {
             let e = topology::assign(&mask, &input.arrows).unwrap();
             let mut diagnostics = Diagnostics::new();
             let mut search = Search {
+                base_hash: 0,
                 input: &input,
                 pictures: &[],
                 photos: vec![false; mask.cells.len()],
+                resource_or_letter_cells: mask.cells.iter().filter(|&&c| c != CUTOUT).count(),
                 control: &control,
                 d: &mut diagnostics,
                 visited: HashSet::new(),
@@ -1264,17 +1554,27 @@ mod lazy_quality_tests {
                 order: VecDeque::new(),
                 matching_cache: Default::default(),
             };
-            let trial = search.inspect(e).unwrap();
+            let trial = search.inspect(e, f64::INFINITY).unwrap();
             let feasibility = trial.state.feasibility as f64;
+            // The same geometry can be retried in an uphill pass with a wider
+            // cutoff. Even an exact feasibility boundary is a strict reject.
+            let index = topology::RunIndex::new(&mask);
+            assert!(search.evaluate(&mask, &index, &[], feasibility).is_none());
+            assert!(search
+                .evaluate(&mask, &index, &[], feasibility + 0.5)
+                .is_some());
             let before = search.d.clone();
             assert!(trial.state.score.get().is_none());
             assert!(search.below(&trial, feasibility).is_none());
             assert!(trial.state.score.get().is_none());
             assert_eq!(*search.d, before);
             assert!(!search.d.contains_key("qualityMs"));
-            search.cache.insert(mask.key(), Some(trial.clone()));
+            search.cache.insert(
+                GeometryKey(0, Cow::Owned(mask.cells.clone())),
+                CachedTrial::Evaluated(trial.clone()),
+            );
             let index = topology::RunIndex::new(&mask);
-            let cached = search.evaluate(&mask, &index, &[]).unwrap();
+            let cached = search.evaluate(&mask, &index, &[], f64::INFINITY).unwrap();
             assert!(Arc::ptr_eq(&cached, &trial));
             assert!(cached.state.score.get().is_none());
             let quality = quality::with_photos(&trial.e, &[], None, &input.arrows, &search.photos);

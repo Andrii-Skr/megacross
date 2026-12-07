@@ -140,6 +140,9 @@ async function main() {
         return;
       }
     }
+    if (command === "generate" && process.env.NODE_ENV !== "production") {
+      console.log("Restart any running Next.js development server to load the regenerated Prisma client.");
+    }
   }
 
   process.exit(result.code ?? 1);

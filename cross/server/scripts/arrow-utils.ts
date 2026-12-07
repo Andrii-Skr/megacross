@@ -1,7 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Cell } from "../src/types";
+import { arrowCellForCode, extendedScanwordArrowGlyphs } from "@megacross/cross-format";
+import type { Cell } from "../src/types";
 import { CLUE_MAP } from "../src/utils/clues";
 import { CELL_STROKE_COLOR } from "./svg-theme";
 
@@ -463,4 +464,19 @@ export function arrowSvg(
       return `<g transform="matrix(${sc} 0 0 ${sc} ${tx} ${ty})">${asset.body}</g>`;
     })
     .join("");
+}
+
+export function extendedScanwordArrowSvg(
+  variant: "export" | "batch",
+  code: number | null,
+  x: number,
+  y: number,
+  cell: number,
+  size: number,
+): string {
+  if (code === null) return "";
+  return extendedScanwordArrowGlyphs(code).map(({ code: glyphCode, rotate }) => {
+    const glyph = arrowSvg(variant, glyphCode, arrowCellForCode(glyphCode), x, y, cell, size);
+    return rotate ? `<g transform="matrix(-1 0 0 -1 ${2 * x + cell} ${2 * y + cell})">${glyph}</g>` : glyph;
+  }).join("");
 }

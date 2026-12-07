@@ -4,6 +4,7 @@ import { CircleAlert, CircleCheckBig } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table";
 import type { UploadParseError } from "@/components/upload/UploadPanel";
 import { cn } from "@/lib/utils";
 import type { ConflictRow } from "./model";
@@ -126,44 +127,42 @@ export function ConflictsPanel({
                         );
                       })}
                     </ul>
-                    <div className="hidden overflow-x-auto sm:block">
-                      <table className="w-full text-xs">
-                        <tbody>
-                          <tr>
-                            <td className="pr-3 whitespace-nowrap font-medium text-muted-foreground">
-                              {t("scanwordsConflictsNeededAll")}
-                            </td>
-                            {conflictRows.map((row) => (
-                              <td key={`needed-${row.length}`} className="px-2 whitespace-nowrap tabular-nums">
+                    <Table containerClassName="hidden sm:block" className="text-xs">
+                      <TableBody>
+                        <TableRow className="border-0 hover:bg-transparent">
+                          <TableHead scope="row" className="h-auto p-0 pr-3 text-muted-foreground">
+                            {t("scanwordsConflictsNeededAll")}
+                          </TableHead>
+                          {conflictRows.map((row) => (
+                            <TableCell key={`needed-${row.length}`} className="px-2 py-0 tabular-nums">
+                              <span className="text-muted-foreground">{row.length}:</span>{" "}
+                              <span>{f.number(row.needed)}</span>
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                        <TableRow className="border-0 hover:bg-transparent">
+                          <TableHead scope="row" className="h-auto p-0 pr-3 text-muted-foreground">
+                            {t("scanwordsConflictsDictionaryLine")}
+                          </TableHead>
+                          {conflictRows.map((row) => {
+                            const shortage = row.available < row.needed;
+                            const excess =
+                              row.available > row.needed && (row.available - row.needed) / row.needed < 0.2;
+                            const countClass = shortage
+                              ? "text-destructive"
+                              : excess
+                                ? "text-amber-600"
+                                : "text-muted-foreground";
+                            return (
+                              <TableCell key={`dict-${row.length}`} className="px-2 py-0 tabular-nums">
                                 <span className="text-muted-foreground">{row.length}:</span>{" "}
-                                <span>{f.number(row.needed)}</span>
-                              </td>
-                            ))}
-                          </tr>
-                          <tr>
-                            <td className="pr-3 whitespace-nowrap font-medium text-muted-foreground">
-                              {t("scanwordsConflictsDictionaryLine")}
-                            </td>
-                            {conflictRows.map((row) => {
-                              const shortage = row.available < row.needed;
-                              const excess =
-                                row.available > row.needed && (row.available - row.needed) / row.needed < 0.2;
-                              const countClass = shortage
-                                ? "text-destructive"
-                                : excess
-                                  ? "text-amber-600"
-                                  : "text-muted-foreground";
-                              return (
-                                <td key={`dict-${row.length}`} className="px-2 whitespace-nowrap tabular-nums">
-                                  <span className="text-muted-foreground">{row.length}:</span>{" "}
-                                  <span className={countClass}>{f.number(row.available)}</span>
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
+                                <span className={countClass}>{f.number(row.available)}</span>
+                              </TableCell>
+                            );
+                          })}
+                        </TableRow>
+                      </TableBody>
+                    </Table>
                     {hasShortage && <p className="text-xs text-destructive">{t("scanwordsConflictsShortage")}</p>}
                     {hasExcess && <p className="text-xs text-amber-600">{t("scanwordsConflictsExcess")}</p>}
                   </div>

@@ -1,9 +1,11 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { type TagOption, TagSelector } from "@/components/tags/TagSelector";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { getActionErrorMeta } from "@/lib/action-error";
 import { fetcher } from "@/lib/fetcher";
 
@@ -12,11 +14,13 @@ export function DefTagsModal({
   open,
   onOpenChange,
   onSaved,
+  trigger,
 }: {
   defId: string;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   onSaved?: () => void;
+  trigger: ReactNode;
 }) {
   const t = useTranslations();
   const [loading, setLoading] = useState(false);
@@ -96,31 +100,23 @@ export function DefTagsModal({
     }
   }
 
-  if (!open) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <Button
-        type="button"
-        className="absolute inset-0 bg-black/40"
-        onKeyDown={(e) => {
-          if (e.key === "Escape") onOpenChange(false);
-        }}
-        onClick={() => onOpenChange(false)}
-        aria-label={t("close")}
-      />
-      <div className="relative z-10 w-[min(640px,calc(100vw-2rem))] rounded-lg border bg-background p-4 shadow-lg">
-        <div className="mb-3 flex flex-col items-center gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <div className="text-lg font-medium text-center sm:text-left">{t("tags")}</div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {trigger}
+      <DialogContent className="gap-0 p-4 sm:max-w-[640px]" showCloseButton={false} aria-describedby={undefined}>
+        <DialogHeader className="mb-3 items-center sm:flex-row sm:items-start sm:justify-between">
+          <DialogTitle className="font-medium leading-normal">{t("tags")}</DialogTitle>
           <div className="flex justify-center gap-2 sm:hidden">
-            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-              {t("cancel")}
-            </Button>
-            <Button size="sm" onClick={saveChanges} disabled={saveDisabled}>
+            <DialogClose asChild>
+              <Button type="button" variant="outline" size="sm">
+                {t("cancel")}
+              </Button>
+            </DialogClose>
+            <Button type="button" size="sm" onClick={saveChanges} disabled={saveDisabled}>
               {t("save")}
             </Button>
           </div>
-        </div>
+        </DialogHeader>
         <div className="grid gap-3">
           <div className="grid gap-2">
             <TagSelector
@@ -134,7 +130,7 @@ export function DefTagsModal({
 
           <div className="flex flex-wrap gap-2">
             {tags.map((tg) => (
-              <div key={tg.id} className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs">
+              <Badge key={tg.id} variant="outline" className="rounded py-1 font-normal">
                 <span className="mb-1 h-3">{tg.name}</span>
                 <Button
                   type="button"
@@ -145,20 +141,22 @@ export function DefTagsModal({
                 >
                   ×
                 </Button>
-              </div>
+              </Badge>
             ))}
             {loading && <span className="text-xs text-muted-foreground">…</span>}
           </div>
         </div>
-        <div className="mt-4 hidden sm:flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            {t("cancel")}
-          </Button>
-          <Button onClick={saveChanges} disabled={saveDisabled}>
+        <DialogFooter className="mt-4 hidden sm:flex">
+          <DialogClose asChild>
+            <Button type="button" variant="ghost">
+              {t("cancel")}
+            </Button>
+          </DialogClose>
+          <Button type="button" onClick={saveChanges} disabled={saveDisabled}>
             {t("save")}
           </Button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

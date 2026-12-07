@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseFshBytes } from "@megacross/cross-format";
 import { parseFsh } from "../src/utils/parseFsh";
 import { scanSlots, scanSlotsDetailed } from "../src/utils/grid";
 import type { Grid } from "../src/types";
@@ -72,43 +73,35 @@ function testClassicMode(): void {
   );
 }
 
-function testArrowModeWithDiagonal(): void {
-  const grid: Grid = {
-    rows: 3,
-    cols: 3,
-    data: ["↘**", "*#*", "***"],
-    marker: "000",
-    codes: [
-      [0x07, 0x01, 0x01],
-      [0x01, 0x02, 0x01],
-      [0x01, 0x01, 0x01],
-    ],
-  };
-
-  const detailed = scanSlotsDetailed(grid);
-  assert.equal(detailed.mode, "arrow");
-  assert.equal(detailed.slots.length, 2);
-  assert.equal(
-    detailed.starts.some((item) => item.r === 0 && item.c === 0 && item.dir === "right"),
-    true
-  );
-  assert.equal(
-    detailed.starts.some((item) => item.r === 0 && item.c === 0 && item.dir === "down"),
-    true
-  );
+function testDiagonalAndDoubleArrowStarts(): void {
+  for (const [code, directions] of [[0x07, ["down"]], [0x2f, ["down", "right"]]] as const) {
+    const grid = parseFshBytes(Uint8Array.from([
+      ...Buffer.from("SHABLON  244"),
+      0x02, 0x02, 0x02, 0x02,
+      0x02, 0x04, code, 0x01, 0x01,
+      0x02, 0x01, 0x02, 0x02,
+      0x02, 0x01, 0x02, 0x02,
+    ]));
+    const detailed = scanSlotsDetailed(grid);
+    assert.equal(detailed.mode, "arrow");
+    assert.deepEqual(
+      detailed.starts.map(({ r, c, dir }) => [r, c, dir]),
+      directions.map((direction) => [1, 1, direction]),
+    );
+  }
 }
 
 function testArrowSampleSmoke(): void {
-  const grid = parseFsh(path.join(__dirname, "..", "sample", "01", "49.fsh"));
+  const grid = parseFsh(path.join(__dirname, "fixtures", "anchorless-edge-clusters", "12-2026.fsh"));
   const detailed = scanSlotsDetailed(grid);
   assert.equal(detailed.mode, "arrow");
-  assert.equal(scanSlots(grid).length, 61);
-  assert.equal(detailed.slots.length, 61);
+  assert.equal(scanSlots(grid).length, 39);
+  assert.equal(detailed.slots.length, 39);
 }
 
 function main(): void {
   testClassicMode();
-  testArrowModeWithDiagonal();
+  testDiagonalAndDoubleArrowStarts();
   testArrowSampleSmoke();
   console.log("grid smoke checks passed");
 }

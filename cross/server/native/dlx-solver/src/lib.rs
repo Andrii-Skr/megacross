@@ -1322,7 +1322,11 @@ fn build_cross_data(
 
   for slot in slots {
     for (index, (r, c)) in slot.cells.iter().enumerate() {
-      cell_map.entry((*r, *c)).or_default().push((slot.id, index));
+      let entries = cell_map.entry((*r, *c)).or_default();
+      // Repeated positions are constrained within the word's candidate domain.
+      if entries.last().map(|&(id, _)| id) != Some(slot.id) {
+        entries.push((slot.id, index));
+      }
     }
   }
 
@@ -1414,8 +1418,28 @@ fn fixed_letter_at(grid: &[Vec<char>], r: usize, c: usize) -> Option<char> {
     .filter(|&letter| letter != '.' && letter != '#')
 }
 
-fn slot_matches_fixed_grid(fixed_grid: &[Vec<char>], slot: &Slot, word_chars: &[char]) -> bool {
+fn repeated_cell_positions(slot: &Slot) -> Vec<(usize, usize)> {
+  let mut first_positions = HashMap::new();
+  let mut repeated = Vec::new();
+  for (position, &cell) in slot.cells.iter().enumerate() {
+    match first_positions.entry(cell) {
+      Entry::Vacant(entry) => { entry.insert(position); }
+      Entry::Occupied(entry) => repeated.push((*entry.get(), position)),
+    }
+  }
+  repeated
+}
+
+fn slot_matches_grid(
+  fixed_grid: &[Vec<char>],
+  slot: &Slot,
+  word_chars: &[char],
+  repeated: &[(usize, usize)],
+) -> bool {
   if slot.allowed_words.as_ref().map(|allowed| !allowed.contains(word_chars)).unwrap_or(false) {
+    return false;
+  }
+  if repeated.iter().any(|&(first, next)| word_chars[first] != word_chars[next]) {
     return false;
   }
   for (i, &(r, c)) in slot.cells.iter().enumerate() {
@@ -1461,8 +1485,10 @@ fn csp_initial_domain(
     return (Vec::new(), 0);
   };
   let blocks = (words.len() + 63) / 64;
+  let repeated = repeated_cell_positions(slot);
   if slot.allowed_words.is_none()
     && options.required_words.is_empty()
+    && repeated.is_empty()
     && slot.cells.len() <= slot.len
   {
     let mut bits = vec![u64::MAX; blocks];
@@ -1490,7 +1516,7 @@ fn csp_initial_domain(
   let mut count = 0;
   for (word_idx, word) in words.iter().enumerate() {
     if !required_word_allows_slot(options, word, slot.id)
-      || !slot_matches_fixed_grid(fixed_grid, slot, &dict.chars[slot.len][word_idx])
+      || !slot_matches_grid(fixed_grid, slot, &dict.chars[slot.len][word_idx], &repeated)
     {
       continue;
     }
@@ -3028,6 +3054,20 @@ fn dlx_lcv_score(slot_id: usize, word_idx: usize, crosses: &[Vec<Cross>], slots:
   }).sum()
 }
 
+fn dlx_slot_cell_columns(
+  slot: &Slot,
+  cell_cols: &HashMap<(usize, usize), usize>,
+  repeated: &[(usize, usize)],
+) -> Vec<(usize, usize)> {
+  slot.cells.iter().enumerate().filter_map(|(position, cell)| {
+    let &column = cell_cols.get(cell)?;
+    if repeated.iter().any(|&(_, next)| position == next) {
+      return None;
+    }
+    Some((position, column))
+  }).collect()
+}
+
 fn run_attempt_dlx<'a>(
   emitter: Option<Box<dyn ProgressEmitter + 'a>>,
   raw_rows: &[String],
@@ -3118,13 +3158,15 @@ fn run_attempt_dlx<'a>(
     if word_list.is_empty() {
       continue;
     }
+    let repeated = repeated_cell_positions(slot);
+    let slot_cell_columns = dlx_slot_cell_columns(slot, &cell_cols, &repeated);
 
     let mut candidates: Vec<usize> = (0..word_list.len()).filter(|&id| candidate_domains.as_ref().map(|domains| bit_is_set(&domains[slot.id], id)).unwrap_or(true)).collect();
 
     if options.lcv && candidates.len() > 1 {
       let mut scored: Vec<(i32, i64, u32, usize)> = Vec::with_capacity(candidates.len());
       for (i, &idx) in candidates.iter().enumerate() {
-        if !slot_matches_fixed_grid(&fixed_grid, slot, &dict.chars[len][idx]) {
+        if !slot_matches_grid(&fixed_grid, slot, &dict.chars[len][idx], &repeated) {
           continue;
         }
         let score = if !options.dlx_legacy_heuristic && candidate_domains.is_some() { dlx_lcv_score(slot.id, idx, &crosses, slots, &index, dict, candidate_domains.as_ref().unwrap()) } else { score_word(
@@ -3144,7 +3186,7 @@ fn run_attempt_dlx<'a>(
     } else if options.word_priority.is_some() && candidates.len() > 1 {
       let mut scored: Vec<(i64, u32, usize)> = Vec::with_capacity(candidates.len());
       for (i, &idx) in candidates.iter().enumerate() {
-        if !slot_matches_fixed_grid(&fixed_grid, slot, &dict.chars[len][idx]) {
+        if !slot_matches_grid(&fixed_grid, slot, &dict.chars[len][idx], &repeated) {
           continue;
         }
         let priority = word_priority(options, &word_list[idx]);
@@ -3154,7 +3196,7 @@ fn run_attempt_dlx<'a>(
       scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
       candidates = scored.into_iter().map(|s| s.2).collect();
     } else {
-      candidates.retain(|&idx| slot_matches_fixed_grid(&fixed_grid, slot, &dict.chars[len][idx]));
+      candidates.retain(|&idx| slot_matches_grid(&fixed_grid, slot, &dict.chars[len][idx], &repeated));
       if options.shuffle && candidates.len() > 1 {
       rng.shuffle(&mut candidates);
       }
@@ -3185,10 +3227,8 @@ fn run_attempt_dlx<'a>(
       }
 
       let word_chars = &dict.chars[len][word_idx];
-      for (i, (r, c)) in slot.cells.iter().enumerate() {
-        if let Some(col) = cell_cols.get(&(*r, *c)) {
-          items.push((*col, Some(word_chars[i])));
-        }
+      for &(position, column) in &slot_cell_columns {
+        items.push((column, Some(word_chars[position])));
       }
 
       add_row(&mut columns, &mut nodes, row_id, items);
@@ -3311,13 +3351,15 @@ fn run_attempt_dlx_no_progress(
     if word_list.is_empty() {
       continue;
     }
+    let repeated = repeated_cell_positions(slot);
+    let slot_cell_columns = dlx_slot_cell_columns(slot, &cell_cols, &repeated);
 
     let mut candidates: Vec<usize> = (0..word_list.len()).filter(|&id| candidate_domains.as_ref().map(|domains| bit_is_set(&domains[slot.id], id)).unwrap_or(true)).collect();
 
     if options.lcv && candidates.len() > 1 {
       let mut scored: Vec<(i32, i64, u32, usize)> = Vec::with_capacity(candidates.len());
       for (i, &idx) in candidates.iter().enumerate() {
-        if !slot_matches_fixed_grid(&fixed_grid, slot, &dict.chars[len][idx]) {
+        if !slot_matches_grid(&fixed_grid, slot, &dict.chars[len][idx], &repeated) {
           continue;
         }
         let score = if !options.dlx_legacy_heuristic && candidate_domains.is_some() { dlx_lcv_score(slot.id, idx, &crosses, slots, &index, dict, candidate_domains.as_ref().unwrap()) } else { score_word(
@@ -3337,7 +3379,7 @@ fn run_attempt_dlx_no_progress(
     } else if options.word_priority.is_some() && candidates.len() > 1 {
       let mut scored: Vec<(i64, u32, usize)> = Vec::with_capacity(candidates.len());
       for (i, &idx) in candidates.iter().enumerate() {
-        if !slot_matches_fixed_grid(&fixed_grid, slot, &dict.chars[len][idx]) {
+        if !slot_matches_grid(&fixed_grid, slot, &dict.chars[len][idx], &repeated) {
           continue;
         }
         let priority = word_priority(options, &word_list[idx]);
@@ -3347,7 +3389,7 @@ fn run_attempt_dlx_no_progress(
       scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
       candidates = scored.into_iter().map(|s| s.2).collect();
     } else {
-      candidates.retain(|&idx| slot_matches_fixed_grid(&fixed_grid, slot, &dict.chars[len][idx]));
+      candidates.retain(|&idx| slot_matches_grid(&fixed_grid, slot, &dict.chars[len][idx], &repeated));
       if options.shuffle && candidates.len() > 1 {
       rng.shuffle(&mut candidates);
       }
@@ -3376,10 +3418,8 @@ fn run_attempt_dlx_no_progress(
       }
 
       let word_chars = &dict.chars[len][word_idx];
-      for (i, (r, c)) in slot.cells.iter().enumerate() {
-        if let Some(col) = cell_cols.get(&(*r, *c)) {
-          items.push((*col, Some(word_chars[i])));
-        }
+      for &(position, column) in &slot_cell_columns {
+        items.push((column, Some(word_chars[position])));
       }
 
       add_row(&mut columns, &mut nodes, row_id, items);
@@ -4182,6 +4222,44 @@ mod tests {
     let mut banded = candidates;
     sort_scored_candidates(&mut banded, i32::MAX);
     assert_eq!(banded.map(|entry| entry.3), [2, 1, 4, 0, 3]);
+  }
+
+  #[test]
+  fn repeated_slot_cell_requires_the_same_letter_in_both_engines() {
+    let mut fixture = serde_json::json!({
+      "rows": ["#.", "#."],
+      "slots": [
+        {"len": 3, "cells": [[0, 0], [0, 1], [0, 0]]},
+        {"len": 2, "cells": [[0, 0], [1, 1]]},
+      ],
+      "dict": {"3": ["ABC", "ABA"], "2": ["AD"]},
+    });
+    for words in [serde_json::json!(["ABC", "ABA"]), serde_json::json!(["ABC"])] {
+      fixture["dict"]["3"] = words.clone();
+      let expected = if words.as_array().unwrap().len() == 2 {
+        Some(vec!["AB".to_string(), "#D".to_string()])
+      } else {
+        None
+      };
+      for strong in [false, true] {
+        let input = serde_json::from_value(fixture.clone()).unwrap();
+        let options = resolve_options(SolveOptionsInput {
+          strong_propagation: Some(strong),
+          ..Default::default()
+        });
+        let result = solve_csp_internal(None, input, options, None, None);
+        assert_eq!(result.rows, expected);
+      }
+      for preprocess in [false, true] {
+        let input = serde_json::from_value(fixture.clone()).unwrap();
+        let options = resolve_options(SolveOptionsInput {
+          dlx_preprocess: Some(preprocess),
+          ..Default::default()
+        });
+        let result = solve_dlx_internal(None, input, options, None, None);
+        assert_eq!(result, expected);
+      }
+    }
   }
 
   #[test]

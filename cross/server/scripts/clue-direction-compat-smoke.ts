@@ -92,11 +92,12 @@ function runBuildClueLayoutsCompatibilitySmoke(): void {
 
 function main(): void {
   for (const [codeText, entries] of Object.entries(CLUE_MAP)) {
-    if (!entries.every((entry) => entry.dirKey === 6 || entry.dirKey === 8)) continue;
     const code = Number(codeText);
-    const svg = arrowSvg("batch", code, arrowCellForCode(code), 0, 0, 40, 20);
-    assert.equal((svg.match(/<g transform/g) ?? []).length, entries.length,
-      `FSH arrow ${code.toString(16)} must render all ${entries.length} component(s)`);
+    for (const mode of ["export", "batch"] as const) {
+      const svg = arrowSvg(mode, code, arrowCellForCode(code), 0, 0, 40, 20);
+      assert.equal((svg.match(/<g transform/g) ?? []).length, entries.length,
+        `FSH arrow ${code.toString(16)} must render all ${entries.length} component(s) in ${mode} mode`);
+    }
   }
   runBuildClueEntriesCompatibilitySmoke();
   runBuildClueLayoutsCompatibilitySmoke();

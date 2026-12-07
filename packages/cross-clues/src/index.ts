@@ -2,7 +2,7 @@ import type { Grid, Slot } from "./types";
 
 export { CLUE_MAP } from "@megacross/cross-format";
 
-import { CLUE_MAP } from "@megacross/cross-format";
+import { CLUE_MAP, decodeScanwordArrow, type GridPhotoArea, scanSlotsDetailed } from "@megacross/cross-format";
 export {
   getMissingNumberedClueNumbers,
   hasDuplicateNumberedClueWords,
@@ -53,7 +53,7 @@ export type ClueLayout = {
 
 /** Find unanchored 0x02 strips on the outside edge of a scanword grid. */
 export function findAnchorlessEdgeClusterCells(grid: Grid, layouts: readonly ClueLayout[]): Array<[number, number]> {
-  if (grid.templateType !== "scanword") return [];
+  if (grid.templateType !== "scanword" || grid.photoAreas?.length) return [];
   const occupied = new Set<string>();
   for (const layout of layouts) {
     occupied.add(layout.key);
@@ -184,7 +184,7 @@ function hasArrowCells(grid: Grid): boolean {
 
 function resolveClueCell(grid: Grid, slot: Slot, dirKey: number): { clueR: number; clueC: number; cluePos: number } {
   const code = grid.codes[slot.r][slot.c];
-  const mapping = CLUE_MAP[code] ?? [];
+  const mapping = grid.templateTypeCode === "2" ? decodeScanwordArrow(code) : CLUE_MAP[code] ?? [];
   const entry = mapping.find((item) => item.dirKey === dirKey);
   const cluePos = entry?.cluePos ?? 5;
   const [dr, dc] = POS_OFFSETS[cluePos] ?? [0, 0];
@@ -199,8 +199,32 @@ function resolveClueCell(grid: Grid, slot: Slot, dirKey: number): { clueR: numbe
   return { clueR, clueC, cluePos };
 }
 
-function slotDirName(slot: Slot): "down" | "right" {
-  return isRightDir(slot.dir) ? "right" : "down";
+type TaggedPhotoOwner = { area: GridPhotoArea; slotId: number; row: number; col: number };
+
+function findTaggedPhotoOwners(grid: Grid, slots: readonly Slot[], areas: readonly GridPhotoArea[]): TaggedPhotoOwner[] {
+  const areaByCell = new Map<string, GridPhotoArea>();
+  for (const area of areas) {
+    for (let row = area.row; row < area.row + area.height; row += 1) {
+      for (let col = area.col; col < area.col + area.width; col += 1) areaByCell.set(`${row},${col}`, area);
+    }
+  }
+
+  const owners = new Map<number, TaggedPhotoOwner | null>();
+  for (const slot of slots) {
+    const bindings = slot.clueBindings ?? [resolveClueCell(grid, slot, dirKeyFromSlot(slot))];
+    for (const { clueR: row, clueC: col } of bindings) {
+      const area = areaByCell.get(`${row},${col}`);
+      if (!area) continue;
+      const owner = owners.get(area.id);
+      if (owner === undefined) owners.set(area.id, { area, slotId: slot.id, row, col });
+      else if (owner?.slotId !== slot.id) owners.set(area.id, null);
+    }
+  }
+  return [...owners.values()].filter((owner): owner is TaggedPhotoOwner => owner !== null);
+}
+
+function photoBoundsFromArea({ row, col, width, height }: GridPhotoArea): PhotoAreaBounds {
+  return { minRow: row, minCol: col, maxRow: row + height - 1, maxCol: col + width - 1 };
 }
 
 function build02HashComponents(grid: Grid): {
@@ -308,7 +332,7 @@ function resolveExpanded02RectangleForClue(
   anchorDefinitionSlotIds: Set<number>,
   component: ComponentRectContext,
   clueCells: Array<{ row: number; col: number; slotIds: Set<number>; definitionSlotIds: Set<number> }>,
-  slotById: Map<number, { r: number; c: number }>,
+  arrowByClueAndSlot: ReadonlyMap<string, { r: number; c: number }>,
   mode: "anchor" | "cluster" = "anchor",
 ): Array<[number, number]> | null {
   const anchorSlotId = anchorDefinitionSlotIds.size === 1 ? [...anchorDefinitionSlotIds][0] : null;
@@ -388,10 +412,10 @@ function resolveExpanded02RectangleForClue(
                 }
                 for (const slotId of clueCell.definitionSlotIds) {
                   if (slotId !== anchorSlotId) {
-                    const slot = slotById.get(slotId);
-                    if (slot) {
+                    const arrow = arrowByClueAndSlot.get(`${clueCell.row},${clueCell.col}:${slotId}`);
+                    if (arrow) {
                       const arrowOutsideRect =
-                        slot.r < absTop || slot.r > absBottom || slot.c < absLeft || slot.c > absRight;
+                        arrow.r < absTop || arrow.r > absBottom || arrow.c < absLeft || arrow.c > absRight;
                       const clueOnRectBoundary =
                         clueCell.row === absTop ||
                         clueCell.row === absBottom ||
@@ -692,24 +716,17 @@ export function buildClueEntries(
   for (const slot of slots) {
     const word = slot.cells.map(([r, c]) => solved[r][c]).join("");
     const text = definitions.get(word.toUpperCase()) ?? "";
-    const dirKey = dirKeyFromSlot(slot);
-    const { clueR, clueC, cluePos } = resolveClueCell(grid, slot, dirKey);
-    if (grid.data[clueR][clueC] !== "#") {
-      continue;
-    }
-    const entry: ClueEntry = {
+    const bindings = slot.clueBindings ?? [{
       arrowR: slot.r,
       arrowC: slot.c,
-      clueR,
-      clueC,
-      cluePos,
-      dir: isRightDir(slot.dir) ? "right" : "down",
-      word,
-      text,
-    };
-
-    if (entry.dir === "right") right.push(entry);
-    else down.push(entry);
+      ...resolveClueCell(grid, slot, dirKeyFromSlot(slot)),
+    }];
+    const dir = isRightDir(slot.dir) ? "right" : "down";
+    const entries = dir === "right" ? right : down;
+    for (const { arrowR, arrowC, clueR, clueC, cluePos } of bindings) {
+      if (grid.data[clueR]?.[clueC] !== "#") continue;
+      entries.push({ arrowR, arrowC, clueR, clueC, cluePos, dir, word, text });
+    }
   }
 
   return { down, right };
@@ -729,15 +746,21 @@ export function buildClueLayouts(
   if (!hasArrowCells(grid)) return [];
   const expand02Area = typeof options.expand02Area === "boolean" ? options.expand02Area : is02AreaExpansionEnabled();
   const anchorFromSlotIdsWhenNoDefinitions = options.anchorFromSlotIdsWhenNoDefinitions === true;
+  const taggedAreas = grid.photoAreas?.length ? grid.photoAreas : undefined;
+  const taggedPhotos = taggedAreas ? findTaggedPhotoOwners(grid, slots, taggedAreas) : [];
+  const taggedPhotoByAnchor = new Map(taggedPhotos.map((photo) => [`${photo.row},${photo.col}`, photo]));
+  const inferLegacyAreas = expand02Area && !taggedAreas;
 
   const slotIdByArrow = new Map<string, number>();
-  const slotById = new Map<number, { r: number; c: number }>();
   for (const slot of slots) {
-    slotIdByArrow.set(`${slot.r},${slot.c}:${slotDirName(slot)}`, slot.id);
-    slotById.set(slot.id, { r: slot.r, c: slot.c });
+    const dir = isRightDir(slot.dir) ? "right" : "down";
+    for (const { arrowR, arrowC } of slot.clueBindings ?? [{ arrowR: slot.r, arrowC: slot.c }]) {
+      slotIdByArrow.set(`${arrowR},${arrowC}:${dir}`, slot.id);
+    }
   }
 
   const clues = buildClueEntries(grid, slots, solved, definitions);
+  const arrowByClueAndSlot = new Map<string, { r: number; c: number }>();
   const groupByKey = new Map<
     string,
     {
@@ -753,6 +776,7 @@ export function buildClueLayouts(
     const slotId = slotIdByArrow.get(`${clue.arrowR},${clue.arrowC}:${clue.dir}`);
     if (slotId === undefined) continue;
     const key = `${clue.clueR},${clue.clueC}`;
+    arrowByClueAndSlot.set(`${key}:${slotId}`, { r: clue.arrowR, c: clue.arrowC });
     const group = groupByKey.get(key) ?? {
       row: clue.clueR,
       col: clue.clueC,
@@ -769,7 +793,7 @@ export function buildClueLayouts(
     groupByKey.set(key, group);
   }
 
-  const { cellsByComponent, componentByCellKey } = expand02Area
+  const { cellsByComponent, componentByCellKey } = inferLegacyAreas
     ? build02HashComponents(grid)
     : { cellsByComponent: [], componentByCellKey: new Map<string, number>() };
   const clueCellsByComponent = new Map<
@@ -804,6 +828,21 @@ export function buildClueLayouts(
       .filter(Boolean)
       .join(" / ");
 
+    const taggedPhoto = taggedPhotoByAnchor.get(key);
+    if (taggedPhoto) {
+      const { row, col, width, height } = taggedPhoto.area;
+      layouts.push({
+        key,
+        row: group.row,
+        col: group.col,
+        slotIds: sortedSlotIds,
+        definitionSlotIds: [taggedPhoto.slotId],
+        areaCells: Array.from({ length: width * height }, (_, index) => [row + Math.floor(index / width), col + index % width]),
+        text,
+      });
+      continue;
+    }
+
     let areaCells: Array<[number, number]> = [[group.row, group.col]];
     let clusterCells: Array<[number, number]> | undefined;
     const componentId = componentByCellKey.get(key);
@@ -832,7 +871,7 @@ export function buildClueLayouts(
             group.definitionSlotIds,
             componentContext,
             clueCells,
-            slotById,
+            arrowByClueAndSlot,
             "cluster",
           );
           cachedClusterArea = resolvedCluster && resolvedCluster.length >= 4 ? resolvedCluster : null;
@@ -878,7 +917,7 @@ export function buildClueLayouts(
                 anchorDefinitionSlotIds,
                 componentContext,
                 clueCellsForCandidate,
-                slotById,
+                arrowByClueAndSlot,
                 "anchor",
               );
               if (!candidateArea || candidateArea.length < 4) continue;
@@ -960,7 +999,7 @@ export function buildClueLayouts(
             anchorDefinitionSlotIds,
             componentContext,
             clueCells,
-            slotById,
+            arrowByClueAndSlot,
             "anchor",
           );
           if (expandedArea && expandedArea.length >= 4) {
@@ -1048,13 +1087,14 @@ export function buildClueLayouts(
     });
   }
 
-  if (expand02Area) {
+  if (inferLegacyAreas) {
     assignUnambiguousSquarePhotoAreas(grid, layouts, 4);
     assignUnambiguousSquarePhotoAreas(grid, layouts, 3);
   }
   if (expand02Area && options.expandPairedClues !== false) {
-    const photoBounds = buildPhotoAreaBoundsBySlotId(grid, slots, grid.data, new Map());
-    assignPairedClueAreas(grid, layouts, photoBounds.values());
+    const photoBounds = taggedAreas?.map(photoBoundsFromArea)
+      ?? buildPhotoAreaBoundsBySlotId(grid, slots, grid.data, new Map()).values();
+    assignPairedClueAreas(grid, layouts, photoBounds);
   }
   layouts.sort((a, b) => a.row - b.row || a.col - b.col);
   return layouts;
@@ -1069,6 +1109,11 @@ export function buildPhotoAreaBoundsBySlotId(
     anchorFromSlotIdsWhenNoDefinitions?: boolean;
   } = {},
 ): Map<number, PhotoAreaBounds> {
+  if (grid.photoAreas?.length) {
+    const owners = findTaggedPhotoOwners(grid, slots, grid.photoAreas);
+    return new Map(owners.map(({ area, slotId }) => [slotId, photoBoundsFromArea(area)]));
+  }
+
   const layoutOptions = { anchorFromSlotIdsWhenNoDefinitions: true, expandPairedClues: false } as const;
   const geometryRows = grid.data;
   const noDefinitions = new Map<string, string>();
@@ -1096,4 +1141,117 @@ export function buildPhotoAreaBoundsBySlotId(
   }
 
   return photoBoundsBySlotId;
+}
+
+type TemplateCell = [row: number, col: number];
+type TemplatePicture = Pick<GridPhotoArea, "row" | "col" | "width" | "height">;
+type FshTemplateAreas = { cutoutGroups: TemplateCell[][]; pictures: TemplatePicture[]; needsReview: boolean };
+
+function connectedTemplateCells(grid: Grid, eligible: (row: number, col: number) => boolean): TemplateCell[][] {
+  const unseen = new Set<number>();
+  for (let row = 0; row < grid.rows; row += 1) {
+    for (let col = 0; col < grid.cols; col += 1) {
+      if (eligible(row, col)) unseen.add(row * grid.cols + col);
+    }
+  }
+  const groups: TemplateCell[][] = [];
+  for (const seed of unseen) {
+    const cells: TemplateCell[] = [[Math.floor(seed / grid.cols), seed % grid.cols]];
+    unseen.delete(seed);
+    for (const [row, col] of cells) {
+      for (const [nextRow, nextCol] of [[row - 1, col], [row + 1, col], [row, col - 1], [row, col + 1]]) {
+        if (nextRow >= 0 && nextCol >= 0 && nextRow < grid.rows && nextCol < grid.cols &&
+            unseen.delete(nextRow * grid.cols + nextCol)) {
+          cells.push([nextRow, nextCol]);
+        }
+      }
+    }
+    groups.push(cells);
+  }
+  return groups;
+}
+
+function perimeterTemplateCells(grid: Grid, eligible: (row: number, col: number) => boolean): TemplateCell[][] {
+  return connectedTemplateCells(grid, eligible).filter((cells) =>
+    cells.some(([row, col]) => row === 0 || row === grid.rows - 1 || col === 0 || col === grid.cols - 1),
+  );
+}
+
+function inferLegacyScanwordCutouts(grid: Grid, clues: readonly ClueLayout[], pictures: readonly TemplatePicture[]) {
+  const occupied = new Set<number>();
+  const anchors = new Set(clues.map(({ row, col }) => row * grid.cols + col));
+  const clusters = new Set<TemplateCell[]>();
+  for (const { areaCells, clusterCells } of clues) {
+    for (const [row, col] of areaCells) occupied.add(row * grid.cols + col);
+    if (clusterCells) clusters.add(clusterCells);
+  }
+  for (const cells of clusters) {
+    // Legacy clue expansion can attach an empty corner to text cells just outside it.
+    // Keep small ambiguous regions, including 3×3 photo placeholders, reserved.
+    const emptyCorner = cells.length > 9 &&
+      cells.some(([row, col]) => (row === 0 || row === grid.rows - 1) && (col === 0 || col === grid.cols - 1)) &&
+      !cells.some(([row, col]) => anchors.has(row * grid.cols + col));
+    if (!emptyCorner) {
+      for (const [row, col] of cells) occupied.add(row * grid.cols + col);
+    }
+  }
+  for (const picture of pictures) {
+    for (let row = picture.row; row < picture.row + picture.height; row += 1) {
+      for (let col = picture.col; col < picture.col + picture.width; col += 1) occupied.add(row * grid.cols + col);
+    }
+  }
+  // An unclaimed 0x02 edge cell can be leftover clue padding.
+  return perimeterTemplateCells(
+    grid,
+    (row, col) => grid.data[row][col] === "#" && grid.codes[row][col] === 0x02 && !occupied.has(row * grid.cols + col),
+  ).filter((cells) => cells.length > 1);
+}
+
+export function detectFshTemplateAreas(
+  grid: Grid,
+  slotScan?: ReturnType<typeof scanSlotsDetailed>,
+  photoBoundsBySlotId?: ReadonlyMap<number, PhotoAreaBounds>,
+): FshTemplateAreas {
+  if (grid.templateType === "crossword" && grid.templateTypeCode === "0") {
+    return {
+      cutoutGroups: perimeterTemplateCells(grid, (row, col) => grid.codes[row][col] === 0x02),
+      pictures: [],
+      needsReview: false,
+    };
+  }
+  if (grid.templateType !== "scanword") return { cutoutGroups: [], pictures: [], needsReview: false };
+
+  let cutoutGroups = connectedTemplateCells(grid, (row, col) => grid.data[row][col] === "%");
+  if (grid.photoAreas) {
+    const pictures = grid.photoAreas.map(({ row, col, width, height }) => ({ row, col, width, height }));
+    return { cutoutGroups, pictures, needsReview: false };
+  }
+
+  let pictures: TemplatePicture[] = [];
+  try {
+    const { slots, mode } = slotScan ?? scanSlotsDetailed(grid);
+    const definitions = new Map<string, string>();
+    const photoBounds = photoBoundsBySlotId ?? buildPhotoAreaBoundsBySlotId(grid, slots, grid.data, definitions);
+    const distinct = new Map<string, TemplatePicture>();
+    for (const { minRow, minCol, maxRow, maxCol } of photoBounds.values()) {
+      distinct.set(`${minRow},${minCol},${maxRow},${maxCol}`, {
+        row: minRow,
+        col: minCol,
+        width: maxCol - minCol + 1,
+        height: maxRow - minRow + 1,
+      });
+    }
+    pictures = [...distinct.values()];
+    if (cutoutGroups.length) return { cutoutGroups, pictures, needsReview: pictures.length > 0 };
+    if (mode !== "arrow" || !slots.length) {
+      return { cutoutGroups, pictures, needsReview: pictures.length > 0 || grid.data.some((row) => row.includes("#")) };
+    }
+
+    const clues = buildClueLayouts(grid, slots, grid.data, definitions, { anchorFromSlotIdsWhenNoDefinitions: true });
+    cutoutGroups = inferLegacyScanwordCutouts(grid, clues, pictures);
+    return { cutoutGroups, pictures, needsReview: cutoutGroups.length > 0 || pictures.length > 0 };
+  } catch {
+    // Keep the grid editable when a legacy file has an incomplete arrow layout.
+    return { cutoutGroups, pictures, needsReview: true };
+  }
 }

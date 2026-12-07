@@ -2,8 +2,8 @@
 
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { buildNumberedClueCells } from "@megacross/cross-clues";
-import { CLUE_MAP } from "@megacross/cross-format";
+import { buildNumberedClueCells, detectFshTemplateAreas } from "@megacross/cross-clues";
+import { CLUE_MAP, extendedScanwordArrowGlyphs, type Grid } from "@megacross/cross-format";
 import {
   isValidStorageName,
   resolveIssueStorageDirectory,
@@ -35,7 +35,6 @@ import { buildPhotoAreaBoundsBySlotId } from "@/lib/scanwordPhotoClues";
 import { getNumericUserId } from "@/lib/user";
 import { lengthStats, scanSlots, scanSlotsDetailed, validate, validateSlotCoverage } from "@/utils/cross/grid";
 import { parseFshBytes } from "@/utils/cross/parseFsh";
-import type { GridCell } from "@/utils/cross/types";
 
 const editionSchema = z.object({
   name: z.string().trim().min(1).max(255),
@@ -44,6 +43,8 @@ const editionSchema = z.object({
 const issueSchema = z.object({
   editionId: z.number().int().positive(),
   label: z.string().trim().min(1).max(64).refine(isValidStorageName, { message: "INVALID_ISSUE_LABEL" }),
+  createOnly: z.boolean().optional(),
+  filterTemplateId: z.int32().positive().nullable().optional(),
 });
 
 const issueTemplateSchema = z.object({
@@ -579,17 +580,19 @@ async function resolvePreviewArrowBaseDir(): Promise<string> {
 function buildPreviewArrowMarkupForCell(
   assets: Record<number, PreviewArrowAsset>,
   code: number,
-  orig: GridCell,
+  extended: boolean,
 ): string | null {
-  if ([0x01, 0x02, 0x03, 0x04, 0x05, 0x06].includes(code) && orig !== "↓") {
-    return null;
-  }
-  const componentCodes = PREVIEW_DOUBLE_ARROW_COMPONENTS[code] ?? (PREVIEW_SIMPLE_ARROW_CLUE_POS[code] ? [code] : []);
-  if (!componentCodes.length) return null;
+  const components = extended
+    ? extendedScanwordArrowGlyphs(code)
+    : (PREVIEW_DOUBLE_ARROW_COMPONENTS[code] ?? (PREVIEW_SIMPLE_ARROW_CLUE_POS[code] ? [code] : [])).map((code) => ({
+        code,
+        rotate: false,
+      }));
+  if (!components.length) return null;
   const cell = 100;
   const baseSize = 68;
-  const parts = componentCodes
-    .map((arrowCode) => {
+  const parts = components
+    .map(({ code: arrowCode, rotate }) => {
       const asset = assets[arrowCode];
       if (!asset) return "";
       const cluePos = PREVIEW_SIMPLE_ARROW_CLUE_POS[arrowCode] ?? 5;
@@ -601,28 +604,28 @@ function buildPreviewArrowMarkupForCell(
       const scale = Math.min(size / (asset.width || size), size / (asset.height || size));
       const dx = ax + (size - asset.width * scale) * fx;
       const dy = ay + (size - asset.height * scale) * fy;
-      const tx = Math.round(dx * 1_000_000) / 1_000_000;
-      const ty = Math.round(dy * 1_000_000) / 1_000_000;
-      const sc = Math.round(scale * 1_000_000) / 1_000_000;
+      const tx = Math.round((rotate ? cell - dx : dx) * 1_000_000) / 1_000_000;
+      const ty = Math.round((rotate ? cell - dy : dy) * 1_000_000) / 1_000_000;
+      const sc = Math.round((rotate ? -scale : scale) * 1_000_000) / 1_000_000;
       return `<g transform="matrix(${sc} 0 0 ${sc} ${tx} ${ty})">${asset.body}</g>`;
     })
     .filter(Boolean);
   return parts.length ? parts.join("") : null;
 }
 
-async function buildPreviewArrows(grid: {
-  rows: number;
-  cols: number;
-  data: string[];
-  codes: number[][];
-}): Promise<TemplateSetupPreviewArrow[]> {
+async function buildPreviewArrows(grid: Grid): Promise<TemplateSetupPreviewArrow[]> {
   const assets = await loadPreviewArrowAssets();
   const arrows: TemplateSetupPreviewArrow[] = [];
+  const { fsh } = grid;
+  const extendedCodes = fsh?.type === ">" || fsh?.type === "C" ? fsh.arrowCodes : undefined;
   for (let row = 0; row < grid.rows; row += 1) {
     for (let col = 0; col < grid.cols; col += 1) {
-      const code = grid.codes[row]?.[col] ?? 0;
-      const orig = (grid.data[row]?.[col] ?? "*") as GridCell;
-      const markup = buildPreviewArrowMarkupForCell(assets, code, orig);
+      // The same byte can tag a cutout or be the payload of an arrow cell.
+      const cell = grid.data[row][col];
+      if (!extendedCodes && cell !== "↓" && cell !== "→" && cell !== "↘") continue;
+      const code = extendedCodes ? extendedCodes[row][col] : grid.codes[row][col];
+      if (code == null) continue;
+      const markup = buildPreviewArrowMarkupForCell(assets, code, extendedCodes !== undefined);
       if (!markup) continue;
       arrows.push({ row, col, markup });
     }
@@ -880,7 +883,7 @@ export async function createIssueAction(input: z.infer<typeof issueSchema>) {
   const ownerOnly = isScanwordist(user.role);
   const data = issueSchema.parse(input);
 
-  if (ownerOnly) {
+  if (ownerOnly || data.createOnly) {
     const edition = await prisma.edition.findFirst({
       where: { id: data.editionId, deletedAt: null },
       select: { id: true },
@@ -911,7 +914,9 @@ export async function createIssueAction(input: z.infer<typeof issueSchema>) {
       select: { id: true, createdBy: true, deletedAt: true, hidden: true },
     });
   const selectExistingIssue = async (existingIssue: NonNullable<Awaited<ReturnType<typeof findExistingIssue>>>) => {
-    if (ownerOnly && existingIssue.createdBy !== createdBy) throw actionError("DUPLICATE_ISSUE", 409);
+    if (data.createOnly || (ownerOnly && existingIssue.createdBy !== createdBy)) {
+      throw actionError("DUPLICATE_ISSUE", 409);
+    }
     if (existingIssue.deletedAt || existingIssue.hidden) {
       await prisma.issue.update({
         where: { id: existingIssue.id },
@@ -926,6 +931,14 @@ export async function createIssueAction(input: z.infer<typeof issueSchema>) {
   const existingIssue = await findExistingIssue();
   if (existingIssue) return selectExistingIssue(existingIssue);
 
+  const filterTemplate =
+    data.filterTemplateId == null
+      ? null
+      : await prisma.dictionaryFilterTemplate.findFirst({
+          where: { id: data.filterTemplateId, is_deleted: false },
+          select: { id: true },
+        });
+
   try {
     const created = await prisma.issue.create({
       data: {
@@ -933,6 +946,7 @@ export async function createIssueAction(input: z.infer<typeof issueSchema>) {
         issueNumberId: issueNumber.id,
         createdBy,
         storageById: true,
+        ...(filterTemplate && { filterTemplateId: filterTemplate.id }),
       },
       select: { id: true },
     });
@@ -1264,11 +1278,13 @@ export async function getScanwordTemplateSetupPreviewAction(
     const slotScan = scanSlotsDetailed(grid);
     const numberedClueCells = buildNumberedClueCells(grid, slotScan.slots);
     const photoAreaBoundsBySlotId = buildPhotoAreaBoundsBySlotId(grid, slotScan.slots, grid.data, new Map());
-    const slots: TemplateSetupPreviewSlot[] = slotScan.slots.map((slot) => ({
+    const { cutoutGroups } = detectFshTemplateAreas(grid, slotScan, photoAreaBoundsBySlotId);
+    const slots: TemplateSetupPreviewSlot[] = slotScan.slots.map((slot, index) => ({
       slotId: slot.id,
       r: slot.r,
       c: slot.c,
       dir: slot.dir.dr === 0 ? "right" : "down",
+      ...(slotScan.starts[index]?.reversed && { reversed: true }),
       len: slot.len,
       cells: slot.cells,
       startNumber: slotScan.startNumberBySlotId.get(slot.id) ?? null,
@@ -1283,6 +1299,7 @@ export async function getScanwordTemplateSetupPreviewAction(
       sourceName: file.name,
       order,
       grid,
+      cutoutCells: cutoutGroups.flat(),
       slots,
       startPositions: slotScan.starts,
       cells: buildPreviewCells(slots),

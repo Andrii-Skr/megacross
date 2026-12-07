@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getScanwordUploadSnapshotAction } from "@/app/actions/scanwords";
+import { getScanwordTemplateSetupPreviewAction, getScanwordUploadSnapshotAction } from "@/app/actions/scanwords";
 import { buildFsh } from "@/utils/cross/parseFsh";
 import { setAuthed } from "../mocks";
 
@@ -71,6 +71,75 @@ describe("legacy scanword upload snapshots", () => {
         create: expect.objectContaining({ fileCount: 2, files: snapshot?.files }),
       }),
     );
+  });
+
+  it("includes legacy cutout coordinates in the setup preview with the original grid and photo slot", async () => {
+    const fixture = await readFile(
+      path.resolve("../cross/server/scripts/fixtures/anchorless-edge-clusters/18-2026.fsh"),
+    );
+    await writeFile(path.join(directory, "18.fsh"), fixture);
+
+    const preview = await getScanwordTemplateSetupPreviewAction({ issueId: "42" });
+    const template = preview?.templates[0];
+
+    expect(template?.cutoutCells).toEqual(Array.from({ length: 6 }, (_, col) => [14, col + 5]));
+    expect(template?.grid.data[14].slice(5, 11)).toBe("######");
+    expect(template?.slots.filter((slot) => slot.isPhotoDefinition)).toHaveLength(1);
+    expect(template?.arrows.length).toBeGreaterThan(0);
+    for (const { row, col } of template?.arrows ?? []) {
+      expect(template?.grid.data[row][col]).toMatch(/^[↓→↘]$/u);
+    }
+  });
+
+  it("renders an SXY arrow without confusing its payload with the identical cutout tag", async () => {
+    const fixture = buildFsh({
+      rows: 4,
+      cols: 4,
+      data: ["%###", "####", "##↘*", "##*#"],
+      codes: [
+        [0x25, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0x25, 0],
+        [0, 0, 0, 0],
+      ],
+      marker: "",
+    });
+    await writeFile(path.join(directory, "10.fsh"), fixture);
+
+    const preview = await getScanwordTemplateSetupPreviewAction({ issueId: "42" });
+    const template = preview?.templates[0];
+
+    expect(template?.cutoutCells).toContainEqual([0, 0]);
+    expect(template?.grid.codes[0][0]).toBe(0x25);
+    expect(template?.grid.codes[2][2]).toBe(0x25);
+    expect(template?.arrows.map(({ row, col }) => [row, col])).toEqual([[2, 2]]);
+    expect(template?.arrows[0].markup).toContain("<g");
+  });
+
+  it.each([">", "C"] as const)("renders forward and mirrored preview arrows for FSH type %s", async (type) => {
+    const fixture = buildFsh({
+      rows: 3,
+      cols: 5,
+      data: ["#####", "#→*→#", "#####"],
+      codes: [
+        [0, 0, 0, 0, 0],
+        [0, 0x18, 0, 0x98, 0],
+        [0, 0, 0, 0, 0],
+      ],
+      marker: "",
+      templateTypeCode: type,
+    });
+    await writeFile(path.join(directory, "10.fsh"), fixture);
+
+    const preview = await getScanwordTemplateSetupPreviewAction({ issueId: "42" });
+    const arrows = preview?.templates[0].arrows;
+
+    expect(arrows?.map(({ row, col }) => [row, col])).toEqual([
+      [1, 1],
+      [1, 3],
+    ]);
+    expect(arrows?.[0].markup).toMatch(/matrix\([\d.]+ 0 0 [\d.]+ /u);
+    expect(arrows?.[1].markup).toMatch(/matrix\(-[\d.]+ 0 0 -[\d.]+ /u);
   });
 
   it("preserves setup when recovering an empty snapshot", async () => {
