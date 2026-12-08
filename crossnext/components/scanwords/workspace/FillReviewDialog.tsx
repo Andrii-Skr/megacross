@@ -53,6 +53,7 @@ import type {
   TemplateSetupPayload,
   WordImageOption,
 } from "./model";
+import { PhotoImageSizeHint } from "./PhotoImageSizeHint";
 import {
   getPairedDefinitionMaxLength,
   isPreferredPairedDefinition,
@@ -1905,6 +1906,7 @@ export function FillReviewDialog({
       ? rowImageCollectionUrl(row.wordId, imageScope === "definition" ? row.opredId : null)
       : null;
     const photoAreaSize = getPhotoAreaSize(slot.photoAreaBounds);
+    const imageUploadArea = canManageImages ? photoAreaSize : null;
     const imageError = imageErrorByRowKey[rowKey] ?? null;
     const imageBusy = imageBusyRowKey != null;
     const fileInputId = `${rowKey}-image-upload`;
@@ -2428,18 +2430,25 @@ export function FillReviewDialog({
                 </output>
               )}
               {!compact && isEffectivePhotoDefinition(template, slot) && (
-                <div className="rounded-md border border-sky-500/25 bg-sky-500/5 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="text-xs text-muted-foreground">
-                      {photoAreaSize
-                        ? t("scanwordsReviewImageArea", {
-                            width: photoAreaSize.width,
-                            height: photoAreaSize.height,
-                          })
-                        : t("scanwordsReviewImageAreaUnknown")}
+                <div className="rounded-md border bg-muted/20 p-3">
+                  {imageUploadArea ? (
+                    <div className="mb-3">
+                      <PhotoImageSizeHint area={imageUploadArea} />
                     </div>
+                  ) : null}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    {imageUploadArea ? null : (
+                      <div className="text-xs text-muted-foreground">
+                        {photoAreaSize
+                          ? t("scanwordsReviewImageArea", {
+                              width: photoAreaSize.width,
+                              height: photoAreaSize.height,
+                            })
+                          : t("scanwordsReviewImageAreaUnknown")}
+                      </div>
+                    )}
                     {canManageImages && (
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="ml-auto flex flex-wrap items-center gap-2">
                         {row.wordId && row.opredId && (
                           <Select
                             value={imageScope}

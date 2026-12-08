@@ -10,10 +10,21 @@ const { virtuosoScrollToIndexMock } = vi.hoisted(() => ({
   virtuosoScrollToIndexMock: vi.fn(),
 }));
 
-vi.mock("next-intl", () => ({
-  useTranslations: () => (key: string, values?: { number?: number }) =>
-    key === "scanwordsNumberedClueReviewLabel" ? `Clue ${values?.number}` : key,
-}));
+vi.mock("next-intl", async (importOriginal) => {
+  const { createTranslator } = await importOriginal<typeof import("next-intl")>();
+  const { default: messages } = await import("@/messages/ru.json");
+  const translate = createTranslator({ locale: "ru", messages });
+
+  return {
+    useTranslations: () => (key: string, values?: Record<string, string | number>) => {
+      if (key === "scanwordsNumberedClueReviewLabel") return `Clue ${values?.number}`;
+      if (key === "scanwordsTemplateSetupImageRequirements" || key === "scanwordsTemplateSetupImageRecommended") {
+        return translate(key, values);
+      }
+      return key;
+    },
+  };
+});
 
 vi.mock("react-virtuoso", () => ({
   Virtuoso: ({
@@ -709,6 +720,8 @@ describe("FillReviewDialog", () => {
 
     await waitFor(() => expect(screen.getByText("Кот")).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "scanwordsReviewImageUpload" })).toBeInTheDocument();
+    expect(screen.getByText("Область картинки: 2×1 клетки. Допуск пропорций: ±8%.")).toBeInTheDocument();
+    expect(screen.getByText("Рекомендуемые разрешения: 500×250, 700×350, 1000×500.")).toBeInTheDocument();
     expect(screen.getByText("scanwordsReviewImageChoose")).toBeInTheDocument();
     expect(screen.getAllByAltText("cat.png")).toHaveLength(2);
   });
@@ -1018,6 +1031,7 @@ describe("FillReviewDialog", () => {
 
     await waitFor(() => expect(screen.getByText("Кот")).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "scanwordsReviewImageUpload" })).toBeInTheDocument();
+    expect(screen.getByText("Рекомендуемые разрешения: 500×500, 700×700, 1000×1000.")).toBeInTheDocument();
     expect(screen.getByText("scanwordsReviewImageChoose")).toBeInTheDocument();
     expect(screen.getAllByAltText("cat.png")).toHaveLength(2);
     expect(screen.queryByAltText("portrait.jpg")).not.toBeInTheDocument();

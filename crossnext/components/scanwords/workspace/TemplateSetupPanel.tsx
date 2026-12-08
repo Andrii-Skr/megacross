@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  buildPhotoImageResolutionRecommendations,
-  getPhotoAreaSize,
-  isPhotoImageRatioAllowed,
-  type NumberedClueSetup,
-  PHOTO_IMAGE_RATIO_TOLERANCE,
-} from "@megacross/cross-clues";
+import { getPhotoAreaSize, isPhotoImageRatioAllowed, type NumberedClueSetup } from "@megacross/cross-clues";
 import { ChevronLeft, ChevronRight, KeyRound, Loader2, Radar, Trash2 } from "lucide-react";
 import Image from "next/image";
 import { useTranslations } from "next-intl";
@@ -35,6 +29,7 @@ import type {
   WordImageOption,
 } from "./model";
 import { NumberedClueFields } from "./NumberedClueFields";
+import { PhotoImageSizeHint } from "./PhotoImageSizeHint";
 import { formatWordImageUploadError, type WordImageUploadErrorPayload } from "./wordImageUploadError";
 
 type DictionaryWordCandidate = {
@@ -456,10 +451,6 @@ export function TemplateSetupPanel({
   const editingSelectedImageId = editingFixedSlot?.imageId ?? null;
   const editingPhotoAreaBounds = editingSlot?.photoAreaBounds ?? null;
   const editingPhotoAreaSize = useMemo(() => getPhotoAreaSize(editingPhotoAreaBounds), [editingPhotoAreaBounds]);
-  const editingImageResolutionRecommendations = useMemo(
-    () => (editingPhotoAreaSize ? buildPhotoImageResolutionRecommendations(editingPhotoAreaSize) : []),
-    [editingPhotoAreaSize],
-  );
   const compatibleModalImageIds = useMemo(() => {
     if (!editingPhotoAreaSize) return new Set<string>();
     return new Set(
@@ -1196,24 +1187,7 @@ export function TemplateSetupPanel({
 
                 {editingIsPhotoDefinition && (
                   <div className="grid gap-3 rounded-md border bg-muted/20 p-3">
-                    {editingPhotoAreaSize && (
-                      <div className="grid gap-1 rounded-md border border-sky-500/25 bg-sky-500/5 p-2 text-xs">
-                        <div>
-                          {t("scanwordsTemplateSetupImageRequirements", {
-                            width: editingPhotoAreaSize.width,
-                            height: editingPhotoAreaSize.height,
-                            tolerance: PHOTO_IMAGE_RATIO_TOLERANCE * 100,
-                          })}
-                        </div>
-                        <div className="text-muted-foreground">
-                          {t("scanwordsTemplateSetupImageRecommended", {
-                            resolutions: editingImageResolutionRecommendations
-                              .map((size) => `${size.width}×${size.height}`)
-                              .join(", "),
-                          })}
-                        </div>
-                      </div>
-                    )}
+                    {editingPhotoAreaSize ? <PhotoImageSizeHint area={editingPhotoAreaSize} /> : null}
                     <div className="flex items-center justify-between gap-3">
                       <div>
                         <div className="text-sm font-medium">{t("scanwordsTemplateSetupImageSectionTitle")}</div>
