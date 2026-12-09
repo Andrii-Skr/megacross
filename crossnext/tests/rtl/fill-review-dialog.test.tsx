@@ -1415,24 +1415,25 @@ describe("FillReviewDialog", () => {
     expect(successToast).toHaveBeenCalledWith("scanwordsReviewTemplateWordsCopied");
   });
 
-  it("sorts the all-rows list by template number together with the selected text field", async () => {
+  it("sorts the all-rows list by template number alone or together with a selected text field", async () => {
     const user = userEvent.setup();
     const payload = makeProofreadingSortPayload();
-    const source = payload.templates[0];
+    const [source, lowestNumberTemplate] = payload.templates;
+    const makeSlot = (slotId: number, word: string, definition: string) => ({
+      ...source.slots[0],
+      slotId,
+      word,
+      definition,
+      definitionOptions: [{ opredId: null, text: definition, difficulty: null }],
+    });
+    lowestNumberTemplate.slots = [makeSlot(1, "КИТ", "К"), makeSlot(2, "БОР", "Я"), makeSlot(3, "ЯРК", "А")];
     payload.templates.push({
       ...source,
       key: "tpl-10",
       name: "10",
       sourceName: "10.fsh",
       order: 2,
-      slots: [
-        {
-          ...source.slots[0],
-          word: "ЛЕС",
-          definition: "0",
-          definitionOptions: [{ opredId: null, text: "0", difficulty: null }],
-        },
-      ],
+      slots: [makeSlot(1, "ЛЕС", "0"), makeSlot(2, "ЭХО", "Ю")],
     });
 
     render(
@@ -1463,24 +1464,30 @@ describe("FillReviewDialog", () => {
     expect(numberSort).toHaveTextContent(/^scanwordsReviewTemplateNumber$/u);
     expectFirstWord("АИР");
 
+    await user.click(definitionSort);
+    expectFirstWord("ЛЕС");
     await user.click(numberSort);
-    expectFirstWord("БОР");
-    await user.click(definitionSort);
-    expectFirstWord("ЯРК");
-    await user.click(definitionSort);
-    expectFirstWord("БОР");
+    expectFirstWord("КИТ");
 
     await user.click(wordSort);
     expectFirstWord("БОР");
     await user.click(wordSort);
     expectFirstWord("ЯРК");
+    await user.click(wordSort);
+    expectFirstWord("КИТ");
 
-    await user.click(numberSort);
-    expectFirstWord("ЛЕС");
-    await user.click(numberSort);
+    await user.click(definitionSort);
     expectFirstWord("ЯРК");
     await user.click(definitionSort);
+    expectFirstWord("БОР");
+    await user.click(numberSort);
+    expectFirstWord("ЭХО");
+    await user.click(definitionSort);
     expectFirstWord("ЛЕС");
+    await user.click(numberSort);
+    expectFirstWord("ЛЕС");
+    await user.click(wordSort);
+    expectFirstWord("АИР");
   });
 
   it("groups proofreading rows by template number without changing the default order", async () => {

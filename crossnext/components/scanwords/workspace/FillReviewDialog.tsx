@@ -152,6 +152,8 @@ type FillReviewDialogProps = {
 type ReviewListTab = "byTemplate" | "all" | "proofreading";
 type ReviewListSortField = "word" | "definition";
 type ReviewListSortDirection = "asc" | "desc";
+type ReviewListTextSort = { field: ReviewListSortField; direction: ReviewListSortDirection };
+type ReviewListTemplateSort = { direction: ReviewListSortDirection; thenBy: ReviewListTextSort | null };
 
 const TEMPLATE_SORT_LABELS = {
   slot: "scanwordsReviewSlot",
@@ -654,11 +656,8 @@ export function FillReviewDialog({
     field: TemplateSortField;
     direction: ReviewListSortDirection;
   } | null>(null);
-  const [allRowsSortField, setAllRowsSortField] = useState<ReviewListSortField>("word");
-  const [allRowsSortDirection, setAllRowsSortDirection] = useState<ReviewListSortDirection>("asc");
-  const [allRowsTemplateSortDirection, setAllRowsTemplateSortDirection] = useState<ReviewListSortDirection | null>(
-    null,
-  );
+  const [allRowsTextSort, setAllRowsTextSort] = useState<ReviewListTextSort>({ field: "word", direction: "asc" });
+  const [allRowsTemplateSort, setAllRowsTemplateSort] = useState<ReviewListTemplateSort | null>(null);
   const [proofreadingGroupByTemplate, setProofreadingGroupByTemplate] = useState(false);
   const [allRowsSearchQuery, setAllRowsSearchQuery] = useState("");
   const [allRowsShowDuplicatesOnly, setAllRowsShowDuplicatesOnly] = useState(false);
@@ -1334,6 +1333,8 @@ export function FillReviewDialog({
       return byText || a.slotId - b.slotId;
     });
   }, [selectedSlotById, selectedTemplate, templateSort, validation.rowMessages]);
+  const activeTextSort = reviewTab === "all" && allRowsTemplateSort ? allRowsTemplateSort.thenBy : allRowsTextSort;
+  const allRowsTemplateSortDirection = allRowsTemplateSort?.direction ?? null;
   const allTemplateRows = useMemo(() => {
     if (reviewTab === "byTemplate") return [];
 
@@ -1348,7 +1349,7 @@ export function FillReviewDialog({
       }
     }
 
-    const direction = allRowsSortDirection === "asc" ? 1 : -1;
+    const direction = activeTextSort?.direction === "desc" ? -1 : 1;
     const templateSortDirection =
       reviewTab === "all" ? allRowsTemplateSortDirection : proofreadingGroupByTemplate ? "asc" : null;
     const templateDirection = templateSortDirection === "desc" ? -1 : 1;
@@ -1362,19 +1363,20 @@ export function FillReviewDialog({
           (templateNumberByKey.get(a.template.key) ?? 0) - (templateNumberByKey.get(b.template.key) ?? 0);
         if (templateNumberCmp !== 0) return templateNumberCmp * templateDirection;
       }
+      if (!activeTextSort) return 0;
 
       const aWord = normalizeWordInput(a.row.word);
       const bWord = normalizeWordInput(b.row.word);
       const aDefinition = String(a.slot.numberedClue ?? a.row.manualNumberedClue ?? getReviewDefinition(a.row));
       const bDefinition = String(b.slot.numberedClue ?? b.row.manualNumberedClue ?? getReviewDefinition(b.row));
 
-      const primaryA = allRowsSortField === "word" ? aWord : aDefinition;
-      const primaryB = allRowsSortField === "word" ? bWord : bDefinition;
+      const primaryA = activeTextSort.field === "word" ? aWord : aDefinition;
+      const primaryB = activeTextSort.field === "word" ? bWord : bDefinition;
       const primaryCmp = collator.compare(primaryA, primaryB);
       if (primaryCmp !== 0) return primaryCmp * direction;
 
-      const secondaryA = allRowsSortField === "word" ? aDefinition : aWord;
-      const secondaryB = allRowsSortField === "word" ? bDefinition : bWord;
+      const secondaryA = activeTextSort.field === "word" ? aDefinition : aWord;
+      const secondaryB = activeTextSort.field === "word" ? bDefinition : bWord;
       const secondaryCmp = collator.compare(secondaryA, secondaryB);
       if (secondaryCmp !== 0) return secondaryCmp * direction;
 
@@ -1384,8 +1386,7 @@ export function FillReviewDialog({
 
     return rows;
   }, [
-    allRowsSortDirection,
-    allRowsSortField,
+    activeTextSort,
     allRowsTemplateSortDirection,
     proofreadingGroupByTemplate,
     reviewTab,
@@ -1493,21 +1494,24 @@ export function FillReviewDialog({
       behavior: "smooth",
     });
   }, [filteredAllTemplateRows, visibleBookmarkedRowIndexes]);
-  const toggleAllRowsSort = useCallback(
-    (field: ReviewListSortField) => {
-      if (allRowsSortField === field) {
-        setAllRowsSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
-        return;
-      }
-      setAllRowsSortField(field);
-      setAllRowsSortDirection("asc");
-    },
-    [allRowsSortField],
-  );
+  function toggleAllRowsSort(field: ReviewListSortField) {
+    if (reviewTab === "all" && allRowsTemplateSort) {
+      setAllRowsTemplateSort((previous) => {
+        if (!previous) return previous;
+        if (previous.thenBy?.field !== field) return { ...previous, thenBy: { field, direction: "asc" } };
+        return { ...previous, thenBy: previous.thenBy.direction === "asc" ? { field, direction: "desc" } : null };
+      });
+      return;
+    }
+    setAllRowsTextSort((previous) => ({
+      field,
+      direction: previous.field === field && previous.direction === "asc" ? "desc" : "asc",
+    }));
+  }
   function toggleAllRowsTemplateSort() {
-    setAllRowsTemplateSortDirection((direction) => {
-      if (direction === null) return "asc";
-      return direction === "asc" ? "desc" : null;
+    setAllRowsTemplateSort((previous) => {
+      if (!previous) return { direction: "asc", thenBy: null };
+      return previous.direction === "asc" ? { ...previous, direction: "desc" } : null;
     });
   }
   const AllRowsTemplateSortIcon =
@@ -3228,10 +3232,11 @@ export function FillReviewDialog({
                                     )}
                                     onClick={() => toggleAllRowsSort("word")}
                                     disabled={reviewLoading || finalizing || submitting}
+                                    aria-pressed={activeTextSort?.field === "word"}
                                   >
                                     <span>{t("word")}</span>
-                                    {allRowsSortField === "word" ? (
-                                      allRowsSortDirection === "asc" ? (
+                                    {activeTextSort?.field === "word" ? (
+                                      activeTextSort.direction === "asc" ? (
                                         <ArrowUp className="size-3" aria-hidden />
                                       ) : (
                                         <ArrowDown className="size-3" aria-hidden />
@@ -3254,10 +3259,11 @@ export function FillReviewDialog({
                                   className="h-auto gap-1 p-0 text-xs font-medium hover:bg-transparent hover:text-foreground"
                                   onClick={() => toggleAllRowsSort("definition")}
                                   disabled={reviewLoading || finalizing || submitting}
+                                  aria-pressed={activeTextSort?.field === "definition"}
                                 >
                                   <span>{t("definition")}</span>
-                                  {allRowsSortField === "definition" ? (
-                                    allRowsSortDirection === "asc" ? (
+                                  {activeTextSort?.field === "definition" ? (
+                                    activeTextSort.direction === "asc" ? (
                                       <ArrowUp className="size-3" aria-hidden />
                                     ) : (
                                       <ArrowDown className="size-3" aria-hidden />
