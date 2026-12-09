@@ -1226,6 +1226,7 @@ describe("FillReviewDialog", () => {
     otherTemplate.order = 1;
     selectedTemplate.order = 0;
     selectedTemplate.slots[0].slotId = 10;
+    selectedTemplate.slots[0].numberedClueEligible = true;
     selectedTemplate.slots.reverse();
 
     render(
@@ -1277,7 +1278,7 @@ describe("FillReviewDialog", () => {
     await user.hover(copy);
     expect(await screen.findByRole("tooltip", { name: "scanwordsReviewCopyTemplateWords" })).toBeInTheDocument();
     await user.click(copy);
-    expect(await navigator.clipboard.readText()).toBe("БОР\nЯРК");
+    expect(await navigator.clipboard.readText()).toBe("БОР\r\n**ЯРК**");
 
     await user.click(slot);
     expect(getSlotOrder()).toEqual(["10", "2"]);
@@ -1332,7 +1333,7 @@ describe("FillReviewDialog", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: "scanwordsReviewCopyTemplateWords" }));
-    expect(await navigator.clipboard.readText()).toBe("БОР\nКОТ\nЛИС\nЯРК");
+    expect(await navigator.clipboard.readText()).toBe("БОР\r\nКОТ\r\n**ЛИС**\r\n**ЯРК**");
     const [item] = await navigator.clipboard.read();
     expect(item.types).toEqual(expect.arrayContaining(["text/plain", "text/html"]));
     const html = await item.getType("text/html");
@@ -1342,7 +1343,9 @@ describe("FillReviewDialog", () => {
       reader.onerror = () => reject(reader.error);
       reader.readAsText(html);
     });
-    expect(markup).toBe("<span>БОР</span><br><span>КОТ</span><br><strong>ЛИС</strong><br><strong>ЯРК</strong>");
+    expect(markup).toBe(
+      "<div>БОР</div>\n<div>КОТ</div>\n<div><strong>ЛИС</strong></div>\n<div><strong>ЯРК</strong></div>",
+    );
   });
 
   it.for(["unavailable", "denied"] as const)("copies both formats when clipboard access is %s", async (access, {
@@ -1406,8 +1409,8 @@ describe("FillReviewDialog", () => {
 
     expect(write).toHaveBeenCalledTimes(access === "denied" ? 1 : 0);
     expect(execCommand).toHaveBeenCalledExactlyOnceWith("copy");
-    expect(copied.get("text/plain")).toBe("БОР\nКОТ");
-    expect(copied.get("text/html")).toBe("<span>БОР</span><br><strong>КОТ</strong>");
+    expect(copied.get("text/plain")).toBe("БОР\r\n**КОТ**");
+    expect(copied.get("text/html")).toBe("<div>БОР</div>\n<div><strong>КОТ</strong></div>");
     expect(document.querySelector("textarea")).not.toBeInTheDocument();
     expect(successToast).toHaveBeenCalledWith("scanwordsReviewTemplateWordsCopied");
   });

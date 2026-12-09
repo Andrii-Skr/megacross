@@ -1276,14 +1276,15 @@ export function FillReviewDialog({
       .sort((a, b) => collator.compare(a.word, b.word));
     if (words.length === 0) return;
 
-    const plainText = words.map(({ word }) => word).join("\n");
+    const plainText = words.map(({ word, canUseNumber }) => (canUseNumber ? word : `**${word}**`)).join("\r\n");
     const html = words
       .map(({ word, canUseNumber }) => {
-        const element = document.createElement(canUseNumber ? "span" : "strong");
-        element.textContent = word;
-        return element.outerHTML;
+        const line = document.createElement("div");
+        const content = canUseNumber ? line : line.appendChild(document.createElement("strong"));
+        content.textContent = word;
+        return line.outerHTML;
       })
-      .join("<br>");
+      .join("\n");
     try {
       await writeTemplateWordsToClipboard(trigger, plainText, html);
       toast.success(t("scanwordsReviewTemplateWordsCopied"));
