@@ -10,6 +10,7 @@ import {
   CircleAlert,
   CircleCheckBig,
   CirclePlus,
+  Copy,
   Hash,
   Image,
   Loader2,
@@ -151,6 +152,14 @@ type FillReviewDialogProps = {
 type ReviewListTab = "byTemplate" | "all" | "proofreading";
 type ReviewListSortField = "word" | "definition";
 type ReviewListSortDirection = "asc" | "desc";
+
+const TEMPLATE_SORT_LABELS = {
+  slot: "scanwordsReviewSlot",
+  word: "word",
+  definition: "definition",
+} as const;
+
+type TemplateSortField = keyof typeof TEMPLATE_SORT_LABELS;
 
 type FlatReviewRow = {
   template: FillReviewTemplate;
@@ -359,6 +368,10 @@ async function loadReviewWordImages(wordId: string, signal?: AbortSignal): Promi
 
 function getReviewDefinition(row: EditableSlot): string {
   return row.manualNumberedClue == null ? row.definition.trim() : "";
+}
+
+function canUseNumberedClue(slot: FillReviewSlot, row: EditableSlot): boolean {
+  return slot.numberedClue !== undefined || (slot.numberedClueEligible === true && Boolean(row.wordId));
 }
 
 function ReviewNumberPicker({
@@ -580,6 +593,10 @@ export function FillReviewDialog({
   const canManageImages = canManageReviewImages && (canWriteDictionary || reviewJobId != null);
   const rowErrorIdPrefix = useId();
   const [reviewTab, setReviewTab] = useState<ReviewListTab>("byTemplate");
+  const [templateSort, setTemplateSort] = useState<{
+    field: TemplateSortField;
+    direction: ReviewListSortDirection;
+  } | null>(null);
   const [allRowsSortField, setAllRowsSortField] = useState<ReviewListSortField>("word");
   const [allRowsSortDirection, setAllRowsSortDirection] = useState<ReviewListSortDirection>("asc");
   const [proofreadingGroupByTemplate, setProofreadingGroupByTemplate] = useState(false);
@@ -618,6 +635,7 @@ export function FillReviewDialog({
   const draftStorageKey = useMemo(() => (reviewJobId ? buildReviewDraftStorageKey(reviewJobId) : null), [reviewJobId]);
   const draftStorageDisabledRef = useRef(false);
   const draftRemoteEnabledRef = useRef(false);
+  const prefetchedDraftRef = useRef<{ jobId: string; request: ReturnType<typeof loadServerReviewDraft> } | null>(null);
   const draftPersistTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reviewListRef = useRef<VirtuosoHandle | null>(null);
   const lastNavigatedBookmarkKeyRef = useRef<string | null>(null);
@@ -647,6 +665,11 @@ export function FillReviewDialog({
   );
 
   useEffect(() => {
+    if (!reviewJobId || !loading || reviewData) return;
+    prefetchedDraftRef.current = { jobId: reviewJobId, request: loadServerReviewDraft(reviewJobId) };
+  }, [loading, reviewData, reviewJobId]);
+
+  useEffect(() => {
     let active = true;
     if (!templates.length) {
       setSelectedTemplateKey(null);
@@ -669,8 +692,12 @@ export function FillReviewDialog({
       let persistedServerDraft: Map<string, Map<number, PersistedReviewRow>> | null = null;
 
       if (reviewJobId) {
-        const remoteDraft = await loadServerReviewDraft(reviewJobId);
+        const prefetched = prefetchedDraftRef.current;
+        const remoteDraft = await (prefetched?.jobId === reviewJobId
+          ? prefetched.request
+          : loadServerReviewDraft(reviewJobId));
         if (!active) return;
+        if (prefetchedDraftRef.current === prefetched) prefetchedDraftRef.current = null;
         draftRemoteEnabledRef.current = remoteDraft.available;
         persistedServerDraft = remoteDraft.rows;
       }
@@ -703,12 +730,16 @@ export function FillReviewDialog({
       const hydrateImageRequests: Array<Promise<void>> = [];
       const requestsByWord = new Map<string, Promise<WordImageOption[] | null>>();
       for (const template of templates) {
-        const serverSlotById = new Map(template.slots.map((slot) => [slot.slotId, slot]));
+        const photoSlotById = new Map(
+          template.slots
+            .filter((slot) => isEffectivePhotoDefinition(template, slot))
+            .map((slot) => [slot.slotId, slot]),
+        );
         for (const row of initial[template.key] ?? []) {
-          const serverSlot = serverSlotById.get(row.slotId);
-          if (!row.wordId) continue;
+          const serverSlot = photoSlotById.get(row.slotId);
+          if (!serverSlot || !row.wordId) continue;
           const needsImages =
-            row.wordId !== (serverSlot?.wordId ?? null) ||
+            row.wordId !== serverSlot.wordId ||
             (row.selectedImageId != null && !row.availableImages.some((image) => image.id === row.selectedImageId));
           if (!needsImages) continue;
           const wordId = row.wordId;
@@ -830,6 +861,7 @@ export function FillReviewDialog({
 
   const selectedTemplate = selectedTemplateKey ? (templateByKey.get(selectedTemplateKey) ?? null) : null;
   const selectedSlots = selectedTemplate ? (slotsByTemplate[selectedTemplate.key] ?? []) : [];
+
   const wordCreateConstraint = useMemo(
     () =>
       wordCreateTarget
@@ -973,7 +1005,7 @@ export function FillReviewDialog({
         const rowRef = [{ templateKey: template.key, slotId: slot.slotId }];
 
         if (number != null) {
-          if (slot.numberedClue === undefined && (!slot.numberedClueEligible || !current.wordId)) {
+          if (!canUseNumberedClue(slot, current)) {
             push(t("scanwordsReviewInvalidNumberedClue", { template: template.name, slot: slot.slotId }), rowRef);
           }
           const previousSlot = slotByNumber.get(number);
@@ -1016,7 +1048,7 @@ export function FillReviewDialog({
           }
         }
 
-        const mask = buildMask(template, slot);
+        const mask = buildSlotIntersectionMask(slot, rowById);
         if (word.length === slot.len && mask.length === slot.len) {
           for (let i = 0; i < mask.length; i += 1) {
             const fixed = mask[i];
@@ -1151,15 +1183,7 @@ export function FillReviewDialog({
       rowMessages,
       templateMessages,
     };
-  }, [
-    buildMask,
-    definitionLimits.maxPerCell,
-    definitionLimits.maxPerHalfCell,
-    slotsByTemplate,
-    t,
-    templateNeighbors,
-    templates,
-  ]);
+  }, [definitionLimits.maxPerCell, definitionLimits.maxPerHalfCell, slotsByTemplate, t, templateNeighbors, templates]);
 
   const validationMessagesForCurrentView = useMemo(() => {
     if (reviewTab !== "byTemplate") return validation.messages;
@@ -1182,6 +1206,44 @@ export function FillReviewDialog({
     for (const row of selectedSlots) byId.set(row.slotId, row);
     return byId;
   }, [selectedSlots]);
+
+  async function copyTemplateWords() {
+    if (!selectedTemplate) return;
+    const collator = new Intl.Collator(toSupportedLanguage(selectedTemplate.language), { sensitivity: "base" });
+    const words = selectedTemplate.slots
+      .flatMap((slot) => {
+        const row = selectedSlotById.get(slot.slotId);
+        const word = row?.word.trim();
+        return row && word ? [{ word, canUseNumber: canUseNumberedClue(slot, row) }] : [];
+      })
+      .sort((a, b) => collator.compare(a.word, b.word));
+    if (words.length === 0) return;
+
+    const plainText = words.map(({ word }) => word).join("\n");
+    try {
+      const clipboard = navigator.clipboard;
+      if (typeof ClipboardItem === "function" && typeof clipboard.write === "function") {
+        const html = words
+          .map(({ word, canUseNumber }) => {
+            const element = document.createElement(canUseNumber ? "span" : "strong");
+            element.textContent = word;
+            return element.outerHTML;
+          })
+          .join("<br>");
+        const item = new ClipboardItem({
+          "text/plain": new Blob([plainText], { type: "text/plain" }),
+          "text/html": new Blob([html], { type: "text/html" }),
+        });
+        await clipboard.write([item]).catch(() => clipboard.writeText(plainText));
+      } else {
+        await clipboard.writeText(plainText);
+      }
+      toast.success(t("scanwordsReviewTemplateWordsCopied"));
+    } catch {
+      toast.error(t("scanwordsReviewTemplateWordsCopyError"));
+    }
+  }
+
   const selectedSlotByNumber = useMemo(() => {
     const byNumber = new Map<number, number>();
     for (const slot of selectedTemplate?.slots ?? []) {
@@ -1193,21 +1255,35 @@ export function FillReviewDialog({
   const selectedTemplateSlots = useMemo(() => {
     if (!selectedTemplate) return [];
     const ordered = [...selectedTemplate.slots];
-    const orderBySlotId = new Map<number, number>(ordered.map((slot, index) => [slot.slotId, index]));
-    ordered.sort((a, b) => {
-      const keyA = keyForRow(selectedTemplate.key, a.slotId);
-      const keyB = keyForRow(selectedTemplate.key, b.slotId);
-      const errorsA = validation.rowMessages.get(keyA)?.length ?? 0;
-      const errorsB = validation.rowMessages.get(keyB)?.length ?? 0;
-      const hasErrorsA = errorsA > 0 ? 1 : 0;
-      const hasErrorsB = errorsB > 0 ? 1 : 0;
-      if (hasErrorsA !== hasErrorsB) return hasErrorsB - hasErrorsA;
-      if (errorsA !== errorsB) return errorsB - errorsA;
-      return (orderBySlotId.get(a.slotId) ?? 0) - (orderBySlotId.get(b.slotId) ?? 0);
+    if (!templateSort) {
+      return ordered.sort((a, b) => {
+        const errorsA = validation.rowMessages.get(keyForRow(selectedTemplate.key, a.slotId))?.length ?? 0;
+        const errorsB = validation.rowMessages.get(keyForRow(selectedTemplate.key, b.slotId))?.length ?? 0;
+        return errorsB - errorsA;
+      });
+    }
+
+    const direction = templateSort.direction === "asc" ? 1 : -1;
+    if (templateSort.field === "slot") {
+      return ordered.sort((a, b) => (a.slotId - b.slotId) * direction);
+    }
+
+    const collator = new Intl.Collator(toSupportedLanguage(selectedTemplate.language), { sensitivity: "base" });
+    const sortText = (slot: FillReviewSlot) => {
+      const row = selectedSlotById.get(slot.slotId);
+      if (!row) return "";
+      if (templateSort.field === "word") return normalizeWordInput(row.word);
+      return String(slot.numberedClue ?? row.manualNumberedClue ?? getReviewDefinition(row));
+    };
+
+    return ordered.sort((a, b) => {
+      const byText = collator.compare(sortText(a), sortText(b)) * direction;
+      return byText || a.slotId - b.slotId;
     });
-    return ordered;
-  }, [selectedTemplate, validation.rowMessages]);
+  }, [selectedSlotById, selectedTemplate, templateSort, validation.rowMessages]);
   const allTemplateRows = useMemo(() => {
+    if (reviewTab === "byTemplate") return [];
+
     const rows: FlatReviewRow[] = [];
     for (const template of templates) {
       const editableRows = slotsByTemplate[template.key] ?? [];
@@ -1812,10 +1888,7 @@ export function FillReviewDialog({
     const rowKey = keyForRow(template.key, slot.slotId);
     const numberedClue = slot.numberedClue ?? row.manualNumberedClue ?? undefined;
     const canAssignNumber =
-      reviewTab === "byTemplate" &&
-      slot.numberedClue === undefined &&
-      slot.numberedClueEligible === true &&
-      !!row.wordId;
+      reviewTab === "byTemplate" && slot.numberedClue === undefined && canUseNumberedClue(slot, row);
     const editManualNumber =
       reviewTab === "byTemplate" && slot.numberedClue === undefined && numberedClue !== undefined;
     const numberedClueBadge = numberedClue !== undefined && (
@@ -2663,6 +2736,42 @@ export function FillReviewDialog({
     );
   };
 
+  const templateSortAriaDirection = templateSort?.direction === "asc" ? "ascending" : "descending";
+  const renderTemplateSortButton = (field: TemplateSortField) => {
+    const active = templateSort?.field === field;
+    const ascending = templateSort?.direction === "asc";
+    const SortIcon = active ? (ascending ? ArrowUp : ArrowDown) : ArrowUpDown;
+    const label = t(TEMPLATE_SORT_LABELS[field]);
+    const button = (
+      <Button
+        type="button"
+        variant="ghost"
+        className="h-auto gap-1 p-0 text-xs font-medium has-[>svg]:px-0 hover:bg-transparent hover:text-foreground"
+        aria-label={field === "slot" ? label : undefined}
+        aria-pressed={active}
+        aria-description={active ? t(ascending ? "scanwordsReviewSortAsc" : "scanwordsReviewSortDesc") : undefined}
+        disabled={finalizing || submitting}
+        onClick={() =>
+          setTemplateSort((previous) => ({
+            field,
+            direction: previous?.field === field && previous.direction === "asc" ? "desc" : "asc",
+          }))
+        }
+      >
+        {field === "slot" ? "№" : label}
+        <SortIcon className={cn("size-3", !active && "opacity-60")} aria-hidden />
+      </Button>
+    );
+
+    if (field !== "slot") return button;
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>{button}</TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+    );
+  };
+
   return (
     <TooltipProvider>
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -2829,8 +2938,10 @@ export function FillReviewDialog({
                 </div>
 
                 {reviewTab === "byTemplate" && (
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                    <span className="text-xs text-muted-foreground">{t("scanwordsReviewTemplate")}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="basis-full text-xs text-muted-foreground sm:basis-auto">
+                      {t("scanwordsReviewTemplate")}
+                    </span>
                     <Select
                       value={selectedTemplate?.key ?? ""}
                       onValueChange={(value) => setSelectedTemplateKey(value)}
@@ -2838,7 +2949,7 @@ export function FillReviewDialog({
                     >
                       <SelectTrigger
                         aria-label={t("scanwordsReviewTemplate")}
-                        className="w-full min-w-0 max-w-[420px] px-2 text-sm sm:w-56"
+                        className="min-w-0 flex-1 px-2 text-sm sm:w-56 sm:flex-none"
                       >
                         {selectedTemplate ? (
                           <span className="inline-flex w-full min-w-0 items-center gap-2">
@@ -2871,6 +2982,21 @@ export function FillReviewDialog({
                         })}
                       </SelectContent>
                     </Select>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="outline"
+                          aria-label={t("scanwordsReviewCopyTemplateWords")}
+                          onClick={() => void copyTemplateWords()}
+                          disabled={!selectedSlots.some((row) => row.word.trim())}
+                        >
+                          <Copy aria-hidden />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{t("scanwordsReviewCopyTemplateWords")}</TooltipContent>
+                    </Tooltip>
                   </div>
                 )}
 
@@ -2898,11 +3024,24 @@ export function FillReviewDialog({
                 {reviewTab === "byTemplate" && selectedTemplate && (
                   <div className="overflow-x-clip rounded border">
                     <table className="block w-full text-xs md:table">
-                      <thead className="hidden bg-muted/40 text-left md:table-header-group">
-                        <tr>
-                          <th className="bg-muted px-2 py-2 font-medium xl:sticky xl:top-6 xl:z-20">{t("word")}</th>
-                          <th className="bg-muted px-2 py-2 font-medium xl:sticky xl:top-6 xl:z-20">
-                            {t("definition")}
+                      <thead className="block bg-muted/40 text-left md:table-header-group">
+                        <tr className="flex flex-wrap md:table-row">
+                          <th
+                            scope="col"
+                            aria-sort={templateSort?.field === "word" ? templateSortAriaDirection : undefined}
+                            className="bg-muted px-2 py-2 font-medium xl:sticky xl:top-6 xl:z-20"
+                          >
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                              {renderTemplateSortButton("slot")}
+                              {renderTemplateSortButton("word")}
+                            </div>
+                          </th>
+                          <th
+                            scope="col"
+                            aria-sort={templateSort?.field === "definition" ? templateSortAriaDirection : undefined}
+                            className="bg-muted px-2 py-2 font-medium xl:sticky xl:top-6 xl:z-20"
+                          >
+                            {renderTemplateSortButton("definition")}
                           </th>
                         </tr>
                       </thead>

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { buildClueLayouts } from "@megacross/cross-clues";
-import { parseFshBytes, scanSlotsDetailed } from "@megacross/cross-format";
+import { buildClueLayouts, detectFshTemplateAreas, findAnchorlessEdgeClusterCells } from "@megacross/cross-clues";
+import { buildFsh, type Grid, markerFor, parseFshBytes, type Slot, scanSlotsDetailed } from "@megacross/cross-format";
 import { describe, expect, it } from "vitest";
 import { buildPhotoAreaBoundsBySlotId } from "@/lib/scanwordPhotoClues";
 
@@ -13,6 +13,24 @@ type TemplateCase = {
   photos: readonly ExpectedPhoto[];
   checkFilledLayout?: boolean;
 };
+
+function filledClueLayouts(grid: Grid, slots: Slot[]) {
+  const solved = grid.data.map((row, rowIndex) =>
+    [...row]
+      .map((cell, colIndex) =>
+        cell === "#" ? cell : "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[(rowIndex * 13 + colIndex * 7) % 26],
+      )
+      .join(""),
+  );
+  const definitions = new Map(
+    slots.map((slot) => [slot.cells.map(([row, col]) => solved[row][col]).join(""), "definition"]),
+  );
+  return buildClueLayouts(grid, slots, solved, definitions);
+}
+
+function rectangleCells({ row, col, width, height }: { row: number; col: number; width: number; height: number }) {
+  return Array.from({ length: width * height }, (_, index) => [row + Math.floor(index / width), col + (index % width)]);
+}
 
 // Coordinates are zero-based. Each fixture is an original FSH file, and the
 // expected photo rectangles were checked against its 0x02 cell geometry.
@@ -191,23 +209,7 @@ describe("legacy FSH photo-area corpus", () => {
     }
 
     if (!checkFilledLayout) return;
-    const solved = grid.data.map((row, rowIndex) =>
-      [...row]
-        .map((cell, colIndex) =>
-          cell === "#" ? cell : "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[(rowIndex * 13 + colIndex * 7) % 26],
-        )
-        .join(""),
-    );
-    const definitions = new Map(
-      slots.map((slot) => [
-        slot.cells
-          .map(([row, col]) => solved[row][col])
-          .join("")
-          .toUpperCase(),
-        "definition",
-      ]),
-    );
-    const filledLayouts = buildClueLayouts(grid, slots, solved, definitions, { expand02Area: true });
+    const filledLayouts = filledClueLayouts(grid, slots);
     for (const [slotId, minRow, minCol, maxRow, maxCol] of photos) {
       const layout = filledLayouts.find((item) => item.definitionSlotIds.includes(slotId));
       const cells = (layout?.clusterCells?.length ? layout.clusterCells : layout?.areaCells) ?? [];
@@ -219,5 +221,63 @@ describe("legacy FSH photo-area corpus", () => {
         Math.max(...cells.map(([, col]) => col)),
       ]).toEqual([minRow, minCol, maxRow, maxCol]);
     }
+  });
+});
+
+describe("legacy corner cutouts in issue 26-10", () => {
+  it("keeps an 11x11 photo in the corner when an arrow points to it", () => {
+    const data = [...Array<string>(11).fill("***###########"), "**********↓***", "**************"];
+    const codes = data.map((row) => [...row].map((cell) => (cell === "#" ? 0x02 : 0x01)));
+    const grid = parseFshBytes(buildFsh({ rows: 13, cols: 14, data, codes, marker: markerFor(13, 14, 1) }));
+    const scan = scanSlotsDetailed(grid);
+    const areas = detectFshTemplateAreas(grid, scan);
+
+    expect(areas.pictures).toEqual([{ row: 0, col: 3, width: 11, height: 11 }]);
+    expect(areas.cutoutGroups).toEqual([]);
+    expect(findAnchorlessEdgeClusterCells(grid, filledClueLayouts(grid, scan.slots))).toEqual([]);
+  });
+
+  it.each([
+    { name: "10", slotId: 37, cutoutOrigin: [14, 0], photo: { row: 4, col: 6, width: 6, height: 5 } },
+    { name: "22", slotId: 50, cutoutOrigin: [14, 0], photo: { row: 8, col: 7, width: 5, height: 6 } },
+    { name: "55", slotId: 36, cutoutOrigin: [0, 8], photo: { row: 11, col: 7, width: 5, height: 6 } },
+    { name: "78", slotId: 51, cutoutOrigin: [14, 0], photo: { row: 9, col: 5, width: 6, height: 5 } },
+    { name: "79", slotId: 25, cutoutOrigin: [0, 8], photo: { row: 11, col: 7, width: 6, height: 5 } },
+  ])("separates the photo and cutout in template $name before and after filling", ({
+    name,
+    slotId,
+    cutoutOrigin,
+    photo,
+  }) => {
+    const fixturePath = path.join(process.cwd(), "tests", "fixtures", "legacy-photo-areas", "26-10", `${name}.fsh`);
+    const grid = parseFshBytes(readFileSync(fixturePath));
+    const scan = scanSlotsDetailed(grid);
+    const photoBounds = buildPhotoAreaBoundsBySlotId(grid, scan.slots, grid.data, new Map());
+    const [row, col] = cutoutOrigin;
+    const cutoutCells = rectangleCells({ row, col, width: 11, height: 11 });
+
+    expect([...photoBounds]).toEqual([
+      [
+        slotId,
+        {
+          minRow: photo.row,
+          minCol: photo.col,
+          maxRow: photo.row + photo.height - 1,
+          maxCol: photo.col + photo.width - 1,
+        },
+      ],
+    ]);
+    const areas = detectFshTemplateAreas(grid, scan, photoBounds);
+    expect(areas.pictures).toEqual([photo]);
+    expect(areas.cutoutGroups).toHaveLength(1);
+    expect(new Set(areas.cutoutGroups[0].map((cell) => cell.join(",")))).toEqual(
+      new Set(cutoutCells.map((cell) => cell.join(","))),
+    );
+
+    const filledLayouts = filledClueLayouts(grid, scan.slots);
+    const layout = filledLayouts.find((item) => item.definitionSlotIds.includes(slotId));
+    expect(layout?.areaCells).toEqual(rectangleCells(photo));
+    expect(layout?.clusterCells ?? layout?.areaCells).toEqual(rectangleCells(photo));
+    expect(findAnchorlessEdgeClusterCells(grid, filledLayouts)).toEqual(cutoutCells);
   });
 });

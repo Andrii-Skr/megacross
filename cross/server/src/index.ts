@@ -276,7 +276,7 @@ app.get("/api/fill/:jobId/review", async (req, res) => {
     return;
   }
   try {
-    const review = await getFillJobReview(jobId);
+    const review = await getFillJobReview(jobId, { includeDefinitionDifficulty: req.query.includeDefinitionDifficulty === "1" });
     if (!review) {
       res.status(404).json({ error: "Review data not found" });
       return;

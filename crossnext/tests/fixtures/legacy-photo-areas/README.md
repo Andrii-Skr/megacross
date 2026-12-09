@@ -22,3 +22,7 @@ The corpus checks photo ownership and bounds for every file. It additionally
 checks layouts with filled definitions for the five reported failures. During
 collection, filled-definition layouts for `42040`, `42902`, and `44454` did not
 match their photo bounds; that separate behavior is not asserted as correct.
+
+`26-10` contains original uploads from that issue. These templates distinguish
+the unmarked 11×11 corner cutout from neighboring photos. Tests check the photo
+owner, the cutout cells in the preview and SVG, and photo geometry after filling.

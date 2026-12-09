@@ -221,25 +221,12 @@ const getHandler = async (
     return error(400, "Invalid jobId", "INVALID_JOB_ID");
   }
   if (!(await canAccessScanwordJob(user, jobId))) return error(403, "Forbidden", "FORBIDDEN");
-  const now = new Date();
-  const cleaned = await cleanupExpiredDrafts(now);
-  if (!cleaned) {
-    return NextResponse.json({ success: true, available: false, rows: [] as DraftRow[] });
-  }
 
   const { available, draft } = await loadStoredDraft(jobId, userId);
   if (!available) {
     return NextResponse.json({ success: true, available: false, rows: [] as DraftRow[] });
   }
-  if (!draft) {
-    return NextResponse.json({ success: true, available: true, rows: [] as DraftRow[] });
-  }
-
-  if (draft.expiresAt && draft.expiresAt <= now) {
-    const deleted = await deleteStoredDraft(jobId, userId);
-    if (!deleted) {
-      return NextResponse.json({ success: true, available: false, rows: [] as DraftRow[] });
-    }
+  if (!draft || (draft.expiresAt && draft.expiresAt.getTime() <= Date.now())) {
     return NextResponse.json({ success: true, available: true, rows: [] as DraftRow[] });
   }
 

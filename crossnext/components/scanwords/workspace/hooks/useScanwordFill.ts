@@ -301,17 +301,24 @@ function normalizeDefinitionOptionsWithDifficulties(
   });
 }
 
-function collectDefinitionOptionIdsFromPayload(payload: FillReviewPayload): string[] {
-  const ids = new Set<string>();
+function collectMissingDefinitionDifficultyIds(payload: FillReviewPayload, cache: Map<string, number>): string[] {
+  const missingIds = new Set<string>();
   for (const template of payload.templates) {
     for (const slot of template.slots) {
       for (const option of slot.definitionOptions) {
         if (!option.opredId) continue;
-        ids.add(String(option.opredId));
+        const id = String(option.opredId);
+        if (option.difficulty === undefined) {
+          missingIds.add(id);
+        } else if (option.difficulty === null) {
+          cache.delete(id);
+        } else {
+          cache.set(id, option.difficulty);
+        }
       }
     }
   }
-  return [...ids];
+  return [...missingIds];
 }
 
 function collectDefinitionOptionIdsFromCandidates(candidates: FillMaskCandidate[]): string[] {
@@ -805,7 +812,7 @@ export function useScanwordFill({
     setReviewError(null);
     const load = async () => {
       try {
-        const res = await fetch(`${crossApiBase}/api/fill/${fillJob.id}/review`);
+        const res = await fetch(`${crossApiBase}/api/fill/${fillJob.id}/review?includeDefinitionDifficulty=1`);
         const data = await res.json();
         if (!res.ok) {
           throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, payload: data });
@@ -815,8 +822,11 @@ export function useScanwordFill({
         if (!normalized) {
           throw Object.assign(new Error("Invalid review payload"), { status: 500 });
         }
-        const definitionIds = collectDefinitionOptionIdsFromPayload(normalized);
-        const difficultyById = await ensureDefinitionDifficulties(definitionIds);
+        const missingDifficultyIds = collectMissingDefinitionDifficultyIds(
+          normalized,
+          definitionDifficultyCacheRef.current,
+        );
+        const difficultyById = await ensureDefinitionDifficulties(missingDifficultyIds);
         if (!active) return;
         const normalizedWithDifficulties = normalizeReviewPayloadWithDifficulties(normalized, difficultyById);
         loadedReviewJobIdRef.current = fillJob.id;

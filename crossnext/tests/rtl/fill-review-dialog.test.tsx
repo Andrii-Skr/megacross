@@ -968,6 +968,47 @@ describe("FillReviewDialog", () => {
     expect(screen.queryByAltText("other.png")).not.toBeInTheDocument();
   });
 
+  it("prefetches the draft during review loading and restores text slots without requesting images", async () => {
+    const draftUrl = "/api/scanwords/fill-review-draft?jobId=prefetch";
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url !== draftUrl) throw new Error(`Unexpected fetch: ${url}`);
+      return jsonResponse({
+        available: true,
+        rows: [
+          {
+            templateKey: "tpl-1",
+            slotId: 1,
+            baseWord: "КОТ",
+            word: "КИТ",
+            definition: "Морское млекопитающее",
+            wordId: "99",
+            opredId: "123",
+          },
+        ],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const props = {
+      open: true,
+      onOpenChange: vi.fn(),
+      reviewJobId: "prefetch",
+      definitionLimits: { maxPerCell: 30, maxPerHalfCell: 15 },
+      templateSetup: null,
+      finalizing: false,
+      error: null,
+      onFinalize: vi.fn(),
+      onRequestCandidates: vi.fn(),
+    };
+    const { rerender } = render(<FillReviewDialog {...props} reviewData={null} loading />);
+    expect(fetchMock).toHaveBeenCalledWith(draftUrl, expect.objectContaining({ method: "GET" }));
+    expect(screen.getByText("loading")).toBeInTheDocument();
+
+    rerender(<FillReviewDialog {...props} reviewData={makeReviewPayload()} loading={false} />);
+    expect(await screen.findByText("Морское млекопитающее")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("only offers square images for a 4x4 area, ignoring a stale rectangular selection", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
@@ -1175,6 +1216,132 @@ describe("FillReviewDialog", () => {
       },
       { timeout: 2000 },
     );
+  });
+
+  it("sorts template slots and copies only the selected template's words alphabetically", async () => {
+    const user = userEvent.setup();
+    const payload = makeProofreadingSortPayload();
+    const [otherTemplate, selectedTemplate] = payload.templates;
+    otherTemplate.order = 1;
+    selectedTemplate.order = 0;
+    selectedTemplate.slots[0].slotId = 10;
+    selectedTemplate.slots.reverse();
+
+    render(
+      <FillReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        reviewJobId={null}
+        reviewData={payload}
+        templateSetup={null}
+        definitionLimits={{ maxPerCell: 30, maxPerHalfCell: 15 }}
+        loading={false}
+        finalizing={false}
+        error={null}
+        onFinalize={vi.fn()}
+        onRequestCandidates={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    const table = within(await screen.findByRole("table"));
+    expect(table.getAllByRole("columnheader")).toHaveLength(2);
+    const getSlotOrder = () =>
+      table
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => {
+          const cells = within(row).getAllByRole("cell");
+          expect(cells).toHaveLength(2);
+          return cells[0].textContent?.match(/^#(\d+)\s+·/u)?.[1];
+        });
+
+    const word = table.getByRole("button", { name: "word" });
+    await user.click(word);
+    expect(getSlotOrder()).toEqual(["10", "2"]);
+    await user.click(word);
+    expect(getSlotOrder()).toEqual(["2", "10"]);
+
+    const definition = table.getByRole("button", { name: "definition" });
+    await user.click(definition);
+    expect(getSlotOrder()).toEqual(["2", "10"]);
+    await user.click(definition);
+    expect(getSlotOrder()).toEqual(["10", "2"]);
+
+    const slot = table.getByRole("button", { name: "scanwordsReviewSlot" });
+    expect(slot).toHaveTextContent(/^№$/u);
+    await user.click(slot);
+    expect(getSlotOrder()).toEqual(["2", "10"]);
+    const copy = screen.getByRole("button", { name: "scanwordsReviewCopyTemplateWords" });
+    expect(copy).toHaveTextContent(/^$/);
+    await user.hover(copy);
+    expect(await screen.findByRole("tooltip", { name: "scanwordsReviewCopyTemplateWords" })).toBeInTheDocument();
+    await user.click(copy);
+    expect(await navigator.clipboard.readText()).toBe("БОР\nЯРК");
+
+    await user.click(slot);
+    expect(getSlotOrder()).toEqual(["10", "2"]);
+  });
+
+  it("copies words that cannot use a numbered clue in bold in the HTML clipboard format", async ({
+    onTestFinished,
+  }) => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(private readonly data: Record<string, Blob>) {}
+
+        get types() {
+          return Object.keys(this.data);
+        }
+
+        async getType(type: string) {
+          return this.data[type];
+        }
+      },
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+
+    const payload = makeReviewPayload();
+    const template = payload.templates[0];
+    const slot = template.slots[0];
+    template.slots = [
+      { ...slot, word: "ЯРК", numberedClueEligible: false },
+      { ...slot, slotId: 2, word: "КОТ", wordId: "11", numberedClue: 1 },
+      { ...slot, slotId: 3, word: "ЛИС", wordId: null, numberedClueEligible: true },
+      { ...slot, slotId: 4, word: "БОР", wordId: "12", numberedClueEligible: true },
+    ];
+
+    render(
+      <FillReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        reviewJobId={null}
+        reviewData={payload}
+        templateSetup={null}
+        definitionLimits={{ maxPerCell: 30, maxPerHalfCell: 15 }}
+        loading={false}
+        finalizing={false}
+        error={null}
+        onFinalize={vi.fn().mockResolvedValue(undefined)}
+        onRequestCandidates={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "scanwordsReviewCopyTemplateWords" }));
+    expect(await navigator.clipboard.readText()).toBe("БОР\nКОТ\nЛИС\nЯРК");
+    const [item] = await navigator.clipboard.read();
+    expect(item.types).toEqual(expect.arrayContaining(["text/plain", "text/html"]));
+    const html = await item.getType("text/html");
+    const markup = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(html);
+    });
+    expect(markup).toBe("<span>БОР</span><br><span>КОТ</span><br><strong>ЛИС</strong><br><strong>ЯРК</strong>");
   });
 
   it("groups proofreading rows by template number without changing the default order", async () => {

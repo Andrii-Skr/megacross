@@ -3058,7 +3058,46 @@ export async function getJobArchivePath(jobId: bigint, fileName?: string | null)
   return path.join(path.dirname(outputPath), safeName);
 }
 
-export async function getFillJobReview(jobId: bigint): Promise<FillReviewPayload | null> {
+async function populateReviewDefinitionDifficulties(review: FillReviewPayload): Promise<void> {
+  const optionsById = new Map<bigint, ReviewDefinitionOption[]>();
+  for (const template of review.templates) {
+    for (const slot of template.slots) {
+      for (const option of slot.definitionOptions) {
+        const id = parseOptionalPositiveBigInt(option.opredId);
+        if (id === null || id > 9223372036854775807n) continue;
+        const options = optionsById.get(id);
+        if (options) options.push(option);
+        else optionsById.set(id, [option]);
+      }
+    }
+  }
+
+  const ids = [...optionsById.keys()];
+  const difficultyById = new Map<bigint, number>();
+  const batchSize = 5000;
+  try {
+    for (let offset = 0; offset < ids.length; offset += batchSize) {
+      const rows = await prisma.opred_v.findMany({
+        where: { id: { in: ids.slice(offset, offset + batchSize) } },
+        select: { id: true, difficulty: true },
+      });
+      for (const row of rows) difficultyById.set(row.id, row.difficulty);
+    }
+  } catch (error) {
+    console.warn("Failed to load fill review definition difficulties", error);
+    return;
+  }
+
+  for (const [id, options] of optionsById) {
+    const difficulty = difficultyById.get(id) ?? null;
+    for (const option of options) option.difficulty = difficulty;
+  }
+}
+
+export async function getFillJobReview(
+  jobId: bigint,
+  options?: { includeDefinitionDifficulty?: boolean },
+): Promise<FillReviewPayload | null> {
   const reviewData = await loadFillJobReviewData(prisma, jobId);
   const review = parseReviewPayload(reviewData);
   if (!review) return null;
@@ -3070,7 +3109,10 @@ export async function getFillJobReview(jobId: bigint): Promise<FillReviewPayload
   }
   const photoSlots = review.templates.flatMap((template) => template.slots.filter((slot) => slot.isPhotoDefinition));
   const wordIds = photoSlots.flatMap((slot) => slot.wordId ? [BigInt(slot.wordId)] : []);
-  const imagesByWordId = await loadReviewImagesByWordIds(wordIds);
+  const [imagesByWordId] = await Promise.all([
+    loadReviewImagesByWordIds(wordIds),
+    options?.includeDefinitionDifficulty ? populateReviewDefinitionDifficulties(review) : undefined,
+  ]);
   for (const slot of photoSlots) {
     slot.availableImages = imagesByWordId.get(slot.wordId ?? "") ?? [];
   }

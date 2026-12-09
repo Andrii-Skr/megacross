@@ -51,7 +51,7 @@ export type ClueLayout = {
   text: string;
 };
 
-/** Find unanchored 0x02 strips on the outside edge of a scanword grid. */
+/** Find legacy corner cutouts and unanchored strips on the outside edge. */
 export function findAnchorlessEdgeClusterCells(grid: Grid, layouts: readonly ClueLayout[]): Array<[number, number]> {
   if (grid.templateType !== "scanword" || grid.photoAreas?.length) return [];
   const occupied = new Set<string>();
@@ -61,7 +61,9 @@ export function findAnchorlessEdgeClusterCells(grid: Grid, layouts: readonly Clu
     for (const [row, col] of layout.clusterCells ?? []) occupied.add(`${row},${col}`);
   }
 
-  const cutout = new Map<string, [number, number]>();
+  const cornerCells = layouts.length ? findLegacyCornerCutoutCells(grid, new Set(layouts.map(({ key }) => key))) : [];
+  const cornerByKey = new Map(cornerCells.map((cell) => [cell.join(","), cell] as const));
+  const cutout = new Map(cornerByKey);
   const collectRuns = (length: number, cellAt: (index: number) => [number, number]) => {
     let run: Array<[number, number]> = [];
     const flush = () => {
@@ -73,7 +75,7 @@ export function findAnchorlessEdgeClusterCells(grid: Grid, layouts: readonly Clu
     for (let index = 0; index < length; index += 1) {
       const [row, col] = cellAt(index);
       const key = `${row},${col}`;
-      if (grid.data[row]?.[col] === "#" && grid.codes[row]?.[col] === 0x02 && !occupied.has(key)) {
+      if (grid.data[row]?.[col] === "#" && grid.codes[row]?.[col] === 0x02 && !occupied.has(key) && !cornerByKey.has(key)) {
         run.push([row, col]);
       } else {
         flush();
@@ -227,7 +229,41 @@ function photoBoundsFromArea({ row, col, width, height }: GridPhotoArea): PhotoA
   return { minRow: row, minCol: col, maxRow: row + height - 1, maxCol: col + width - 1 };
 }
 
-function build02HashComponents(grid: Grid): {
+function findLegacyCornerCutoutCells(grid: Grid, anchors: ReadonlySet<string>): Array<[number, number]> {
+  // This legacy cutout occupies an exact 11×11 corner of 0x02 cells. Photos
+  // use the same code and can touch it, so check the arrows before splitting it.
+  const size = 11;
+  if (grid.templateTypeCode !== "2" || grid.photoAreas || grid.rows <= size || grid.cols <= size) return [];
+
+  const cutout: Array<[number, number]> = [];
+  const offsets = Array.from({ length: size }, (_, index) => index);
+  const isBlock = (row: number, col: number) => grid.data[row]?.[col] === "#" && grid.codes[row]?.[col] === 0x02;
+  for (const top of [0, grid.rows - size]) {
+    for (const left of [0, grid.cols - size]) {
+      const cornerRow = top === 0 ? 0 : grid.rows - 1;
+      const cornerCol = left === 0 ? 0 : grid.cols - 1;
+      if (!isBlock(cornerRow, cornerCol)) continue;
+
+      const inwardRow = top === 0 ? size : top - 1;
+      const inwardCol = left === 0 ? size : left - 1;
+      if (
+        offsets.every((offset) => isBlock(inwardRow, left + offset)) ||
+        offsets.every((offset) => isBlock(top + offset, inwardCol))
+      ) {
+        continue;
+      }
+
+      const cells = offsets.flatMap((row) => offsets.map((col): [number, number] => [top + row, left + col]));
+      if (cells.every(([row, col]) => isBlock(row, col) && !anchors.has(`${row},${col}`))) cutout.push(...cells);
+    }
+  }
+  return cutout;
+}
+
+function build02HashComponents(
+  grid: Grid,
+  excludedCells: ReadonlySet<string>,
+): {
   cellsByComponent: Array<Array<[number, number]>>;
   componentByCellKey: Map<string, number>;
 } {
@@ -241,7 +277,10 @@ function build02HashComponents(grid: Grid): {
     [0, -1],
   ];
 
-  const is02Hash = (r: number, c: number): boolean => grid.data[r]?.[c] === "#" && grid.codes[r]?.[c] === 0x02;
+  const is02Hash = (r: number, c: number): boolean =>
+    grid.data[r]?.[c] === "#" &&
+    grid.codes[r]?.[c] === 0x02 &&
+    (excludedCells.size === 0 || !excludedCells.has(`${r},${c}`));
 
   for (let row = 0; row < grid.rows; row += 1) {
     for (let col = 0; col < grid.cols; col += 1) {
@@ -543,16 +582,25 @@ function setsIntersect(left: Set<string>, right: Set<string>): boolean {
   return false;
 }
 
-function assignUnambiguousSquarePhotoAreas(grid: Grid, layouts: ClueLayout[], size: 3 | 4): void {
+function assignUnambiguousSquarePhotoAreas(
+  grid: Grid,
+  layouts: ClueLayout[],
+  size: 3 | 4,
+  excludedCells: ReadonlySet<string>,
+): void {
   // Legacy templates can contain an exact photo square inside a larger connected
   // 0x02 region. The general rectangle resolver may leave its owner undecided.
+  const isPhotoCell = (row: number, col: number): boolean =>
+    grid.data[row]?.[col] === "#" &&
+    grid.codes[row]?.[col] === 0x02 &&
+    (excludedCells.size === 0 || !excludedCells.has(`${row},${col}`));
   const candidates: Array<{ row: number; col: number; layout: ClueLayout }> = [];
   for (let row = 0; row <= grid.rows - size; row += 1) {
     for (let col = 0; col <= grid.cols - size; col += 1) {
       let fullRectangle = true;
       for (let r = row; r < row + size && fullRectangle; r += 1) {
         for (let c = col; c < col + size; c += 1) {
-          if (grid.data[r]?.[c] !== "#" || grid.codes[r]?.[c] !== 0x02) {
+          if (!isPhotoCell(r, c)) {
             fullRectangle = false;
             break;
           }
@@ -566,7 +614,7 @@ function assignUnambiguousSquarePhotoAreas(grid: Grid, layouts: ClueLayout[], si
           if (top < 0 || left < 0 || bottom >= grid.rows || right >= grid.cols) return false;
           for (let r = top; r <= bottom; r += 1) {
             for (let c = left; c <= right; c += 1) {
-              if (grid.data[r]?.[c] !== "#" || grid.codes[r]?.[c] !== 0x02) return false;
+              if (!isPhotoCell(r, c)) return false;
             }
           }
           return true;
@@ -793,8 +841,11 @@ export function buildClueLayouts(
     groupByKey.set(key, group);
   }
 
+  const cornerCutoutCells = new Set(
+    inferLegacyAreas ? findLegacyCornerCutoutCells(grid, new Set(groupByKey.keys())).map((cell) => cell.join(",")) : [],
+  );
   const { cellsByComponent, componentByCellKey } = inferLegacyAreas
-    ? build02HashComponents(grid)
+    ? build02HashComponents(grid, cornerCutoutCells)
     : { cellsByComponent: [], componentByCellKey: new Map<string, number>() };
   const clueCellsByComponent = new Map<
     number,
@@ -1088,8 +1139,8 @@ export function buildClueLayouts(
   }
 
   if (inferLegacyAreas) {
-    assignUnambiguousSquarePhotoAreas(grid, layouts, 4);
-    assignUnambiguousSquarePhotoAreas(grid, layouts, 3);
+    assignUnambiguousSquarePhotoAreas(grid, layouts, 4, cornerCutoutCells);
+    assignUnambiguousSquarePhotoAreas(grid, layouts, 3, cornerCutoutCells);
   }
   if (expand02Area && options.expandPairedClues !== false) {
     const photoBounds = taggedAreas?.map(photoBoundsFromArea)

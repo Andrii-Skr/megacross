@@ -8,6 +8,7 @@ import type { ReviewWordImageOption } from "./fillWordImageService";
 export type ReviewDefinitionOption = {
   opredId: string | null;
   text: string;
+  difficulty?: number | null;
 };
 
 export type ReviewSlotIntersection = {

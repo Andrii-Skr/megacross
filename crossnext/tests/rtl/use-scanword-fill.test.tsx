@@ -51,7 +51,11 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function makeReviewPayload() {
+function makeReviewPayload(
+  definitionOptions: Array<{ opredId: string | null; text: string; difficulty?: number | null }> = [
+    { opredId: null, text: "Кот", difficulty: null },
+  ],
+) {
   return {
     version: 1,
     issue: {
@@ -87,7 +91,7 @@ function makeReviewPayload() {
             wordId: "10",
             opredId: null,
             definition: "Кот",
-            definitionOptions: [{ opredId: null, text: "Кот", difficulty: null }],
+            definitionOptions,
             isPhotoDefinition: false,
             intersections: [],
             clueCell: null,
@@ -157,10 +161,11 @@ describe("useScanwordFill", () => {
     ]);
   });
 
-  it("autoloads review payload without opening the dialog for jobs in review state", async () => {
+  it.each([true, false])("autoloads review with server-provided difficulty: %s", async (withDifficulty) => {
+    const loadDifficulty = vi.fn((_body: unknown) => jsonResponse({ items: [{ id: "12", difficulty: 3 }] }));
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: string | URL | Request) => {
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
         if (url.includes("/api/fill/latest?issueId=1")) {
           return jsonResponse({
@@ -171,8 +176,16 @@ describe("useScanwordFill", () => {
             templates: [{ key: "tpl-1", name: "8", sourceName: "8.fsh", status: "done", order: 0 }],
           });
         }
-        if (url.includes("/api/fill/101/review")) {
-          return jsonResponse(makeReviewPayload());
+        if (url.endsWith("/api/fill/101/review?includeDefinitionDifficulty=1")) {
+          return jsonResponse(
+            makeReviewPayload([
+              { opredId: "12", text: "Кот", ...(withDifficulty ? { difficulty: 3 } : {}) },
+              { opredId: "13", text: "Другое", difficulty: null },
+            ]),
+          );
+        }
+        if (url === "/api/dictionary/definitions-difficulty") {
+          return loadDifficulty(JSON.parse(String(init?.body)));
         }
         if (url.includes("/api/fill/101")) {
           return jsonResponse({
@@ -200,6 +213,15 @@ describe("useScanwordFill", () => {
     );
 
     await waitFor(() => expect(result.current.reviewData?.templates).toHaveLength(1));
+    expect(result.current.reviewData?.templates[0].slots[0].definitionOptions).toEqual([
+      { opredId: "12", text: "Кот", difficulty: 3 },
+      { opredId: "13", text: "Другое", difficulty: null },
+    ]);
+    if (withDifficulty) {
+      expect(loadDifficulty).not.toHaveBeenCalled();
+    } else {
+      expect(loadDifficulty).toHaveBeenCalledExactlyOnceWith({ ids: ["12"] });
+    }
     expect(result.current.reviewOpen).toBe(false);
 
     act(() => result.current.setReviewOpen(true));
