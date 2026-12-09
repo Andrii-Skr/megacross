@@ -483,6 +483,7 @@
   "scanwordsReviewGoToBookmark": "К закладке ({count})",
   "scanwordsReviewDuplicateBadge": "дубль",
   "scanwordsReviewSortBy": "Сортировка",
+  "scanwordsReviewSortByTemplateNumber": "Сортировать по номеру шаблона",
   "scanwordsReviewSortAsc": "По возрастанию",
   "scanwordsReviewSortDesc": "По убыванию",
   "scanwordsReviewRowsShown": "Показано: {shown} из {total}",

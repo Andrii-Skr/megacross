@@ -483,6 +483,7 @@
   "scanwordsReviewGoToBookmark": "До закладки ({count})",
   "scanwordsReviewDuplicateBadge": "дублікат",
   "scanwordsReviewSortBy": "Сортування",
+  "scanwordsReviewSortByTemplateNumber": "Сортувати за номером шаблону",
   "scanwordsReviewSortAsc": "За зростанням",
   "scanwordsReviewSortDesc": "За спаданням",
   "scanwordsReviewRowsShown": "Показано: {shown} із {total}",

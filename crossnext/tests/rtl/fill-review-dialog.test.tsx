@@ -1415,6 +1415,74 @@ describe("FillReviewDialog", () => {
     expect(successToast).toHaveBeenCalledWith("scanwordsReviewTemplateWordsCopied");
   });
 
+  it("sorts the all-rows list by template number together with the selected text field", async () => {
+    const user = userEvent.setup();
+    const payload = makeProofreadingSortPayload();
+    const source = payload.templates[0];
+    payload.templates.push({
+      ...source,
+      key: "tpl-10",
+      name: "10",
+      sourceName: "10.fsh",
+      order: 2,
+      slots: [
+        {
+          ...source.slots[0],
+          word: "ЛЕС",
+          definition: "0",
+          definitionOptions: [{ opredId: null, text: "0", difficulty: null }],
+        },
+      ],
+    });
+
+    render(
+      <FillReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        reviewJobId={null}
+        reviewData={payload}
+        templateSetup={null}
+        definitionLimits={{ maxPerCell: 30, maxPerHalfCell: 15 }}
+        loading={false}
+        finalizing={false}
+        error={null}
+        onFinalize={vi.fn()}
+        onRequestCandidates={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    const expectFirstWord = (word: string) =>
+      expect(
+        screen.getByText((_, element) => element?.classList.contains("font-sans") && element.textContent === word),
+      ).toBeInTheDocument();
+
+    await user.click(await screen.findByRole("button", { name: "scanwordsReviewTabAll" }));
+    const numberSort = screen.getByRole("button", { name: "scanwordsReviewSortByTemplateNumber" });
+    const wordSort = screen.getByRole("button", { name: "word" });
+    const definitionSort = screen.getByRole("button", { name: "definition" });
+    expect(numberSort).toHaveTextContent(/^scanwordsReviewTemplateNumber$/u);
+    expectFirstWord("АИР");
+
+    await user.click(numberSort);
+    expectFirstWord("БОР");
+    await user.click(definitionSort);
+    expectFirstWord("ЯРК");
+    await user.click(definitionSort);
+    expectFirstWord("БОР");
+
+    await user.click(wordSort);
+    expectFirstWord("БОР");
+    await user.click(wordSort);
+    expectFirstWord("ЯРК");
+
+    await user.click(numberSort);
+    expectFirstWord("ЛЕС");
+    await user.click(numberSort);
+    expectFirstWord("ЯРК");
+    await user.click(definitionSort);
+    expectFirstWord("ЛЕС");
+  });
+
   it("groups proofreading rows by template number without changing the default order", async () => {
     vi.stubGlobal(
       "fetch",

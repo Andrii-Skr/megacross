@@ -656,6 +656,9 @@ export function FillReviewDialog({
   } | null>(null);
   const [allRowsSortField, setAllRowsSortField] = useState<ReviewListSortField>("word");
   const [allRowsSortDirection, setAllRowsSortDirection] = useState<ReviewListSortDirection>("asc");
+  const [allRowsTemplateSortDirection, setAllRowsTemplateSortDirection] = useState<ReviewListSortDirection | null>(
+    null,
+  );
   const [proofreadingGroupByTemplate, setProofreadingGroupByTemplate] = useState(false);
   const [allRowsSearchQuery, setAllRowsSearchQuery] = useState("");
   const [allRowsShowDuplicatesOnly, setAllRowsShowDuplicatesOnly] = useState(false);
@@ -1346,11 +1349,18 @@ export function FillReviewDialog({
     }
 
     const direction = allRowsSortDirection === "asc" ? 1 : -1;
-    const groupByTemplate = reviewTab === "proofreading" && proofreadingGroupByTemplate;
+    const templateSortDirection =
+      reviewTab === "all" ? allRowsTemplateSortDirection : proofreadingGroupByTemplate ? "asc" : null;
+    const templateDirection = templateSortDirection === "desc" ? -1 : 1;
+    const templateNumberByKey = templateSortDirection
+      ? new Map(templates.map((template) => [template.key, resolveTemplatePageNumber(template)]))
+      : null;
+    const collator = new Intl.Collator("ru", { sensitivity: "base" });
     rows.sort((a, b) => {
-      if (groupByTemplate) {
-        const templateNumberCmp = resolveTemplatePageNumber(a.template) - resolveTemplatePageNumber(b.template);
-        if (templateNumberCmp !== 0) return templateNumberCmp;
+      if (templateNumberByKey) {
+        const templateNumberCmp =
+          (templateNumberByKey.get(a.template.key) ?? 0) - (templateNumberByKey.get(b.template.key) ?? 0);
+        if (templateNumberCmp !== 0) return templateNumberCmp * templateDirection;
       }
 
       const aWord = normalizeWordInput(a.row.word);
@@ -1360,12 +1370,12 @@ export function FillReviewDialog({
 
       const primaryA = allRowsSortField === "word" ? aWord : aDefinition;
       const primaryB = allRowsSortField === "word" ? bWord : bDefinition;
-      const primaryCmp = primaryA.localeCompare(primaryB, "ru", { sensitivity: "base" });
+      const primaryCmp = collator.compare(primaryA, primaryB);
       if (primaryCmp !== 0) return primaryCmp * direction;
 
       const secondaryA = allRowsSortField === "word" ? aDefinition : aWord;
       const secondaryB = allRowsSortField === "word" ? bDefinition : bWord;
-      const secondaryCmp = secondaryA.localeCompare(secondaryB, "ru", { sensitivity: "base" });
+      const secondaryCmp = collator.compare(secondaryA, secondaryB);
       if (secondaryCmp !== 0) return secondaryCmp * direction;
 
       if (a.template.order !== b.template.order) return a.template.order - b.template.order;
@@ -1373,7 +1383,15 @@ export function FillReviewDialog({
     });
 
     return rows;
-  }, [allRowsSortDirection, allRowsSortField, proofreadingGroupByTemplate, reviewTab, slotsByTemplate, templates]);
+  }, [
+    allRowsSortDirection,
+    allRowsSortField,
+    allRowsTemplateSortDirection,
+    proofreadingGroupByTemplate,
+    reviewTab,
+    slotsByTemplate,
+    templates,
+  ]);
   const allRowsDuplicateIndex = useMemo(() => {
     const wordCounts = new Map<string, number>();
     const definitionCounts = new Map<string, number>();
@@ -1486,6 +1504,14 @@ export function FillReviewDialog({
     },
     [allRowsSortField],
   );
+  function toggleAllRowsTemplateSort() {
+    setAllRowsTemplateSortDirection((direction) => {
+      if (direction === null) return "asc";
+      return direction === "asc" ? "desc" : null;
+    });
+  }
+  const AllRowsTemplateSortIcon =
+    allRowsTemplateSortDirection == null ? ArrowUpDown : allRowsTemplateSortDirection === "asc" ? ArrowUp : ArrowDown;
   const definitionUsageCountByKey = useMemo(() => {
     const usage = new Map<string, number>();
     for (const rows of Object.values(slotsByTemplate)) {
@@ -3159,29 +3185,65 @@ export function FillReviewDialog({
                                 : "py-2 md:w-[280px] md:min-w-[280px]",
                             )}
                           >
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  className="h-auto gap-1 p-0 text-xs font-medium hover:bg-transparent hover:text-foreground"
-                                  onClick={() => toggleAllRowsSort("word")}
-                                  disabled={reviewLoading || finalizing || submitting}
-                                >
-                                  <span>{t("word")}</span>
-                                  {allRowsSortField === "word" ? (
-                                    allRowsSortDirection === "asc" ? (
-                                      <ArrowUp className="size-3" aria-hidden />
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                              {reviewTab === "all" && (
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      className="h-auto gap-1 p-0 text-xs font-medium has-[>svg]:px-0 hover:bg-transparent hover:text-foreground"
+                                      onClick={toggleAllRowsTemplateSort}
+                                      disabled={reviewLoading || finalizing || submitting}
+                                      aria-label={t("scanwordsReviewSortByTemplateNumber")}
+                                      aria-pressed={allRowsTemplateSortDirection !== null}
+                                      aria-description={
+                                        allRowsTemplateSortDirection
+                                          ? t(
+                                              allRowsTemplateSortDirection === "asc"
+                                                ? "scanwordsReviewSortAsc"
+                                                : "scanwordsReviewSortDesc",
+                                            )
+                                          : undefined
+                                      }
+                                    >
+                                      {t("scanwordsReviewTemplateNumber")}
+                                      <AllRowsTemplateSortIcon
+                                        className={cn("size-3", !allRowsTemplateSortDirection && "opacity-60")}
+                                        aria-hidden
+                                      />
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>{t("scanwordsReviewSortByTemplateNumber")}</TooltipContent>
+                                </Tooltip>
+                              )}
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    className={cn(
+                                      "h-auto gap-1 p-0 text-xs font-medium hover:bg-transparent hover:text-foreground",
+                                      reviewTab === "all" && "has-[>svg]:px-0",
+                                    )}
+                                    onClick={() => toggleAllRowsSort("word")}
+                                    disabled={reviewLoading || finalizing || submitting}
+                                  >
+                                    <span>{t("word")}</span>
+                                    {allRowsSortField === "word" ? (
+                                      allRowsSortDirection === "asc" ? (
+                                        <ArrowUp className="size-3" aria-hidden />
+                                      ) : (
+                                        <ArrowDown className="size-3" aria-hidden />
+                                      )
                                     ) : (
-                                      <ArrowDown className="size-3" aria-hidden />
-                                    )
-                                  ) : (
-                                    <ArrowUpDown className="size-3 opacity-60" aria-hidden />
-                                  )}
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>{t("word")}</TooltipContent>
-                            </Tooltip>
+                                      <ArrowUpDown className="size-3 opacity-60" aria-hidden />
+                                    )}
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>{t("word")}</TooltipContent>
+                              </Tooltip>
+                            </div>
                           </th>
                           <th className={cn("px-2 font-medium", reviewTab === "proofreading" ? "py-1" : "py-2")}>
                             <Tooltip>

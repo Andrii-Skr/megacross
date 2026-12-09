@@ -483,6 +483,7 @@
   "scanwordsReviewGoToBookmark": "Go to bookmark ({count})",
   "scanwordsReviewDuplicateBadge": "duplicate",
   "scanwordsReviewSortBy": "Sort by",
+  "scanwordsReviewSortByTemplateNumber": "Sort by template number",
   "scanwordsReviewSortAsc": "Ascending",
   "scanwordsReviewSortDesc": "Descending",
   "scanwordsReviewRowsShown": "Shown: {shown} of {total}",
