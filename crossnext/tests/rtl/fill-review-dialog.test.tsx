@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PropsWithChildren, ReactNode } from "react";
+import { toast } from "sonner";
 import { vi } from "vitest";
 import { AddDefinitionModal } from "@/components/dictionary/AddDefinitionModal";
 import { FillReviewDialog } from "@/components/scanwords/workspace/FillReviewDialog";
@@ -1342,6 +1343,73 @@ describe("FillReviewDialog", () => {
       reader.readAsText(html);
     });
     expect(markup).toBe("<span>БОР</span><br><span>КОТ</span><br><strong>ЛИС</strong><br><strong>ЯРК</strong>");
+  });
+
+  it.for(["unavailable", "denied"] as const)("copies both formats when clipboard access is %s", async (access, {
+    onTestFinished,
+  }) => {
+    const user = userEvent.setup();
+    const permissionError = new DOMException("Clipboard permission denied", "NotAllowedError");
+    const write = vi.spyOn(navigator.clipboard, "write").mockRejectedValue(permissionError);
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(permissionError);
+    const clipboardProperty = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const execCommandProperty = Object.getOwnPropertyDescriptor(document, "execCommand");
+    const successToast = vi.spyOn(toast, "success");
+
+    vi.stubGlobal("ClipboardItem", class {});
+    if (access === "unavailable") {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    }
+
+    const copied = new Map<string, string>();
+    const execCommand = vi.fn((command: string) => {
+      const target = document.activeElement;
+      if (command !== "copy" || !(target instanceof HTMLTextAreaElement)) return false;
+      const event = new Event("copy", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", {
+        value: { setData: (type: string, data: string) => copied.set(type, data) },
+      });
+      return !target.dispatchEvent(event);
+    });
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+    onTestFinished(() => {
+      if (clipboardProperty) Object.defineProperty(navigator, "clipboard", clipboardProperty);
+      if (execCommandProperty) Object.defineProperty(document, "execCommand", execCommandProperty);
+      else Reflect.deleteProperty(document, "execCommand");
+      write.mockRestore();
+      writeText.mockRestore();
+      successToast.mockRestore();
+      vi.unstubAllGlobals();
+    });
+
+    const payload = makeReviewPayload();
+    const template = payload.templates[0];
+    template.slots.push({ ...template.slots[0], slotId: 2, word: "БОР", numberedClueEligible: true });
+
+    render(
+      <FillReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        reviewJobId={null}
+        reviewData={payload}
+        templateSetup={null}
+        definitionLimits={{ maxPerCell: 30, maxPerHalfCell: 15 }}
+        loading={false}
+        finalizing={false}
+        error={null}
+        onFinalize={vi.fn()}
+        onRequestCandidates={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "scanwordsReviewCopyTemplateWords" }));
+
+    expect(write).toHaveBeenCalledTimes(access === "denied" ? 1 : 0);
+    expect(execCommand).toHaveBeenCalledExactlyOnceWith("copy");
+    expect(copied.get("text/plain")).toBe("БОР\nКОТ");
+    expect(copied.get("text/html")).toBe("<span>БОР</span><br><strong>КОТ</strong>");
+    expect(document.querySelector("textarea")).not.toBeInTheDocument();
+    expect(successToast).toHaveBeenCalledWith("scanwordsReviewTemplateWordsCopied");
   });
 
   it("groups proofreading rows by template number without changing the default order", async () => {

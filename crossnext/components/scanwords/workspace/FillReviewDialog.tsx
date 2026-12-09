@@ -374,6 +374,63 @@ function canUseNumberedClue(slot: FillReviewSlot, row: EditableSlot): boolean {
   return slot.numberedClue !== undefined || (slot.numberedClueEligible === true && Boolean(row.wordId));
 }
 
+function copyTemplateWordsWithEvent(trigger: HTMLButtonElement, plainText: string, html: string): boolean {
+  const dialog = trigger.closest('[role="dialog"]');
+  if (!dialog?.isConnected || typeof document.execCommand !== "function") return false;
+
+  const previousFocus = document.activeElement;
+  const selection = document.createElement("textarea");
+  selection.value = plainText;
+  selection.readOnly = true;
+  selection.tabIndex = -1;
+  selection.className = "pointer-events-none fixed top-0 left-0 size-px opacity-0";
+
+  const handleCopy = (event: ClipboardEvent) => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData("text/plain", plainText);
+    event.clipboardData.setData("text/html", html);
+    event.preventDefault();
+  };
+
+  // Keep the temporary selection inside the dialog's focus trap.
+  dialog.append(selection);
+  document.addEventListener("copy", handleCopy, true);
+  try {
+    selection.focus({ preventScroll: true });
+    selection.select();
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    document.removeEventListener("copy", handleCopy, true);
+    selection.remove();
+    if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+      previousFocus.focus({ preventScroll: true });
+    }
+  }
+}
+
+async function writeTemplateWordsToClipboard(trigger: HTMLButtonElement, plainText: string, html: string) {
+  const clipboard = navigator.clipboard;
+  if (typeof ClipboardItem === "function" && typeof clipboard?.write === "function") {
+    try {
+      await clipboard.write([
+        new ClipboardItem({
+          "text/plain": new Blob([plainText], { type: "text/plain" }),
+          "text/html": new Blob([html], { type: "text/html" }),
+        }),
+      ]);
+      return;
+    } catch {
+      // Try the copy event when the browser rejects asynchronous clipboard writes.
+    }
+  }
+
+  if (copyTemplateWordsWithEvent(trigger, plainText, html)) return;
+  if (typeof clipboard?.writeText !== "function") throw new Error("Clipboard API is unavailable");
+  await clipboard.writeText(plainText);
+}
+
 function ReviewNumberPicker({
   number,
   slotId,
@@ -1207,7 +1264,7 @@ export function FillReviewDialog({
     return byId;
   }, [selectedSlots]);
 
-  async function copyTemplateWords() {
+  async function copyTemplateWords(trigger: HTMLButtonElement) {
     if (!selectedTemplate) return;
     const collator = new Intl.Collator(toSupportedLanguage(selectedTemplate.language), { sensitivity: "base" });
     const words = selectedTemplate.slots
@@ -1220,26 +1277,18 @@ export function FillReviewDialog({
     if (words.length === 0) return;
 
     const plainText = words.map(({ word }) => word).join("\n");
+    const html = words
+      .map(({ word, canUseNumber }) => {
+        const element = document.createElement(canUseNumber ? "span" : "strong");
+        element.textContent = word;
+        return element.outerHTML;
+      })
+      .join("<br>");
     try {
-      const clipboard = navigator.clipboard;
-      if (typeof ClipboardItem === "function" && typeof clipboard.write === "function") {
-        const html = words
-          .map(({ word, canUseNumber }) => {
-            const element = document.createElement(canUseNumber ? "span" : "strong");
-            element.textContent = word;
-            return element.outerHTML;
-          })
-          .join("<br>");
-        const item = new ClipboardItem({
-          "text/plain": new Blob([plainText], { type: "text/plain" }),
-          "text/html": new Blob([html], { type: "text/html" }),
-        });
-        await clipboard.write([item]).catch(() => clipboard.writeText(plainText));
-      } else {
-        await clipboard.writeText(plainText);
-      }
+      await writeTemplateWordsToClipboard(trigger, plainText, html);
       toast.success(t("scanwordsReviewTemplateWordsCopied"));
-    } catch {
+    } catch (error) {
+      console.error("Failed to copy scanword template words", error);
       toast.error(t("scanwordsReviewTemplateWordsCopyError"));
     }
   }
@@ -2989,7 +3038,7 @@ export function FillReviewDialog({
                           size="icon"
                           variant="outline"
                           aria-label={t("scanwordsReviewCopyTemplateWords")}
-                          onClick={() => void copyTemplateWords()}
+                          onClick={(event) => void copyTemplateWords(event.currentTarget)}
                           disabled={!selectedSlots.some((row) => row.word.trim())}
                         >
                           <Copy aria-hidden />
