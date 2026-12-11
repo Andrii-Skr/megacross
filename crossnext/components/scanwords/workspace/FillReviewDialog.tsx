@@ -697,6 +697,7 @@ export function FillReviewDialog({
   const prefetchedDraftRef = useRef<{ jobId: string; request: ReturnType<typeof loadServerReviewDraft> } | null>(null);
   const draftPersistTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reviewListRef = useRef<VirtuosoHandle | null>(null);
+  const listValidationDetailsRef = useRef<HTMLDetailsElement>(null);
   const lastNavigatedBookmarkKeyRef = useRef<string | null>(null);
   const moderationCreatedRef = useRef<{
     newWords: Set<string>;
@@ -1458,7 +1459,7 @@ export function FillReviewDialog({
     allTemplateRows,
     reviewTab,
   ]);
-  const duplicateRowsCount = allRowsDuplicateIndex.rowKeys.size;
+  const duplicateRowsCount = allRowsDuplicateIndex.familyRowKeys.size;
   const errorRowsCount = allRowsErrorRowKeys.size;
   const photoRowsCount = useMemo(
     () =>
@@ -1476,6 +1477,17 @@ export function FillReviewDialog({
     if (tab !== "proofreading") lastNavigatedBookmarkKeyRef.current = null;
     setReviewTab(tab);
   }, []);
+  function updateReviewListFilter<T>(update: (value: T) => void, value: T) {
+    update(value);
+    if (listValidationDetailsRef.current) {
+      listValidationDetailsRef.current.open = false;
+    }
+    if (dialogScrollParent) {
+      dialogScrollParent.scrollTop = 0;
+    } else {
+      reviewListRef.current?.scrollTo({ top: 0 });
+    }
+  }
   const navigateToNextBookmark = useCallback(() => {
     if (visibleBookmarkedRowIndexes.length === 0) return;
     const previousKey = lastNavigatedBookmarkKeyRef.current;
@@ -2852,6 +2864,21 @@ export function FillReviewDialog({
     );
   };
 
+  const validationMessageList = (
+    <>
+      <ul className="mt-1 grid gap-1">
+        {visibleValidationMessages.map((message) => (
+          <li key={message}>{message}</li>
+        ))}
+      </ul>
+      {hiddenValidationMessagesCount > 0 && (
+        <div className="mt-1 text-[11px] text-destructive/80">
+          {t("scanwordsReviewErrorsMore", { count: hiddenValidationMessagesCount })}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <TooltipProvider>
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -2966,7 +2993,7 @@ export function FillReviewDialog({
                       )}
                       <Input
                         value={allRowsSearchQuery}
-                        onChange={(event) => setAllRowsSearchQuery(event.target.value)}
+                        onChange={(event) => updateReviewListFilter(setAllRowsSearchQuery, event.target.value)}
                         placeholder={t("scanwordsReviewSearchPlaceholder")}
                         aria-label={t("scanwordsReviewSearchAria")}
                         className="h-9 w-full sm:w-[220px] xl:h-8 xl:shrink-0"
@@ -2979,7 +3006,9 @@ export function FillReviewDialog({
                         <Checkbox
                           id="scanwords-review-show-duplicates-only"
                           checked={allRowsShowDuplicatesOnly}
-                          onCheckedChange={(checked) => setAllRowsShowDuplicatesOnly(checked === true)}
+                          onCheckedChange={(checked) =>
+                            updateReviewListFilter(setAllRowsShowDuplicatesOnly, checked === true)
+                          }
                           disabled={reviewLoading || finalizing || submitting}
                           aria-label={t("scanwordsReviewShowDuplicatesOnlyAria")}
                         />
@@ -2992,7 +3021,9 @@ export function FillReviewDialog({
                         <Checkbox
                           id="scanwords-review-show-errors-only"
                           checked={allRowsShowErrorsOnly}
-                          onCheckedChange={(checked) => setAllRowsShowErrorsOnly(checked === true)}
+                          onCheckedChange={(checked) =>
+                            updateReviewListFilter(setAllRowsShowErrorsOnly, checked === true)
+                          }
                           disabled={reviewLoading || finalizing || submitting}
                           aria-label={t("scanwordsReviewShowErrorsOnlyAria")}
                         />
@@ -3006,7 +3037,9 @@ export function FillReviewDialog({
                           <Checkbox
                             id="scanwords-review-show-photo-only"
                             checked={allRowsShowPhotoOnly}
-                            onCheckedChange={(checked) => setAllRowsShowPhotoOnly(checked === true)}
+                            onCheckedChange={(checked) =>
+                              updateReviewListFilter(setAllRowsShowPhotoOnly, checked === true)
+                            }
                             disabled={reviewLoading || finalizing || submitting}
                             aria-label={t("scanwordsReviewShowPhotoOnlyAria")}
                           />
@@ -3016,6 +3049,15 @@ export function FillReviewDialog({
                     </div>
                   )}
                 </div>
+
+                {reviewTab !== "byTemplate" && (
+                  <output className="text-xs text-muted-foreground">
+                    {t("scanwordsReviewRowsShown", {
+                      shown: filteredAllTemplateRows.length,
+                      total: allTemplateRows.length,
+                    })}
+                  </output>
+                )}
 
                 {reviewTab === "byTemplate" && (
                   <div className="flex flex-wrap items-center gap-2">
@@ -3087,16 +3129,18 @@ export function FillReviewDialog({
                 )}
                 {visibleValidationMessages.length > 0 && (
                   <div className="fill-review-error-panel-bg wrap-anywhere rounded border border-destructive/40 p-2 text-xs text-destructive">
-                    <div className="font-medium">{t("scanwordsReviewErrorsTitle")}</div>
-                    <ul className="mt-1 grid gap-1">
-                      {visibleValidationMessages.map((message) => (
-                        <li key={message}>{message}</li>
-                      ))}
-                    </ul>
-                    {hiddenValidationMessagesCount > 0 && (
-                      <div className="mt-1 text-[11px] text-destructive/80">
-                        {t("scanwordsReviewErrorsMore", { count: hiddenValidationMessagesCount })}
-                      </div>
+                    {reviewTab === "byTemplate" ? (
+                      <>
+                        <div className="font-medium">{t("scanwordsReviewErrorsTitle")}</div>
+                        {validationMessageList}
+                      </>
+                    ) : (
+                      <details ref={listValidationDetailsRef}>
+                        <summary className="cursor-pointer font-medium">
+                          {t("scanwordsReviewErrorsTitle")} ({validationMessagesForCurrentView.length})
+                        </summary>
+                        {validationMessageList}
+                      </details>
                     )}
                   </div>
                 )}
@@ -3326,16 +3370,6 @@ export function FillReviewDialog({
                         }}
                       />
                     )}
-                  </div>
-                )}
-                {reviewTab !== "byTemplate" && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <span>
-                      {t("scanwordsReviewRowsShown", {
-                        shown: filteredAllTemplateRows.length,
-                        total: allTemplateRows.length,
-                      })}
-                    </span>
                   </div>
                 )}
               </div>

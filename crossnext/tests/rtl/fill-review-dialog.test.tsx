@@ -22,6 +22,9 @@ vi.mock("next-intl", async (importOriginal) => {
       if (key === "scanwordsTemplateSetupImageRequirements" || key === "scanwordsTemplateSetupImageRecommended") {
         return translate(key, values);
       }
+      if (key === "scanwordsReviewRowsShown" || key === "scanwordsReviewShowDuplicatesOnly") {
+        return translate(key, values);
+      }
       return key;
     },
   };
@@ -1488,6 +1491,99 @@ describe("FillReviewDialog", () => {
     expectFirstWord("ЛЕС");
     await user.click(wordSort);
     expectFirstWord("АИР");
+  });
+
+  it("shows filtered results at the top of the all-rows list while preserving template order", async () => {
+    const user = userEvent.setup();
+    const payload = makeProofreadingSortPayload();
+    const [template8, template2] = payload.templates;
+    const [plainSlot, photoSlot] = template2.slots;
+    template8.slots[0].definition = "Общее определение";
+    photoSlot.definition = "Общее определение";
+    photoSlot.isPhotoDefinition = true;
+    photoSlot.photoAreaBounds = { minRow: 0, minCol: 0, maxRow: 0, maxCol: 1 };
+    photoSlot.availableImages = [
+      {
+        id: "photo",
+        wordId: "10",
+        fileName: "forest.png",
+        mimeType: "image/png",
+        width: 200,
+        height: 100,
+        aspectRatio: 2,
+        url: "/api/dictionary/word-images/photo",
+      },
+    ];
+    photoSlot.selectedImageId = "photo";
+    template2.slots.push({ ...plainSlot, slotId: 3, word: "КИТ", definition: "", definitionOptions: [] });
+
+    render(
+      <FillReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        reviewJobId={null}
+        reviewData={payload}
+        templateSetup={null}
+        definitionLimits={{ maxPerCell: 30, maxPerHalfCell: 15 }}
+        loading={false}
+        finalizing={false}
+        error={null}
+        onFinalize={vi.fn().mockResolvedValue(undefined)}
+        onRequestCandidates={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "scanwordsReviewTabAll" }));
+    const dialog = screen.getByRole("dialog", { name: "scanwordsReviewTitle" });
+    const errorsPanel = dialog.querySelector<HTMLDetailsElement>("details");
+    const errorsSummary = errorsPanel?.querySelector("summary");
+    if (!errorsPanel || !errorsSummary) throw new Error("Missing validation summary");
+
+    const expectShown = (shown: number) => {
+      const count = within(dialog).getByText(`Показано: ${shown} из 4`);
+      const header = within(dialog).getAllByRole("table")[0];
+      expect(count.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    };
+    const expectFirstWord = (word: string) =>
+      expect(
+        within(dialog).getByText(
+          (_, element) => element?.classList.contains("font-sans") && element.textContent === word,
+        ),
+      ).toBeInTheDocument();
+
+    expect(errorsPanel).not.toHaveAttribute("open");
+    expectShown(4);
+    expectFirstWord("АИР");
+    expect(within(dialog).getByText("Показать только дубли (2)")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "scanwordsReviewSortByTemplateNumber" }));
+    expectFirstWord("БОР");
+    await user.click(errorsSummary);
+    expect(errorsPanel).toHaveAttribute("open");
+    dialog.scrollTop = 600;
+
+    const photo = within(dialog).getByRole("checkbox", { name: "scanwordsReviewShowPhotoOnlyAria" });
+    await user.click(photo);
+    expect(photo).toBeChecked();
+    expect(errorsPanel).not.toHaveAttribute("open");
+    expect(dialog.scrollTop).toBe(0);
+    expectShown(1);
+    expectFirstWord("ЯРК");
+
+    const duplicates = within(dialog).getByRole("checkbox", { name: "scanwordsReviewShowDuplicatesOnlyAria" });
+    await user.click(duplicates);
+    expectShown(1);
+    await user.click(photo);
+    expectShown(2);
+    expectFirstWord("ЯРК");
+
+    await user.click(duplicates);
+    await user.click(within(dialog).getByRole("checkbox", { name: "scanwordsReviewShowErrorsOnlyAria" }));
+    expectShown(3);
+    expectFirstWord("ЯРК");
+    await user.type(within(dialog).getByRole("textbox", { name: "scanwordsReviewSearchAria" }), "кит");
+    expectShown(1);
+    expectFirstWord("КИТ");
   });
 
   it("groups proofreading rows by template number without changing the default order", async () => {
